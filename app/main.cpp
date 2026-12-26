@@ -65,7 +65,7 @@ class App {
     UINT restart = RegisterWindowMessageW(L"TaskbarCreated");
     ULONG binWatch = 0;
     int removing = -1;
-    bool locked = false, pendingReset = false, queued = false, lastFull = false;
+    bool locked = false, pendingReset = false, queued = false;
     bool active() const {
         return std::any_of(docks.begin(), docks.end(), [](auto& d) { return d->displayed(); });
     }
@@ -78,7 +78,7 @@ class App {
         tray.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
         if (!tray.hIcon)
             tray.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-        wcscpy_s(tray.szTip, L"Prism Dock");
+        wcscpy_s(tray.szTip, L"PrismDock");
         Shell_NotifyIconW(NIM_ADD, &tray);
     }
     void theme() {
@@ -351,7 +351,7 @@ class App {
             row(Open, title(pin).c_str());
             SetMenuDefaultItem(m, Open, FALSE);
             if (pin.path == bin)
-                row(Empty, L"清空回收站…", binFull() ? 0 : MF_GRAYED);
+                row(Empty, L"清空回收站…", loader.binState == 1 ? 0 : MF_GRAYED);
             else if (index < int(model.running.size()) && !model.running[index].empty()) {
                 row(NewInstance, L"新建窗口");
                 row(Minimize, L"最小化所有窗口");
@@ -486,13 +486,8 @@ class App {
                 scan();
             if (w == 5)
                 rebuild();
-            if (w == 6) {
-                bool full = binFull();
-                if (lastFull != full) {
-                    lastFull = full;
-                    loader.request(model.items);
-                }
-            }
+            if (w == 6)
+                loader.refreshBin();
             return 0;
         case ICONS:
             if (w == 1) {
@@ -587,7 +582,6 @@ class App {
                                               BINCHANGE, 1, &entry);
             CoTaskMemFree(pidl);
         }
-        lastFull = binFull();
         model.requestDrag = [this](wstring path) { loader.requestDrag(std::move(path)); };
         loader.start(h);
         rebuild();
@@ -618,7 +612,9 @@ class App {
                 continue;
             }
             LARGE_INTEGER due{};
-            due.QuadPart = -std::max(1LL, (long long)((next - seconds()) * 1e7));
+            due.QuadPart = (long long)((seconds() - next) * 1e7);
+            if (due.QuadPart >= 0)
+                continue;
             SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
             MsgWaitForMultipleObjectsEx(1, &timer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }

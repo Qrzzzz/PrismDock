@@ -35,14 +35,20 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: PrismDock-x64
           path: dist
-      - name: Create preview release
+      - name: Publish GitHub release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $files = (Get-ChildItem dist -File).FullName
-          gh release create $env:GITHUB_REF_NAME @files --repo $env:GITHUB_REPOSITORY --verify-tag --prerelease --generate-notes
+          $tag = $env:GITHUB_REF_NAME
+          $notes = "docs/releases/$tag.md"
+          $options = @('--generate-notes')
+          if (Test-Path $notes) { $options = @('--notes-file', $notes) }
+          if ($tag.Contains('-')) { $options += '--prerelease' }
+          gh release create $tag @files --repo $env:GITHUB_REPOSITORY --verify-tag --title "PrismDock $tag" @options

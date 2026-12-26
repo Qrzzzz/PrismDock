@@ -4,12 +4,15 @@ $root=Split-Path $PSScriptRoot
 Push-Location $root
 try {
  if(!(Test-Path "$Build/PrismDock.exe")){throw "Release EXE missing"}
- $base="PrismDock-0.1.5-preview-win-x64"
+ $version=(Get-Item "$Build/PrismDock.exe").VersionInfo.ProductVersion
+ $base="PrismDock-$version-win-x64"
  $target=New-Item -Type Directory -Force $Output
  $stage=New-Item -Type Directory (Join-Path $target ("stage-"+[guid]::NewGuid()))
  $portable=New-Item -Type Directory (Join-Path $stage $base)
  Copy-Item "$Build/PrismDock.exe","README.md","THIRD_PARTY.md","LICENSE" $portable
  Copy-Item licenses,docs $portable -Recurse
+ New-Item -Type Directory "$portable/app" | Out-Null
+ Copy-Item app/PrismDock.png "$portable/app"
  $name=Join-Path $target "$base.zip"
  Compress-Archive -LiteralPath $portable.FullName -DestinationPath $name -Force
  $lab=New-Item -Type Directory -Path (Join-Path $stage 'PrismDock-Tests')

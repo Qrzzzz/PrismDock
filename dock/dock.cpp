@@ -60,7 +60,8 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
                 float center = l.cross + l.inward * (side - l.icon) * .5f;
                 Sprite target{nullptr, l.vertical ? center : binPos, l.vertical ? binPos : center, side,
                               false};
-                drawLabel(label, h, l, target, L"松开以移入回收站", model.dark);
+                labelAxis = l.vertical ? p.y : p.x;
+                floating.drawLabel(label, h, l, target, L"松开以移入回收站", model.dark, labelAxis);
             }
         }
         schedule();
@@ -264,7 +265,20 @@ void Dock::tick(double now) {
         SetTimer(h, 4, 15000, nullptr);
         return;
     }
-    float shown = std::clamp(reveal.value * 2.f, 0.f, 1.f);
+    // Translate the complete surface, keeping its contents inside the swap chain.
+    auto screen = l.mi.rcMonitor;
+    int room = l.vertical ? (l.inward < 0 ? screen.right - l.area.right : l.area.left - screen.left)
+                          : (l.inward < 0 ? screen.bottom - l.area.bottom : l.area.top - screen.top);
+    int offsetPx =
+        int(std::round(-l.inward * (1 - reveal.value) * std::min(l.icon * .65f, float(std::max(0, room)))));
+    if (slide != offsetPx) {
+        slide = offsetPx;
+        SetWindowPos(h, nullptr, l.area.left + (l.vertical ? slide : 0),
+                     l.area.top + (l.vertical ? 0 : slide), 0, 0,
+                     SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSENDCHANGING);
+    }
+    float shown = std::clamp(reveal.value * 1.22f, 0.f, 1.f);
+    shown = shown * shown * (3 - 2 * shown);
     int n = int(tiles.size());
     float a = l.vertical ? pointer.y : pointer.x;
     moving |= opening.step(external && !trashHover ? 1.f : 0.f, dt, anim);
@@ -291,7 +305,7 @@ void Dock::tick(double now) {
         full += l.icon * t.zoom.value;
     }
     float offset = (l.span - full) / 2 + l.pad;
-    float cross = l.cross - (1 - reveal.value) * l.inward * (l.icon + l.pad * 2);
+    float cross = l.cross;
     float dividerPos = 0, ghost = 0;
     sprites.clear();
     for (int i = 0; i < n; i++) {
@@ -340,6 +354,11 @@ void Dock::tick(double now) {
         float side = l.icon * .86f * opening.value;
         sprites.push_back({dragIcon->image, l.vertical ? cross : ghost, l.vertical ? ghost : cross, side,
                            false, .88f * opening.value});
+    }
+    if (label && inside && over >= 0 && over < n && IsWindowVisible(label) && labelAxis != int(a)) {
+        labelAxis = int(a);
+        floating.drawLabel(label, h, l, sprites[over], trashHover ? L"松开以移入回收站" : labelText,
+                           model.dark, labelAxis);
     }
     float rx = full * .5f, ry = l.icon * .5f + l.pad;
     RECT r = l.box(l.span * .5f, cross, rx, ry);
@@ -393,7 +412,8 @@ void Dock::tick(double now) {
         InvalidateRect(h, nullptr, FALSE);
     if (removing >= 0 && tiles[removing].entry.value == 0 && !moving)
         removing = -1;
-    next = now + 1. / (c.eco ? 30 : l.hz);
+    double frame = 1. / (c.eco ? 30 : l.hz);
+    next = (next > 0 && now - next < frame * .25 ? next : now) + frame;
     if (moving)
         refresh = true;
 }
@@ -446,12 +466,14 @@ void Dock::showLabel() {
     auto text = integration::title(model.items[over]);
     if (text.empty())
         return;
-    drawLabel(label, h, l, sprites[over], text, model.dark);
+    labelText = std::move(text);
+    labelAxis = l.vertical ? pointer.y : pointer.x;
+    floating.drawLabel(label, h, l, sprites[over], labelText, model.dark, labelAxis);
 }
 void Dock::invoke(int i) {
     model.scan();
     auto& handles = model.running[i];
-    logEvent(L"invoke matches "+std::to_wstring(handles.size()));
+    logEvent(L"invoke matches " + std::to_wstring(handles.size()));
     if (handles.size() > 1)
         model.preview.open(handles, l.mi.rcWork, l.rest, c.side, l.dpi, model.dark);
     else if (!handles.empty())
@@ -478,7 +500,9 @@ void Dock::input(UINT m, WPARAM, LPARAM lp) {
         return;
     }
     hover(p);
-    if(trace&&(m==WM_LBUTTONDOWN||m==WM_LBUTTONUP))logEvent(L"gesture "+std::to_wstring(m)+L" over "+std::to_wstring(over)+L" held "+std::to_wstring(held)+L" drag "+std::to_wstring(drag));
+    if (trace && (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP))
+        logEvent(L"gesture " + std::to_wstring(m) + L" over " + std::to_wstring(over) + L" held " +
+                 std::to_wstring(held) + L" drag " + std::to_wstring(drag));
     if (m == WM_LBUTTONDOWN && removing < 0) {
         held = over;
         down = p;
@@ -524,6 +548,10 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
     case WM_PAINT:
         d->paint();
         return 0;
+    case WM_NCHITTEST:
+        if (!d->wanted || d->slide * d->l.inward < 0)
+            return HTTRANSPARENT;
+        break;
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
     case WM_MOUSEMOVE:

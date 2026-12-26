@@ -12,7 +12,7 @@ struct Asset {
     }
 };
 using Icon = std::shared_ptr<Asset>;
-Icon load(const Pin&);
+Icon load(const Pin&, int binState = -1);
 struct Window {
     HWND h;
     wstring exe, id;
@@ -40,7 +40,9 @@ struct Loader {
     void requestDrag(wstring);
     Icon takeDrag();
     int generation = 0, done = 0;
-    bool quitting = false;
+    bool quitting = false, checkBin = true;
+    std::atomic<int> binState{-1};
+    void refreshBin();
     void start(HWND);
     void request(const vector<Pin>&);
     bool take(vector<Icon>&);

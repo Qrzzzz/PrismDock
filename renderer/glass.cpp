@@ -181,42 +181,56 @@ void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContex
                 since=seconds();copied=received=0;
             }
             ++received;
-            bool needed = first;
-            if (!first && info.LastPresentTime.QuadPart) {
+            // Keep the original full-row fingerprint. Only copy/map the affected scanlines.
+            LONG top = region.bottom, bottom = region.top;
+            auto include = [&](RECT r) {
+                RECT part{};
+                if (IntersectRect(&part, &r, &region)) {
+                    top = std::min(top, part.top);
+                    bottom = std::max(bottom, part.bottom);
+                }
+            };
+            if (first)
+                include(region);
+            else if (info.LastPresentTime.QuadPart) {
                 UINT bytes = 0;
                 dirty.resize(info.TotalMetadataBufferSize / sizeof(RECT) + 1);
-                if (FAILED(dup->GetFrameDirtyRects(UINT(dirty.size() * sizeof(RECT)), dirty.data(), &bytes)))
-                    needed = true;
-                for (size_t i = 0; i < bytes / sizeof(RECT) && !needed; i++)
-                    needed = overlap(region, dirty[i]);
-                moves.resize(
-                    info.TotalMetadataBufferSize / sizeof(DXGI_OUTDUPL_MOVE_RECT) + 1);
-                if (FAILED(
-                        dup->GetFrameMoveRects(UINT(moves.size() * sizeof(moves[0])), moves.data(), &bytes)))
-                    needed = true;
-                for (size_t i = 0; i < bytes / sizeof(moves[0]) && !needed; i++)
-                    needed = overlap(region, moves[i].DestinationRect);
+                moves.resize(info.TotalMetadataBufferSize / sizeof(moves[0]) + 1);
+                if (!info.TotalMetadataBufferSize ||
+                    FAILED(dup->GetFrameDirtyRects(UINT(dirty.size() * sizeof(RECT)), dirty.data(), &bytes)))
+                    include(region);
+                else
+                    for (size_t i = 0; i < bytes / sizeof(RECT); ++i)
+                        include(dirty[i]);
+                if (top != region.top || bottom != region.bottom) {
+                    if (FAILED(dup->GetFrameMoveRects(UINT(moves.size() * sizeof(moves[0])), moves.data(),
+                                                      &bytes)))
+                        include(region);
+                    else
+                        for (size_t i = 0; i < bytes / sizeof(moves[0]); ++i)
+                            include(moves[i].DestinationRect);
+                }
             }
-            if (needed && !stopping) {
+            if (top < bottom && !stopping) {
                 ++copied;
                 ComPtr<ID3D11Texture2D> src;
                 check(frame.As(&src));
 
-                D3D11_BOX box{UINT(region.left),  UINT(region.top),    0,
-                              UINT(region.right), UINT(region.bottom), 1};
+                D3D11_BOX box{UINT(region.left), UINT(top), 0, UINT(region.right), UINT(bottom), 1};
                 copy->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, src.Get(), 0, &box);
                 D3D11_MAPPED_SUBRESOURCE map{};
                 check(copy->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map));
                 bool changed = first;
-                for (int j = 0; j < height; j++) {
-                    auto row=static_cast<const char*>(map.pData)+size_t(j)*map.RowPitch;
-                    auto key=std::hash<std::string_view>{}({row,pitch});
-                    changed |= std::exchange(rows[j],key)!=key;
+                for (int j = 0; j < bottom - top; j++) {
+                    auto row = static_cast<const char*>(map.pData) + size_t(j) * map.RowPitch;
+                    auto key = std::hash<std::string_view>{}({row, pitch});
+                    changed |= std::exchange(rows[top - region.top + j], key) != key;
                 }
                 copy->Unmap(staging.Get(), 0);
                 if (changed) {
                     std::lock_guard lock(pixels);
-                    copy->CopySubresourceRegion(fp16?linear.Get():scene.Get(),0,0,0,0,src.Get(),0,&box);
+                    copy->CopySubresourceRegion(fp16 ? linear.Get() : scene.Get(), 0, 0,
+                                                UINT(top - region.top), 0, src.Get(), 0, &box);
                     live = true;
                     first = false;
                     if (!posted.exchange(true))

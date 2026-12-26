@@ -54,8 +54,10 @@ inline bool overlap(RECT a, RECT b) {
 inline bool trace = false, snapshot = false;
 inline void logEvent(const wstring& msg) {
     if (trace) {
-        std::wofstream out(folder() / L"glass.log", std::ios::app);
-        out << GetTickCount64() << L" " << msg << L"\n";
+        static std::mutex lock;
+        std::lock_guard guard(lock);
+        static std::wofstream out(folder() / L"glass.log", std::ios::app);
+        out << GetTickCount64() << L" " << msg << std::endl;
     }
 }
 constexpr UINT RECHECK = WM_APP + 1, FRAME = WM_APP + 2, LOST = WM_APP + 3, TRAY = WM_APP + 4,

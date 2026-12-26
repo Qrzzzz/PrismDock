@@ -17,12 +17,15 @@ float dist(float2 p) {
     return length(max(d, 0)) + min(max(d.x, d.y), 0) - radius;
 }
 float3 sampleScene(float2 uv) {
-    float2 r = frost * scale / size;
-    float3 c = scene.SampleLevel(linearClamp, uv, 0).rgb * 0.16;
-    [unroll] for (int i = 0; i < 12; ++i) {
-        float a = i * 2.399963;
-        c += scene.SampleLevel(linearClamp, uv + float2(cos(a), sin(a)) * r * sqrt((i + 1) / 12.), 0).rgb *
-             0.07;
+    float3 c = scene.SampleLevel(linearClamp, uv, 0).rgb;
+    [branch] if (frost > 0) {
+        float2 r = frost * scale / size;
+        c *= 0.16;
+        [unroll] for (int i = 0; i < 12; ++i) {
+            float a = i * 2.399963;
+            c += scene.SampleLevel(linearClamp, uv + float2(cos(a), sin(a)) * r * sqrt((i + 1) / 12.), 0).rgb *
+                 0.07;
+        }
     }
     return c;
 }

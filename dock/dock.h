@@ -1,5 +1,5 @@
 #pragma once
-#include "layout.h"
+#include "label.h"
 #include "recent.h"
 #include "windowing/watch.h"
 #include "windowing/preview.h"
@@ -67,6 +67,10 @@ class Dock {
     int insertion = -1;
     Motion opening;
     HWND label{};
+    LabelSurface floating;
+    int slide = 0;
+    int labelAxis = 0;
+    wstring labelText;
     integration::Icon dragIcon;
     wstring dragPath;
     int lastInsert = -1;

@@ -79,7 +79,7 @@ wstring title(const Pin& p) {
                     : path.stem().wstring();
     return name.empty() ? p.path : name;
 }
-Icon load(const Pin& p) {
+Icon load(const Pin& p, int binState) {
     auto a = std::make_shared<Asset>();
     a->path = p.path;
     a->target = fileTarget(p.path);
@@ -111,11 +111,11 @@ Icon load(const Pin& p) {
                 a->id = appid(store.Get());
         }
     }
-    if (p.path == bin && p.icon.empty()) {
+    if (p.path == bin && p.icon.empty() && binState >= 0) {
         wchar_t dll[MAX_PATH];
         GetSystemDirectoryW(dll, MAX_PATH);
         wstring path = wstring(dll) + L"\\shell32.dll";
-        SHDefExtractIconW(path.c_str(), binFull() ? 32 : 31, 0, &a->image, nullptr, MAKELONG(96, 32));
+        SHDefExtractIconW(path.c_str(), binState ? 32 : 31, 0, &a->image, nullptr, MAKELONG(96, 32));
     }
     auto path = p.icon.empty() ? fileTarget(p.path) : p.icon;
     // Prefer the embedded, high-resolution application icon without opening Shell image lists.
@@ -151,7 +151,9 @@ void Loader::start(HWND h) {
         vector<Pin> sources;
         std::unique_lock guard(lock);
         for (;;) {
-            cv.wait(guard, [this] { return quitting || generation != done || !dragPath.empty(); });
+            cv.wait(guard, [this] {
+                return quitting || generation != done || !dragPath.empty() || (checkBin && !pending.empty());
+            });
             if (quitting)
                 break;
             if (!dragPath.empty()) {
@@ -163,6 +165,22 @@ void Loader::start(HWND h) {
                 PostMessageW(notify, ICONS, 1, 0);
                 continue;
             }
+            // Publish the Shell icons first. A full recycle-bin query can take seconds.
+            if (checkBin && generation == done) {
+                checkBin = false;
+                if (std::none_of(pending.begin(), pending.end(), [](auto& p) { return p.path == bin; }))
+                    continue;
+                guard.unlock();
+                int full = binFull();
+                guard.lock();
+                if (binState.exchange(full) != full) {
+                    for (auto& source : sources)
+                        if (source.path == bin)
+                            source.path.clear();
+                    ++generation;
+                }
+                continue;
+            }
             auto pins = pending;
             int g = generation;
             guard.unlock();
@@ -171,8 +189,8 @@ void Loader::start(HWND h) {
                 auto it = std::find_if(sources.begin(), sources.end(), [&](auto& old) {
                     return old.path == pin.path && old.icon == pin.icon;
                 });
-                icons.push_back(pin.path != bin && it != sources.end() ? previous[it - sources.begin()]
-                                                                       : load(pin));
+                icons.push_back(it != sources.end() ? previous[it - sources.begin()]
+                                                    : load(pin, binState.load()));
             }
             previous = icons;
             sources = std::move(pins);
@@ -187,6 +205,11 @@ void Loader::start(HWND h) {
         CoUninitialize();
     });
 }
+void Loader::refreshBin() {
+    std::lock_guard guard(lock);
+    checkBin = true;
+    cv.notify_one();
+}
 void Loader::requestDrag(wstring path) {
     std::lock_guard guard(lock);
     dragPath = std::move(path);
@@ -198,6 +221,8 @@ Icon Loader::takeDrag() {
 }
 void Loader::request(const vector<Pin>& pins) {
     std::lock_guard guard(lock);
+    if (std::none_of(pending.begin(), pending.end(), [](auto& p) { return p.path == bin; }))
+        checkBin = true;
     pending = pins;
     ++generation;
     cv.notify_one();
