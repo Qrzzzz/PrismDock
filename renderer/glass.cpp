@@ -1,5 +1,6 @@
 #include "glass.h"
 #include <wincodec.h>
+#include <string_view>
 #include <d3d11_4.h>
 #include "glass_bytecode.h"
 
@@ -100,6 +101,7 @@ void Glass::init(HWND h, HMONITOR monitor, RECT rect) {
         output.Reset();
 }
 bool Glass::start() {
+    if(stopping&&capture.joinable())stop();
     if (capture.joinable())
         return true;
     live = false;
@@ -160,7 +162,10 @@ void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContex
                    ComPtr<ID3D11Texture2D> staging) {
     D3D11_TEXTURE2D_DESC fmt{};staging->GetDesc(&fmt);
     size_t pitch=size_t(width)*(fmt.Format==DXGI_FORMAT_R16G16B16A16_FLOAT?8:4);
-    vector<BYTE> last(pitch*height);
+    // Fingerprint complete native rows, including FP16 samples. Keep the image itself on the GPU.
+    vector<size_t> rows(height);
+    vector<RECT> dirty;
+    vector<DXGI_OUTDUPL_MOVE_RECT> moves;
     bool first = true;
     int copied=0,received=0;double since=seconds();
     try {
@@ -179,12 +184,12 @@ void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContex
             bool needed = first;
             if (!first && info.LastPresentTime.QuadPart) {
                 UINT bytes = 0;
-                vector<RECT> dirty(info.TotalMetadataBufferSize / sizeof(RECT) + 1);
+                dirty.resize(info.TotalMetadataBufferSize / sizeof(RECT) + 1);
                 if (FAILED(dup->GetFrameDirtyRects(UINT(dirty.size() * sizeof(RECT)), dirty.data(), &bytes)))
                     needed = true;
                 for (size_t i = 0; i < bytes / sizeof(RECT) && !needed; i++)
                     needed = overlap(region, dirty[i]);
-                vector<DXGI_OUTDUPL_MOVE_RECT> moves(
+                moves.resize(
                     info.TotalMetadataBufferSize / sizeof(DXGI_OUTDUPL_MOVE_RECT) + 1);
                 if (FAILED(
                         dup->GetFrameMoveRects(UINT(moves.size() * sizeof(moves[0])), moves.data(), &bytes)))
@@ -204,12 +209,9 @@ void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContex
                 check(copy->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map));
                 bool changed = first;
                 for (int j = 0; j < height; j++) {
-                    auto a = last.data() + size_t(j) * pitch,
-                         b = static_cast<BYTE*>(map.pData) + j * map.RowPitch;
-                    if (memcmp(a, b, pitch)) {
-                        changed = true;
-                        memcpy(a, b, pitch);
-                    }
+                    auto row=static_cast<const char*>(map.pData)+size_t(j)*map.RowPitch;
+                    auto key=std::hash<std::string_view>{}({row,pitch});
+                    changed |= std::exchange(rows[j],key)!=key;
                 }
                 copy->Unmap(staging.Get(), 0);
                 if (changed) {

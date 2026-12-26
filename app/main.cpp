@@ -22,7 +22,10 @@ enum Command {
     Quit,
     Desktop,
     Intelligent,
-    Always
+    Always,
+    PinRecent,
+    ExcludeRecent,
+    Snapshot
 };
 class App {
     static constexpr UINT EDGE_MOVE = WM_APP + 9;
@@ -97,6 +100,10 @@ class App {
         pendingReset = false;
         model.preview.close();
         docks.clear();
+        model.items = c.pins;
+        model.running.clear();
+        model.icons.clear();
+        refreshRecent(true);
         monitors.clear();
         theme();
         EnumDisplayMonitors(
@@ -123,11 +130,30 @@ class App {
         evaluate();
         scan();
     }
+    void refreshRecent(bool force = false, const vector<Window>* tasks = nullptr) {
+        if (!force && (!c.recent || removing >= 0 || model.modal || model.preview.shown() ||
+                       std::any_of(docks.begin(), docks.end(), [](auto& d) { return d->interacting(); })))
+            return;
+        vector<Window> local;
+        if (!tasks && c.recent)
+            local = integration::windows(false);
+        auto next = model.recent.collect(c, model.icons, tasks ? *tasks : local);
+        bool changed = !std::equal(next.begin(), next.end(), model.items.begin(), model.items.end(),
+                                   [](auto& a, auto& b) { return a.path == b.path; });
+        model.items = std::move(next);
+        if (changed || force) {
+            loader.request(model.items);
+            for (auto& d : docks)
+                d->reorder();
+        }
+    }
     void scan() {
         if (!active())
             return;
-        auto old = model.running;
-        model.scan();
+        auto tasks = model.tasks();
+        refreshRecent(false, &tasks);
+        auto old = std::move(model.running);
+        model.scan(tasks);
         if (old != model.running)
             for (auto& d : docks)
                 if (d->displayed())
@@ -145,27 +171,36 @@ class App {
     }
     void update(bool resize) {
         save();
-        loader.request(c.pins);
-        if (resize) {
+        model.items = c.pins;
+        // Keep the current surface for drops that fit its animation margin.
+        if (resize && std::any_of(docks.begin(), docks.end(), [&](auto& d) {
+                auto& l = d->layout();
+                float required = (c.pins.size() + c.recent - 1) * l.step + 2.15f * l.icon + 2 * l.pad +
+                                 (c.recent ? 18 * l.dpi : 0);
+                return required > l.span || l.span - required > 3 * l.step;
+            })) {
             model.icons.clear();
             model.running.clear();
             for (auto& d : docks)
                 d->reorder();
             PostMessageW(h, RESETDOCK, 0, 0);
-        } else
-            for (auto& d : docks) {
-                d->reorder();
+        } else {
+            refreshRecent(true);
+            for (auto& d : docks)
                 d->invalidate();
-            }
+        }
     }
-    void add(vector<Pin> pins) {
+    void add(vector<Pin> pins, int position = -1) {
+        if (position < 0 || position > int(c.pins.size()))
+            position = int(c.pins.size());
         bool change = false;
         for (auto& pin : pins) {
             if (pin.path.empty() || c.pins.size() >= 256)
                 continue;
             if (std::none_of(c.pins.begin(), c.pins.end(),
                              [&](auto& p) { return !_wcsicmp(p.path.c_str(), pin.path.c_str()); })) {
-                c.pins.push_back(std::move(pin));
+                pin.window = nullptr;
+                c.pins.insert(c.pins.begin() + position++, std::move(pin));
                 change = true;
             }
         }
@@ -221,6 +256,26 @@ class App {
                 pendingReset = true;
             }
         }
+        if (id == ExcludeRecent && index >= int(c.pins.size()) && index < int(model.items.size())) {
+            c.excluded.push_back(model.items[index].path);
+            save();
+            refreshRecent(true);
+            model.scan();
+            return;
+        }
+        if (id == PinRecent && index >= int(c.pins.size()) && index < int(model.items.size())) {
+            add({model.items[index]});
+            return;
+        }
+        if (id == Snapshot) {
+            model.shareView = !model.shareView;
+            if (model.shareView)
+                SetTimer(h, 10, 30000, nullptr);
+            else
+                KillTimer(h, 10);
+            for (auto& d : docks)
+                d->sharingChanged();
+        }
         if (id == Quit)
             PostMessageW(h, WM_CLOSE, 0, 0);
         if (id >= Desktop && id <= Always) {
@@ -231,9 +286,17 @@ class App {
         if (id == Add || id == AddFolder)
             add({Pin{settings::choose(h, id == AddFolder)}});
         if (id == Apps && dialog.open(h, 103))
-            add({dialog.pin});
+            add(dialog.selectedPins);
         if (id == Bin)
             add({Pin{bin, L"回收站"}});
+        if (index >= int(c.pins.size()) && index < int(model.items.size()) && id == Open) {
+            model.scan();
+            if (model.running[index].empty())
+                launch(h, model.items[index].path);
+            else
+                activate(model.running[index][0]);
+            return;
+        }
         if (index < 0 || index >= int(c.pins.size()))
             return;
         auto p = c.pins[index];
@@ -263,7 +326,7 @@ class App {
                 if (id == Minimize)
                     ShowWindowAsync(win, SW_MINIMIZE);
                 if (id == Restore)
-                    ShowWindowAsync(win, SW_RESTORE);
+                    activate(win);
                 if (id == Close)
                     PostMessageW(win, WM_CLOSE, 0, 0);
             }
@@ -277,19 +340,19 @@ class App {
         if (model.modal || removing >= 0)
             return;
         model.modal = true;
+        logEvent(L"menu requested");
         auto m = CreatePopupMenu();
         auto row = [&](int id, const wchar_t* name, UINT style = 0) {
             AppendMenuW(m, MF_STRING | style, id, name);
         };
         auto sep = [&] { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); };
         if (index >= 0 && index < int(c.pins.size())) {
-            model.scan();
             auto& pin = c.pins[index];
             row(Open, title(pin).c_str());
             SetMenuDefaultItem(m, Open, FALSE);
             if (pin.path == bin)
                 row(Empty, L"清空回收站…", binFull() ? 0 : MF_GRAYED);
-            else if (!model.running[index].empty()) {
+            else if (index < int(model.running.size()) && !model.running[index].empty()) {
                 row(NewInstance, L"新建窗口");
                 row(Minimize, L"最小化所有窗口");
                 row(Restore, L"还原所有窗口");
@@ -298,6 +361,12 @@ class App {
             sep();
             row(Edit, L"编辑名称和图标…");
             row(Unpin, L"取消固定", c.pins.size() > 1 ? 0 : MF_GRAYED);
+            sep();
+        }
+        if (index >= int(c.pins.size()) && index < int(model.items.size())) {
+            row(Open, title(model.items[index]).c_str());
+            row(PinRecent, L"固定到程序坞");
+            row(ExcludeRecent, L"不在最近使用中显示");
             sep();
         }
         row(Apps, L"固定应用…");
@@ -310,9 +379,11 @@ class App {
             row(Desktop + i, std::array{L"仅在桌面显示", L"智能隐藏", L"始终显示"}[i],
                 int(c.mode) == i ? MF_CHECKED : 0);
         sep();
+        row(Snapshot, model.shareView ? L"结束截图模式" : L"截图模式（30 秒）");
         row(Settings, L"设置…");
         row(Quit, L"退出");
         SetForegroundWindow(h);
+        logEvent(L"menu open");
         int id = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, h, nullptr);
         DestroyMenu(m);
         PostMessageW(h, WM_NULL, 0, 0);
@@ -359,9 +430,23 @@ class App {
             return 0;
         case RECHECK:
             if (w == EVENT_SYSTEM_FOREGROUND || !w || w == EVENT_SYSTEM_DESKTOPSWITCH ||
-                w == EVENT_SYSTEM_MINIMIZEEND) {
+                w == EVENT_SYSTEM_MINIMIZEEND || w == EVENT_SYSTEM_SWITCHEND) {
                 evaluate();
-                SetTimer(h, 1, 130, nullptr);
+                SetTimer(h, 1, 120, nullptr);
+                SetTimer(h, 8, 520, nullptr);
+                if (w == EVENT_SYSTEM_FOREGROUND) {
+                    auto fg = GetForegroundWindow();
+                    wchar_t caption[16]{};
+                    if (!own(fg) && GetWindowTextW(fg, caption, 16)) {
+                        wstring name(caption);
+                        if (name == L"QQ")
+                            model.lastQQ = fg;
+                        if (name == L"微信" || name == L"Weixin" || name == L"WeChat")
+                            model.lastWeixin = fg;
+                    }
+                }
+                if (w == EVENT_SYSTEM_FOREGROUND && c.recent)
+                    SetTimer(h, 9, 220, nullptr);
             } else if (!queued) {
                 queued = true;
                 SetTimer(h, 1, 40, nullptr);
@@ -378,6 +463,21 @@ class App {
                     update(true);
                 }
             }
+            if (w == 8) {
+                evaluate();
+                for (auto& d : docks)
+                    if (d->displayed() && !model.modal && !model.preview.shown() && !d->interacting()) {
+                        auto r = d->layout().rest;
+                        POINT center{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+                        if (!own(WindowFromPoint(center)))
+                            SetWindowPos(d->handle(), HWND_TOPMOST, 0, 0, 0, 0,
+                                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    }
+            }
+            if (w == 9 && !active())
+                refreshRecent();
+            if (w == 10 && model.shareView)
+                command(Snapshot);
             if (w == 1) {
                 queued = false;
                 evaluate();
@@ -390,11 +490,17 @@ class App {
                 bool full = binFull();
                 if (lastFull != full) {
                     lastFull = full;
-                    loader.request(c.pins);
+                    loader.request(model.items);
                 }
             }
             return 0;
         case ICONS:
+            if (w == 1) {
+                auto icon = loader.takeDrag();
+                for (auto& d : docks)
+                    d->dragPreview(icon);
+                return 0;
+            }
             if (loader.take(model.icons)) {
                 logEvent(L"icons " + std::to_wstring(model.icons.size()));
                 for (auto& d : docks)
@@ -458,7 +564,7 @@ class App {
         if (!model.hub)
             return 1;
         model.move = [this](int i, int j) { move(i, j); };
-        model.drop = [this](vector<wstring> paths, bool trash) {
+        model.drop = [this](vector<wstring> paths, bool trash, int position) {
             if (trash) {
                 model.modal = true;
                 recycle(h, paths);
@@ -467,7 +573,7 @@ class App {
                 vector<Pin> pins;
                 for (auto& path : paths)
                     pins.push_back({path});
-                add(std::move(pins));
+                add(std::move(pins), position);
             }
         };
         model.menu = [this](int i, POINT p) { menu(i, p); };
@@ -482,8 +588,8 @@ class App {
             CoTaskMemFree(pidl);
         }
         lastFull = binFull();
+        model.requestDrag = [this](wstring path) { loader.requestDrag(std::move(path)); };
         loader.start(h);
-        loader.request(c.pins);
         rebuild();
         if (settings)
             PostMessageW(h, SETTINGS, 0, 0);
@@ -552,7 +658,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR args, int) {
     snapshot = wcsstr(args, L"--snapshot") != nullptr;
     if (FAILED(OleInitialize(nullptr)))
         return 1;
-    INITCOMMONCONTROLSEX cc{sizeof cc, ICC_STANDARD_CLASSES};
+    INITCOMMONCONTROLSEX cc{sizeof cc, ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&cc);
     int result = 1;
     try {

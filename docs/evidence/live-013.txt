@@ -1,0 +1,92 @@
+PASS foreground test window
+PASS write sandbox settings
+PASS start process
+PASS dock HWND
+PASS current process owns Dock
+PASS uncovered app hides Dock
+PASS send pointer movement
+PASS pointer reached target
+PASS current process owns Dock
+PASS edge ignored in Desktop Only
+PASS send pointer movement
+PASS pointer reached target
+PASS send keyboard shortcut
+PASS current process owns Dock
+PASS Win+D shows Dock
+PASS send keyboard shortcut
+PASS current process owns Dock
+PASS restore hides Dock
+PASS foreground test window
+PASS send keyboard shortcut
+PASS current process owns Dock
+PASS Alt+Tab to application hides Dock
+PASS foreground test window
+PASS current process owns Dock
+PASS fullscreen hides Dock
+PASS foreground test window
+PASS write sandbox settings
+PASS start process
+PASS dock HWND
+PASS current process owns Dock
+PASS Always Visible with ordinary foreground
+PASS foreground test window
+PASS write sandbox settings
+PASS start process
+PASS dock HWND
+PASS live capture and shader readback
+PASS capture ROI
+Grid matches 240000/240000
+PASS no visible feedback or black occlusion in the captured ROI
+PASS static grid does not keep rendering
+PASS grid changed, texture updated
+PASS foreground test window
+PASS current process owns Dock
+PASS Always Visible yields to fullscreen
+PASS foreground test window
+PASS write sandbox settings
+PASS start process
+PASS dock HWND
+PASS read initial desktop ID
+PASS create temporary desktop
+PASS foreground test window
+PASS distinct temporary desktop ID
+PASS current process owns Dock
+PASS app active on new desktop
+PASS send keyboard shortcut
+PASS current process owns Dock
+PASS Win+D on new desktop
+PASS send pointer movement
+PASS pointer reached target
+PASS actual pointer hits desktop Dock
+PASS current process owns Dock
+PASS right-click menu keeps Dock visible
+PASS current process owns Dock
+PASS close menu without losing Dock
+PASS send pointer movement
+PASS pointer reached target
+PASS send keyboard shortcut
+PASS current process owns Dock
+PASS task view hides desktop Dock
+PASS current process owns Dock
+PASS task view returned to app and Dock remained hidden
+PASS send keyboard shortcut
+PASS current process owns Dock
+PASS desktop restored after task view
+PASS send keyboard shortcut
+PASS current process owns Dock
+PASS restored app on new desktop
+PASS foreground test window
+PASS write sandbox settings
+PASS start process
+PASS dock HWND
+PASS current process owns Dock
+PASS covered Dock hidden
+PASS send pointer movement
+PASS pointer reached target
+PASS current process owns Dock
+PASS edge reveals Dock in Intelligent Hide
+PASS send pointer movement
+PASS pointer reached target
+PASS current process owns Dock
+FAIL edge reveal ends
+PASS returned to initial desktop

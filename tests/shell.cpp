@@ -11,6 +11,8 @@ static void CALLBACK chooseApp(HWND, UINT, UINT_PTR id, DWORD) {
             if (!list)
                 return TRUE;
             count = int(SendMessageW(list, LB_GETCOUNT, 0, 0));
+            if (count)
+                SendMessageW(list, LB_SETSEL, TRUE, 0);
             PostMessageW(dialog, WM_COMMAND, count > 0 ? IDOK : IDCANCEL, 0);
             return FALSE;
         },
@@ -25,11 +27,11 @@ static int run() {
     bool chosen = d.open(nullptr, 103);
     KillTimer(nullptr, timer);
     printf("AppsFolder items %d, selected %d\n", count, chosen);
-    if (!chosen || !d.pin.path.starts_with(apps))
+    if (!chosen || d.selectedPins.empty() || !d.selectedPins.front().path.starts_with(apps))
         return 1;
     Loader loader;
     loader.start(nullptr);
-    loader.request({d.pin, Pin{bin}});
+    loader.request({d.selectedPins.front(), Pin{bin}});
     vector<Icon> icons;
     for (int i = 0; i < 70 && !loader.take(icons); i++)
         Sleep(100);

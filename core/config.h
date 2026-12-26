@@ -4,15 +4,23 @@
 
 struct Pin {
     wstring path, name, icon;
+    HWND window{};
 };
 inline const wstring bin = L"shell:RecycleBinFolder", apps = L"shell:AppsFolder\\";
 struct Config {
     Mode mode = Mode::Desktop;
     int side = 0, size = 50, gap = 9, radius = 24, margin = 10, opacity = 96, bend = 18, blur = 4, tint = 22,
         theme = 0;
-    bool edge = false, motion = true, eco = false;
+    bool edge = true, motion = true, eco = false, names = true, adaptive = false;
+    bool trashHint = true;
+    int recent = 0;
     wstring monitor;
     vector<Pin> pins;
+    vector<wstring> excluded;
+    bool excludes(const wstring& path) const {
+        return std::any_of(excluded.begin(), excluded.end(),
+                           [&](auto& x) { return !_wcsicmp(x.c_str(), path.c_str()); });
+    }
     fs::path file = folder() / L"PrismDock.ini";
     void load() {
         auto get = [&](const wstring& key) {
@@ -34,10 +42,21 @@ struct Config {
         blur = n(L"blur", 4, 0, 24);
         tint = n(L"tint", 22, 0, 95);
         theme = n(L"theme", 0, 0, 2);
-        edge = n(L"edge", 0, 0, 1);
+        edge = n(L"edge", 1, 0, 1);
+        trashHint = n(L"trashHint", 1, 0, 1);
+        names = n(L"names", 1, 0, 1);
+        recent = n(L"recent", 3, 0, 8);
+        adaptive = n(L"adaptive", get(L"size").empty(), 0, 1);
         motion = n(L"motion", 1, 0, 1);
         eco = n(L"eco", 0, 0, 1);
         monitor = get(L"monitor");
+        excluded.clear();
+        int count = n(L"excluded", 0, 0, 4096);
+        for (int i = 0; i < count; i++) {
+            auto path = get(L"exclude" + std::to_wstring(i));
+            if (!path.empty())
+                excluded.push_back(path);
+        }
         pins.clear();
         for (int i = 0; i < n(L"count", 0, 0, 256); i++) {
             auto k = std::to_wstring(i);
@@ -45,21 +64,23 @@ struct Config {
             if (!path.empty())
                 pins.push_back({path, get(L"name" + k), get(L"icon" + k)});
         }
-        if (pins.empty()) {
-            wchar_t dir[MAX_PATH];
-            GetWindowsDirectoryW(dir, MAX_PATH);
-            pins = {{wstring(dir) + L"\\explorer.exe", L"文件资源管理器"},
-                    {wstring(dir) + L"\\System32\\notepad.exe", L"记事本"}};
-            for (auto path : {L"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-                              L"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"})
-                if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) {
-                    pins.push_back({path});
-                    break;
-                }
-            pins.push_back(
-                {L"ms-settings:", L"设置", wstring(dir) + L"\\ImmersiveControlPanel\\SystemSettings.exe"});
-            pins.push_back({bin, L"回收站"});
-        }
+        if (pins.empty())
+            resetPins();
+    }
+    void resetPins() {
+        wchar_t dir[MAX_PATH];
+        GetWindowsDirectoryW(dir, MAX_PATH);
+        pins = {{wstring(dir) + L"\\explorer.exe", L"文件资源管理器"},
+                {wstring(dir) + L"\\System32\\notepad.exe", L"记事本"}};
+        for (auto path : {L"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+                          L"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"})
+            if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) {
+                pins.push_back({path});
+                break;
+            }
+        pins.push_back(
+            {L"ms-settings:", L"设置", wstring(dir) + L"\\ImmersiveControlPanel\\SystemSettings.exe"});
+        pins.push_back({bin, L"回收站"});
     }
     bool save() const {
         auto tmp = file;
@@ -84,6 +105,13 @@ struct Config {
         num(L"tint", tint);
         num(L"theme", theme);
         num(L"edge", edge);
+        num(L"names", names);
+        num(L"trashHint", trashHint);
+        num(L"recent", recent);
+        num(L"excluded", int(excluded.size()));
+        for (size_t i = 0; i < excluded.size(); i++)
+            write(L"exclude" + std::to_wstring(i), excluded[i]);
+        num(L"adaptive", adaptive);
         num(L"eco", eco);
         num(L"motion", motion);
         write(L"monitor", monitor);

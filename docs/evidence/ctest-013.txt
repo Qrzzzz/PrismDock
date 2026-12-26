@@ -1,0 +1,12 @@
+    Start 1: modes
+1/4 Test #1: modes ............................   Passed    0.01 sec
+    Start 2: optics
+2/4 Test #2: optics ...........................   Passed    0.16 sec
+    Start 3: window_flows
+3/4 Test #3: window_flows .....................   Passed   10.75 sec
+    Start 4: shell
+4/4 Test #4: shell ............................   Passed    1.94 sec
+
+100% tests passed out of 4
+
+Total Test time (real) =  12.88 sec

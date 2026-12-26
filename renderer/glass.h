@@ -6,6 +6,7 @@
 
 struct Params {
     float w, h, x, y, rx, ry, r, a, mx, my, bend, blur, dark, tint, live, dpi;
+    float separator{}, vertical{}, pad[2]{};
 };
 struct Sprite {
     HICON icon;
@@ -37,13 +38,13 @@ class Glass {
     ComPtr<ID3D11RenderTargetView> converted;
     ComPtr<ID3D11Texture2D> linear;
     ComPtr<ID3D11ShaderResourceView> linearView;
-    float white=1.f;
+    float white = 1.f;
     vector<std::pair<HICON, ComPtr<ID3D11ShaderResourceView>>> cache;
     RECT region{};
     std::thread capture;
     std::atomic<bool> stopping{}, posted{};
     std::mutex pixels;
-    bool fp16=false;
+    bool fp16 = false;
     ComPtr<IDXGIAdapter1> adapter;
     std::atomic<bool> live = false;
     int width{}, height{};
@@ -57,6 +58,7 @@ class Glass {
     void init(HWND, HMONITOR, RECT);
     bool start();
     bool ready() const { return live.load(); }
+    void pause(){stopping=true;}
     void stop();
     void invalidate() { cache.clear(); }
     void draw(Params, const vector<Sprite>&, bool dump = false, bool debug = false);

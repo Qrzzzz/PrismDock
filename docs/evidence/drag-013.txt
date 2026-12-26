@@ -1,0 +1,40 @@
+PASS save UTF-16
+PASS reload UTF-16
+PASS four side layout at 100/125/150/200%
+PASS start dock
+PASS always visible window
+PASS pointer reaches intended window
+PASS mouse press
+PASS click launches pinned process
+PASS minimize probe
+PASS pointer reaches intended window
+PASS mouse press
+PASS restore and activate matched window
+PASS second click does not start another instance
+PASS start another test window
+PASS two test windows
+PASS pointer reaches intended window
+PASS mouse press
+PASS click opens multi-window chooser
+PASS pointer reaches intended window
+PASS mouse press
+PASS preview activates selected application
+PASS selection closes chooser
+PASS pointer reaches intended window
+PASS mouse press
+PASS drag reorders and persists
+PASS pointer reaches intended window
+PASS mouse press
+PASS drag out unpins and preserves source
+PASS OLE init
+drag end age=875, cancel=0, here=1331,1506, hit=PrismDock.Surface, match=1
+OLE result 40100, effect 0, answer 1
+PASS cancel test file recycling
+drag end age=891, cancel=0, here=1331,1506, hit=PrismDock.Surface, match=1
+OLE result 40100, effect 0, answer 1
+PASS recycle disposable test file
+drag end age=860, cancel=0, here=1254,1506, hit=PrismDock.Surface, match=1
+OLE result 40100, effect 0, answer 0
+PASS drop Shell item into Dock
+PASS pin persisted and retained source
+PASS unchanged work area and taskbar bounds

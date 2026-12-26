@@ -46,7 +46,8 @@ try {
  $dialog=Wait-PrismWindow '#32770' 'Prism Dock 设置'
  Start-Sleep -Milliseconds 350; $combo=[PrismSmoke]::GetDlgItem($dialog,10)
  if([PrismSmoke]::SendMessage($combo,0x14E,2,0) -ne 2){throw 'Mode not set'}
- if([PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,20),12,0,"56") -eq 0){throw "Edit failed"}
+ [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,35),245,0,0)
+ [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,20),1029,1,56)
  [void][PrismSmoke]::PostMessage($dialog,273,1,0)
  Start-Sleep -Milliseconds 1400
  $surface=Wait-PrismWindow 'PrismDock.Surface' 'Prism'

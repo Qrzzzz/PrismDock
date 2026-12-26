@@ -88,7 +88,7 @@ int wmain(int argc, wchar_t** argv) {
                 SetCursorPos(initial.x, initial.y);
         }
     } reset;
-    auto temp = fs::temp_directory_path() / (L"PrismFlow-" + std::to_wstring(GetTickCount64()));
+    auto temp = fs::temp_directory_path() / (L"PrismFlow-中文目录-" + std::to_wstring(GetTickCount64()));
     try {
         fs::create_directories(temp);
         auto exe = temp / L"PrismDock.exe";
@@ -213,10 +213,10 @@ int wmain(int argc, wchar_t** argv) {
             expect(shellDrop(h, binPoint, file, IDOK) && !fs::exists(file), "recycle disposable test file");
             auto doc = temp / L"Prism-pin-test.txt";
             std::ofstream(doc) << "Prism pin";
-            POINT folderPoint{LONG(l.area.left + l.span / 2 - l.step * .5f), LONG(l.area.top + l.cross)};
+            POINT folderPoint{LONG(l.area.left + l.span / 2 - l.step * .25f), LONG(l.area.top + l.cross)};
             expect(shellDrop(h, folderPoint, doc), "drop Shell item into Dock");
             c.load();
-            expect(c.pins.size() == 3 && c.pins.back().path == doc.wstring() && fs::exists(doc),
+            expect(c.pins.size() == 3 && c.pins[1].path == doc.wstring() && fs::exists(doc),
                    "pin persisted and retained source");
             OleUninitialize();
         }

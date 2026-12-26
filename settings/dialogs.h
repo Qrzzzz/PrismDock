@@ -1,5 +1,5 @@
 #pragma once
-#include "core/config.h"
+#include "catalog.h"
 #include <commdlg.h>
 #include <knownfolders.h>
 namespace settings {
@@ -27,45 +27,107 @@ struct Dialog {
     vector<wstring> monitors{L"", L"*"};
     wstring status;
     Pin pin;
-    vector<Pin> catalog;
+    Catalog catalog;
+    vector<Pin> selectedPins, draft;
+    vector<wstring> excluded;
+    HFONT heading{};
+    ~Dialog() {
+        if (heading)
+            DeleteObject(heading);
+    }
+    static bool desktopBin(bool write = false, bool hidden = false) {
+        const auto key =
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel";
+        const auto id = L"{645FF040-5081-101B-9F08-00AA002F954E}";
+        DWORD value = hidden, size = sizeof value;
+        if (!write)
+            return RegGetValueW(HKEY_CURRENT_USER, key, id, RRF_RT_REG_DWORD, nullptr, &value, &size) ==
+                       ERROR_SUCCESS &&
+                   value;
+        if (RegSetKeyValueW(HKEY_CURRENT_USER, key, id, REG_DWORD, &value, size) != ERROR_SUCCESS)
+            return false;
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+        auto view = FindWindowExW(GetShellWindow(), nullptr, L"SHELLDLL_DefView", nullptr);
+        if (!view) {
+            HWND worker = nullptr;
+            while (!view && (worker = FindWindowExW(nullptr, worker, L"WorkerW", nullptr)))
+                view = FindWindowExW(worker, nullptr, L"SHELLDLL_DefView", nullptr);
+        }
+        if (view)
+            PostMessageW(view, WM_COMMAND, 0x7103, 0);
+        return true;
+    }
     static INT_PTR CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (m == WM_INITDIALOG)
             SetWindowLongPtrW(h, DWLP_USER, l);
         auto self = (Dialog*)GetWindowLongPtrW(h, DWLP_USER);
-        return self ? self->handle(h, m, w) : FALSE;
+        return self ? self->handle(h, m, w, l) : FALSE;
     }
     bool open(HWND owner, int id) {
         return DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(id), owner, proc, LPARAM(this)) ==
                IDOK;
     }
-    INT_PTR handle(HWND h, UINT m, WPARAM w) {
+    INT_PTR handle(HWND h, UINT m, WPARAM w, LPARAM l) {
         auto send = [&](int k, UINT msg, WPARAM a = 0, LPARAM b = 0) {
             return SendDlgItemMessageW(h, k, msg, a, b);
         };
         auto selected = [&](int k) { return int(send(k, CB_GETCURSEL)); };
-        int* vals[] = {&cfg.size,    &cfg.gap,  &cfg.radius, &cfg.margin,
-                       &cfg.opacity, &cfg.bend, &cfg.blur,   &cfg.tint};
+        using Field = int Config::*;
+        static constexpr Field fields[] = {&Config::size,   &Config::gap,     &Config::radius,
+                                           &Config::margin, &Config::opacity, &Config::bend,
+                                           &Config::blur,   &Config::tint,    &Config::recent};
+        static constexpr int lo[] = {24, 0, 0, 0, 25, 0, 0, 0, 0},
+                             hi[] = {100, 32, 70, 150, 100, 42, 24, 95, 8};
+        static constexpr int anchors[] = {50, 9, 24, 10, 96, 18, 4, 22, 3};
+        auto readout = [&](int i) {
+            int v = int(send(20 + i, TBM_GETPOS));
+            auto text = std::to_wstring(v);
+            if (i == 4 || i == 7)
+                text += L"%";
+            if (i == 0 && IsDlgButtonChecked(h, 35))
+                text = L"自动";
+            SetDlgItemTextW(h, 60 + i, text.c_str());
+        };
+        auto sliders = [&](bool reset) {
+            CheckDlgButton(h, 35, reset || cfg.adaptive);
+            EnableWindow(GetDlgItem(h, 20), !IsDlgButtonChecked(h, 35));
+            for (int i = 0; i < 9; i++) {
+                send(20 + i, TBM_SETRANGE, TRUE, MAKELONG(lo[i], hi[i]));
+                send(20 + i, TBM_CLEARTICS, FALSE);
+                send(20 + i, TBM_SETTIC, 0, anchors[i]);
+                send(20 + i, TBM_SETPOS, TRUE, reset ? anchors[i] : cfg.*fields[i]);
+                readout(i);
+            }
+        };
+        if (m == WM_HSCROLL && l) {
+            int i = GetDlgCtrlID(HWND(l)) - 20;
+            if (i < 0 || i > 8)
+                return FALSE;
+            if (LOWORD(w) == TB_THUMBPOSITION) {
+                int v = int(send(20 + i, TBM_GETPOS));
+                if (abs(v - anchors[i]) <= (hi[i] - lo[i]) / 30)
+                    send(20 + i, TBM_SETPOS, TRUE, anchors[i]);
+            }
+            readout(i);
+            return TRUE;
+        }
+        if (m == WM_CTLCOLORSTATIC || m == WM_CTLCOLORDLG || m == WM_CTLCOLORBTN) {
+            int id = GetDlgCtrlID(HWND(l));
+            SetTextColor(HDC(w), id >= 70 && id <= 72 ? RGB(17, 92, 159) : RGB(38, 48, 63));
+            SetBkColor(HDC(w), RGB(255, 255, 255));
+            return INT_PTR(GetStockObject(WHITE_BRUSH));
+        }
+        if (m == WM_DRAWITEM && w == 50) {
+            catalog.draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
+            return TRUE;
+        }
         if (m == WM_INITDIALOG) {
-            if (GetDlgItem(h, 50)) {
-                ComPtr<IShellItem> root;
-                ComPtr<IEnumShellItems> it;
-                if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_AppsFolder, KF_FLAG_DEFAULT, nullptr,
-                                                   IID_PPV_ARGS(&root))) &&
-                    SUCCEEDED(root->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&it)))) {
-                    ComPtr<IShellItem> item;
-                    while (it->Next(1, item.ReleaseAndGetAddressOf(), nullptr) == S_OK) {
-                        PWSTR name = nullptr, id = nullptr;
-                        if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &name)) &&
-                            SUCCEEDED(item->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &id))) {
-                            auto i = send(50, LB_ADDSTRING, 0, LPARAM(name));
-                            send(50, LB_SETITEMDATA, i, catalog.size());
-                            catalog.push_back({apps + id, name});
-                        }
-                        CoTaskMemFree(name);
-                        CoTaskMemFree(id);
-                    }
-                }
-                send(50, LB_SETCURSEL, 0);
+            if (GetDlgItem(h, 55)) {
+                send(55, LB_SETHORIZONTALEXTENT, 4000);
+                for (auto& path : excluded)
+                    send(55, LB_ADDSTRING, 0, LPARAM(path.c_str()));
+            } else if (GetDlgItem(h, 50)) {
+                catalog.init(h);
             } else if (GetDlgItem(h, 40)) {
                 SetDlgItemTextW(h, 40, pin.name.c_str());
                 SetDlgItemTextW(h, 41, pin.icon.c_str());
@@ -86,8 +148,19 @@ struct Dialog {
                     if (monitors[i] == cfg.monitor)
                         monitor = i;
                 combo(12, monitor, list);
-                for (int i = 0; i < 8; i++)
-                    SetDlgItemInt(h, 20 + i, *vals[i], FALSE);
+                draft = cfg.pins;
+                excluded = cfg.excluded;
+                LOGFONTW f{};
+                GetObjectW((HFONT)SendMessageW(h, WM_GETFONT, 0, 0), sizeof f, &f);
+                f.lfWeight = FW_SEMIBOLD;
+                f.lfHeight = f.lfHeight * 5 / 4;
+                heading = CreateFontIndirectW(&f);
+                for (int id : {70, 71, 72})
+                    send(id, WM_SETFONT, WPARAM(heading), TRUE);
+                sliders(false);
+                CheckDlgButton(h, 34, cfg.names);
+                CheckDlgButton(h, 58, cfg.trashHint);
+                CheckDlgButton(h, 36, desktopBin());
                 CheckDlgButton(h, 11, cfg.edge);
                 EnableWindow(GetDlgItem(h, 11), cfg.mode == Mode::Intelligent);
                 CheckDlgButton(h, 30, cfg.motion);
@@ -100,7 +173,72 @@ struct Dialog {
         if (m != WM_COMMAND)
             return FALSE;
         int k = LOWORD(w);
-        if (k == 10)
+        if (k == 51 && HIWORD(w) == EN_CHANGE && catalog.list)
+            catalog.filter(h);
+        if (k == 52)
+            catalog.filter(h);
+        if (k == 50 && HIWORD(w) == LBN_SELCHANGE)
+            catalog.sync(h);
+        if (k == 35) {
+            EnableWindow(GetDlgItem(h, 20), !IsDlgButtonChecked(h, 35));
+            readout(0);
+        }
+        if (k == 39) {
+            sliders(true);
+            for (int id : {10, 12, 13, 14})
+                send(id, CB_SETCURSEL, 0);
+            for (int id : {11, 30, 34, 58})
+                CheckDlgButton(h, id, TRUE);
+            CheckDlgButton(h, 31, FALSE);
+        }
+        if (k == 54) {
+            Dialog editor{cfg};
+            editor.excluded = excluded;
+            if (editor.open(h, 104))
+                excluded = std::move(editor.excluded);
+        }
+        if (k == 56) {
+            auto path = choose(h);
+            if (!path.empty()) {
+                auto icon = integration::load(Pin{path});
+                path = icon->target;
+                if (std::none_of(excluded.begin(), excluded.end(),
+                                 [&](auto& p) { return !_wcsicmp(p.c_str(), path.c_str()); })) {
+                    excluded.push_back(path);
+                    send(55, LB_ADDSTRING, 0, LPARAM(path.c_str()));
+                }
+            }
+        }
+        if (k == 57) {
+            int i = int(send(55, LB_GETCURSEL));
+            if (i >= 0) {
+                excluded.erase(excluded.begin() + i);
+                send(55, LB_DELETESTRING, i);
+            }
+        }
+        if (k == IDOK && GetDlgItem(h, 55)) {
+            EndDialog(h, IDOK);
+            return TRUE;
+        }
+        if (k == 37) {
+            Dialog picker{cfg};
+            if (picker.open(h, 103)) {
+                for (auto& p : picker.selectedPins)
+                    if (draft.size() < 256 && std::none_of(draft.begin(), draft.end(), [&](auto& x) {
+                            return !_wcsicmp(x.path.c_str(), p.path.c_str());
+                        }))
+                        draft.push_back(p);
+                auto count = L"保存后固定 " + std::to_wstring(draft.size()) + L" 项";
+                SetDlgItemTextW(h, 33, count.c_str());
+            }
+        }
+        if (k == 38) {
+            Config defaults;
+            defaults.resetPins();
+            draft = defaults.pins;
+            SetDlgItemTextW(h, 33, L"保存后恢复默认固定项");
+        }
+        if (k == 10 || k == 39)
             EnableWindow(GetDlgItem(h, 11), selected(10) == 1);
         if (k == 42) {
             auto s = choose(h, false, true);
@@ -113,12 +251,14 @@ struct Dialog {
         }
         if (k == IDCANCEL)
             EndDialog(h, k);
-        if (k == IDOK || (k == 50 && HIWORD(w) == LBN_DBLCLK)) {
+        if (k == IDOK) {
             if (GetDlgItem(h, 50)) {
-                int i = int(send(50, LB_GETITEMDATA, send(50, LB_GETCURSEL)));
-                if (i < 0 || i >= int(catalog.size()))
+                catalog.sync(h);
+                for (auto& e : catalog.entries)
+                    if (e.checked)
+                        selectedPins.push_back(e.pin);
+                if (selectedPins.empty())
                     return TRUE;
-                pin = catalog[i];
             } else if (GetDlgItem(h, 40)) {
                 wchar_t text[4096]{};
                 GetDlgItemTextW(h, 40, text, 4096);
@@ -126,25 +266,23 @@ struct Dialog {
                 GetDlgItemTextW(h, 41, text, 4096);
                 pin.icon = text;
             } else {
-                int lo[] = {24, 0, 0, 0, 25, 0, 0, 0}, hi[] = {100, 32, 70, 150, 100, 42, 24, 95}, v[8];
-                for (int i = 0; i < 8; i++) {
-                    BOOL ok;
-                    v[i] = GetDlgItemInt(h, 20 + i, &ok, FALSE);
-                    if (!ok || v[i] < lo[i] || v[i] > hi[i]) {
-                        auto s = L"请输入 " + std::to_wstring(lo[i]) + L" 到 " + std::to_wstring(hi[i]) +
-                                 L" 之间的整数。";
-                        SetDlgItemTextW(h, 33, s.c_str());
-                        SetFocus(GetDlgItem(h, 20 + i));
-                        return TRUE;
-                    }
+                bool hide = IsDlgButtonChecked(h, 36);
+                if (hide != desktopBin() && !desktopBin(true, hide)) {
+                    SetDlgItemTextW(h, 33, L"无法更改桌面回收站");
+                    return TRUE;
                 }
                 bool enable = IsDlgButtonChecked(h, 32);
                 if (enable != startup() && !startup(true, enable)) {
                     SetDlgItemTextW(h, 33, L"无法更改开机启动设置");
                     return TRUE;
                 }
-                for (int i = 0; i < 8; i++)
-                    *vals[i] = v[i];
+                for (int i = 0; i < 9; i++)
+                    cfg.*fields[i] = int(send(20 + i, TBM_GETPOS));
+                cfg.names = IsDlgButtonChecked(h, 34);
+                cfg.trashHint = IsDlgButtonChecked(h, 58);
+                cfg.adaptive = IsDlgButtonChecked(h, 35);
+                cfg.pins = std::move(draft);
+                cfg.excluded = std::move(excluded);
                 cfg.mode = Mode(selected(10));
                 cfg.monitor = monitors.at(selected(12));
                 cfg.side = selected(13);

@@ -15,8 +15,8 @@ ctest --test-dir build --output-on-failure
 
 应用启动前先退出其他实例。LiveTest 和带 --pointer 的 FlowTest 会操作当前桌面，先阅读验收说明。交互测试在独立的临时目录内运行，保留测试结果。测试程序详细说明见 [验收记录](VALIDATION.md)。默认关闭 LOCAL_GPU_TEST 时，CTest 仅运行不需要桌面的状态策略测试。真实桌面验证程序必须单独运行。
 
-HLSL 在 CMake 配置时嵌入二进制，运行时通过系统 D3DCompiler 编译。修改着色器后重新构建。图标源程序为 app/icon.py，原始 ICO 已在仓库中。仅重新生成图标时需要 Python 3。
+构建时 CompileGlass 调用系统 D3DCompiler，将 HLSL 编译为字节码并嵌入程序。修改着色器后重新构建。图标源程序为 app/icon.py，原始 ICO 已在仓库中。仅重新生成图标时需要 Python 3。
 
-打包脚本输出主程序 ZIP、独立测试 ZIP 和 SHA256SUMS.txt，按清单取文件，回解主包复核哈希。工作流在 main、PR 和手动触发时编译、执行无桌面测试并上传构件。推送 v 开头的版本标签会创建 GitHub 预发布。不要在未更新版本号及验收记录前推送版本标签。远端 Actions 尚未实跑。
+打包脚本输出主程序 ZIP、独立测试 ZIP 和 SHA256SUMS.txt，按清单取文件，回解主包复核哈希。工作流在 main、PR 和手动触发时编译、执行无桌面测试并上传构件。推送 v 开头的版本标签会创建 GitHub 预发布。不要在未更新版本号及验收记录前推送版本标签。本次 0.1.3 本地构建未触发远端发布。
 
 CMake 保留 MSVC 配置分支，未在本机使用 Visual Studio 工具链验证。

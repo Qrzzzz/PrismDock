@@ -1,4 +1,5 @@
 #include "dock.h"
+#include "label.h"
 #include <commctrl.h>
 static const wchar_t* dockClass = L"PrismDock.Surface";
 Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
@@ -16,18 +17,58 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
     if (!h)
         throw HRESULT_FROM_WIN32(GetLastError());
     auto drop = new integration::DropTarget;
+    drop->preview = [this](wstring path) {
+        dragPath = std::move(path);
+        if (!dragIcon || dragIcon->path != dragPath) {
+            dragIcon.reset();
+            model.requestDrag(dragPath);
+        }
+    };
     drop->hover = [this](POINT p, bool enter) {
         if (!enter) {
+            if (label)
+                ShowWindow(label, SW_HIDE);
             inside = false;
+            external = false;
+            trashHover = false;
             over = -1;
             schedule();
             return false;
         }
         ScreenToClient(h, &p);
-        hover(p);
-        return over >= 0 && c.pins[over].path == bin;
+        external = true;
+        pointer = p;
+        inside = true;
+        bool wasTrash = trashHover;
+        if (!wasTrash && label && IsWindowVisible(label))
+            ShowWindow(label, SW_HIDE);
+        int n = int(tiles.size());
+        float axis = l.vertical ? p.y : p.x;
+        int nearest =
+            std::clamp(int(floorf((axis - l.span * .5f + l.divider * .5f) / l.step + n * .5f)), 0, n - 1);
+        float binPos = l.span * .5f + (nearest + .5f - n * .5f) * l.step - l.divider * .5f;
+        trashHover = nearest < int(c.pins.size()) && c.pins[nearest].path == bin &&
+                     fabsf(axis - binPos) < l.icon * .46f;
+        insertion = slot(p);
+        lastInsert = insertion;
+        over = trashHover ? nearest : -1;
+        if (wasTrash != trashHover) {
+            if (label)
+                ShowWindow(label, SW_HIDE);
+            if (trashHover && c.trashHint) {
+                float side = l.icon * 1.32f;
+                float center = l.cross + l.inward * (side - l.icon) * .5f;
+                Sprite target{nullptr, l.vertical ? center : binPos, l.vertical ? binPos : center, side,
+                              false};
+                drawLabel(label, h, l, target, L"松开以移入回收站", model.dark);
+            }
+        }
+        schedule();
+        return trashHover;
     };
-    drop->add = [this](vector<wstring> paths, bool trash) { model.drop(std::move(paths), trash); };
+    drop->add = [this](vector<wstring> paths, bool trash) {
+        model.drop(std::move(paths), trash, lastInsert);
+    };
     auto hr = RegisterDragDrop(h, drop);
     drop->Release();
     if (FAILED(hr))
@@ -35,6 +76,8 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
     reorder();
 }
 Dock::~Dock() {
+    if (label)
+        DestroyWindow(label);
     logEvent(L"destroy dock");
     glass.reset();
     RevokeDragDrop(h);
@@ -46,15 +89,26 @@ void Dock::unpin(int i) {
 }
 void Dock::reorder() {
     removing = -1;
+    l.resize(int(model.items.size()), model.items.size() > c.pins.size());
     vector<Tile> ordered;
-    for (auto& pin : c.pins) {
+    for (auto& pin : model.items) {
         auto it = std::find_if(tiles.begin(), tiles.end(), [&](auto& t) { return t.path == pin.path; });
         if (it != tiles.end())
             ordered.push_back(*it);
         else {
             Tile t{};
             t.path = pin.path;
-            t.center.value = l.span / 2 + (ordered.size() + .5f - c.pins.size() * .5f) * l.step;
+            if (tiles.empty())
+                t.entry.value = 1.f;
+            if (!external && dragPath == pin.path) {
+                t.entry.value = dragIcon ? opening.value * .7f : 0.f;
+                opening = {};
+                insertion = -1;
+            }
+            if (dragIcon && dragIcon->path == pin.path) {
+                t.icon = std::move(dragIcon);
+            }
+            t.center.value = l.span / 2 + (ordered.size() + .5f - model.items.size() * .5f) * l.step;
             ordered.push_back(t);
         }
     }
@@ -76,7 +130,7 @@ void Dock::initRenderer() {
 void Dock::background() {
     if (!glass && material != Material::Software)
         initRenderer();
-    if (glass) {
+    if (glass && (!model.shareView || !glass->ready())) {
         if (glass->start()) {
             material = Material::Real;
             KillTimer(h, 2);
@@ -88,6 +142,8 @@ void Dock::background() {
     schedule();
 }
 wstring Dock::status() const {
+    if (model.shareView)
+        return L"截图模式 · 实时捕获已暂停";
     if (!wanted)
         return L"已隐藏 · 桌面捕获已停止";
     if (material == Material::Software)
@@ -96,16 +152,38 @@ wstring Dock::status() const {
         return L"捕获不可用 · 无折射";
     return glass && glass->ready() ? L"实时桌面折射" : L"等待桌面纹理";
 }
+void Dock::sharingChanged() {
+    evaluate();
+    if (!model.shareView && wanted)
+        background();
+    if (model.shareView && glass && glass->ready()) {
+        glass->stop();
+        KillTimer(h, 2);
+        schedule();
+    }
+}
+int Dock::slot(POINT p) const {
+    float pos = (l.vertical ? p.y : p.x) - l.span * .5f + l.divider * .5f;
+    return std::clamp(int(std::round(pos / l.step + tiles.size() * .5f)), 0, int(c.pins.size()));
+}
 void Dock::evaluate() {
     auto state = watch::inspect(l.rest, l.mi.rcMonitor, c.mode, desktop);
     desktop = state.desktop;
     state.interaction = ((held >= 0 && desktop) ||
                          ((model.modal || model.preview.shown()) && wanted && own(GetForegroundWindow())));
     state.edge = edge;
-    bool show = visible(c.mode, state);
+    bool show = (model.shareView && !state.fullscreen && !state.switching) || visible(c.mode, state);
+    if (c.mode == Mode::Intelligent && !show && external && !state.fullscreen && !state.switching)
+        show = true;
     if (show == wanted) {
-        if (show && (IsIconic(h) || !IsWindowVisible(h)))
-            ShowWindow(h, SW_SHOWNOACTIVATE);
+        if (show &&
+            (IsIconic(h) || !IsWindowVisible(h) || !(GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST))) {
+            if (IsIconic(h))
+                ShowWindow(h, SW_RESTORE);
+            SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            schedule();
+        }
         return;
     }
     wanted = show;
@@ -113,16 +191,22 @@ void Dock::evaluate() {
     if (show) {
         KillTimer(h, 4);
         background();
+        next = 0;
         previous = seconds() - .016;
         tick(seconds());
         SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     } else {
+        if (label)
+            ShowWindow(label, SW_HIDE);
+        KillTimer(h, 6);
         if (glass)
-            glass->stop();
+            glass->pause();
         KillTimer(h, 2);
         inside = false;
         over = -1;
         if (state.fullscreen || state.switching) {
+            if (glass)
+                glass->stop();
             reveal = {};
             ShowWindow(h, SW_HIDE);
             SetTimer(h, 4, 15000, nullptr);
@@ -136,10 +220,15 @@ void Dock::checkEdge(POINT p) {
         return;
     bool at = l.onEdge(p, c.side);
     if (at || edge) {
-        if (at)
-            edgeUntil = seconds() + .65;
+        if (at && !edge)
+            edgeUntil = seconds() + .2;
         RECT corridor = l.rest;
         InflateRect(&corridor, 8, 8);
+        if (wanted && inside) {
+            RECT current = hit;
+            OffsetRect(&current, l.area.left, l.area.top);
+            UnionRect(&corridor, &corridor, &current);
+        }
         if (c.side == 0)
             corridor.bottom = l.mi.rcMonitor.bottom;
         if (c.side == 1)
@@ -154,54 +243,80 @@ void Dock::checkEdge(POINT p) {
             evaluate();
         }
         if (edge)
-            SetTimer(h, 3, 700, nullptr);
+            SetTimer(h, 3, 400, nullptr);
     }
 }
 void Dock::tick(double now) {
     if (!refresh || next > now)
         return;
     refresh = false;
-    double dt = std::clamp(now - previous, .001, .12);
+    double dt = now - previous > .1 ? 1. / l.hz : std::max(.001, now - previous);
+    if (trace && inside && now - previous < .1)
+        logEvent(L"frame_us " + std::to_wstring(int((now - previous) * 1000000)));
     previous = now;
     bool anim = c.motion;
-    bool moving = reveal.step(wanted ? 1.f : 0.f, dt, anim);
+    bool moving = reveal.step(wanted ? 1.f : 0.f, dt, anim, 15, 14);
     if (!wanted && reveal.value <= .001f) {
+        reveal = {};
+        if (glass)
+            glass->stop();
         ShowWindow(h, SW_HIDE);
         SetTimer(h, 4, 15000, nullptr);
         return;
     }
-    float shown = reveal.value;
+    float shown = std::clamp(reveal.value * 2.f, 0.f, 1.f);
     int n = int(tiles.size());
     float a = l.vertical ? pointer.y : pointer.x;
-    float full = l.length;
+    moving |= opening.step(external && !trashHover ? 1.f : 0.f, dt, anim);
+    float space = opening.value * l.step;
+    float full = l.length + space;
+    if (!external && space < .01f && dragIcon) {
+        dragIcon.reset();
+        if (glass)
+            glass->invalidate();
+    }
     for (int i = 0; i < n; i++) {
         auto& t = tiles[i];
-        float d = (a - l.span * .5f) / l.step - (i + .5f - n * .5f);
-        float z = inside && !drag ? .48f * expf(-.65f * d * d) : 0;
+        float d = (a - l.span * .5f + (i < int(c.pins.size()) ? .5f : -.5f) * l.divider) / l.step -
+                  (i + .5f - n * .5f);
+        float z = external ? (trashHover && over == i ? .32f : 0.f)
+                           : (inside && !drag ? .48f * expf(-.65f * d * d) : 0);
         moving |= t.zoom.step(z, dt, anim);
-        moving |= t.entry.step(i == removing ? 0.f : 1.f, dt, anim);
+        if (i < int(model.icons.size()) && model.icons[i] && model.icons[i]->path == t.path)
+            t.icon = model.icons[i];
+        if (t.icon || i == removing)
+            moving |= t.entry.step(i == removing ? 0.f : 1.f, dt, anim, 17, 16);
         if (i == removing)
             full -= (1 - t.entry.value) * l.step;
         full += l.icon * t.zoom.value;
     }
     float offset = (l.span - full) / 2 + l.pad;
-    float cross = l.cross - (1 - shown) * l.inward * 6 * l.dpi;
+    float cross = l.cross - (1 - reveal.value) * l.inward * (l.icon + l.pad * 2);
+    float dividerPos = 0, ghost = 0;
     sprites.clear();
     for (int i = 0; i < n; i++) {
         auto& t = tiles[i];
+        if (i == insertion) {
+            ghost = offset + space * .5f - (l.step - l.icon) * .5f;
+            offset += space;
+        }
+        if (i == int(c.pins.size())) {
+            dividerPos = offset + (l.divider - (l.step - l.icon)) * .5f;
+            offset += l.divider;
+        }
         float size = l.icon * (1 + t.zoom.value);
         float goal = offset + size * .5f;
         offset += size + l.step - l.icon;
         if (i == removing)
             offset -= (1 - t.entry.value) * l.step;
         if (drag && held >= 0) {
-            int to = l.index(pointer, n);
+            int to = std::min(l.index(pointer, n), int(c.pins.size()) - 1);
             if (i > held && i <= to)
                 goal -= l.step;
             if (i < held && i >= to)
                 goal += l.step;
         }
-        moving |= t.center.step(goal, dt, anim);
+        moving |= t.center.step(goal, dt, anim, 20, 17);
         float pos = t.center.value;
         double age = now - t.bounce;
         float bounce = 0;
@@ -209,17 +324,22 @@ void Dock::tick(double now) {
             bounce = float(fabs(sin(age * 10.472)) * (1 - age / .6) * l.icon * .46);
             moving = true;
         }
-        float b = cross + l.inward * ((size - l.icon) * .5f + bounce);
+        float b = cross + l.inward * ((size - l.icon) * .5f + bounce - (1 - t.entry.value) * l.icon * .18f);
         if (held == i && drag) {
             pos = a;
             b = l.vertical ? pointer.x : pointer.y;
         }
-        if (i < int(model.icons.size()) && model.icons[i])
-            t.icon = model.icons[i];
-        float factor = t.entry.value * shown;
+        float factor = std::clamp(t.entry.value, 0.f, 1.f) * shown;
         sprites.push_back({t.icon ? t.icon->image : nullptr, l.vertical ? b : pos, l.vertical ? pos : b,
-                           size * (.64f + .36f * factor),
+                           size * (.68f + .32f * t.entry.value),
                            i < int(model.running.size()) && !model.running[i].empty(), factor});
+    }
+    if (insertion == n)
+        ghost = offset + space * .5f - (l.step - l.icon) * .5f;
+    if (dragIcon && ghost > 0 && space > .1f) {
+        float side = l.icon * .86f * opening.value;
+        sprites.push_back({dragIcon->image, l.vertical ? cross : ghost, l.vertical ? ghost : cross, side,
+                           false, .88f * opening.value});
     }
     float rx = full * .5f, ry = l.icon * .5f + l.pad;
     RECT r = l.box(l.span * .5f, cross, rx, ry);
@@ -257,6 +377,8 @@ void Dock::tick(double now) {
              c.tint * .01f,
              0,
              l.dpi};
+    p.separator = dividerPos;
+    p.vertical = l.vertical ? 1.f : 0.f;
     if (glass) {
         try {
             bool save = snapshot && wanted && shown > .999f && !moving &&
@@ -271,10 +393,9 @@ void Dock::tick(double now) {
         InvalidateRect(h, nullptr, FALSE);
     if (removing >= 0 && tiles[removing].entry.value == 0 && !moving)
         removing = -1;
-    if (moving) {
+    next = now + 1. / (c.eco ? 30 : l.hz);
+    if (moving)
         refresh = true;
-        next = now + 1. / (c.eco ? 30 : l.hz);
-    }
 }
 void Dock::paint() {
     PAINTSTRUCT ps;
@@ -297,9 +418,10 @@ void Dock::hover(POINT p) {
         TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, h, 0};
         tracking = TrackMouseEvent(&t) != FALSE;
     }
+    int last = over;
     over = l.index(p, int(tiles.size()));
     float best = 1e9f;
-    for (int i = 0; i < int(sprites.size()); i++) {
+    for (int i = 0; i < int(std::min(tiles.size(), sprites.size())); i++) {
         auto s = sprites[i];
         float d = fabsf(l.vertical ? s.y - p.y : s.x - p.x);
         if (d < best) {
@@ -307,34 +429,56 @@ void Dock::hover(POINT p) {
             best = d;
         }
     }
+    if (last != over && c.names) {
+        if (label)
+            ShowWindow(label, SW_HIDE);
+        SetTimer(h, 6, last < 0 ? 300 : 125, nullptr);
+    }
     if (held >= 0 &&
         (abs(p.x - down.x) > GetSystemMetrics(SM_CXDRAG) || abs(p.y - down.y) > GetSystemMetrics(SM_CYDRAG)))
         drag = true;
     schedule();
 }
+void Dock::showLabel() {
+    if (!c.names || over < 0 || over >= int(sprites.size()) || over >= int(model.items.size()) || held >= 0 ||
+        external || !inside || !wanted)
+        return;
+    auto text = integration::title(model.items[over]);
+    if (text.empty())
+        return;
+    drawLabel(label, h, l, sprites[over], text, model.dark);
+}
 void Dock::invoke(int i) {
     model.scan();
     auto& handles = model.running[i];
+    logEvent(L"invoke matches "+std::to_wstring(handles.size()));
     if (handles.size() > 1)
-        model.preview.open(handles, l.mi.rcWork, l.rest, c.side, l.dpi);
+        model.preview.open(handles, l.mi.rcWork, l.rest, c.side, l.dpi, model.dark);
     else if (!handles.empty())
         integration::activate(handles.front());
     else {
         tiles[i].bounce = seconds();
         schedule();
-        integration::launch(h, c.pins[i].path);
+        integration::launch(h, model.items[i].path);
     }
 }
 void Dock::input(UINT m, WPARAM, LPARAM lp) {
     POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+    if (external)
+        return;
+    if (m != WM_MOUSEMOVE && label)
+        ShowWindow(label, SW_HIDE);
     if (m == WM_MOUSELEAVE) {
         tracking = false;
         inside = false;
         over = -1;
+        if (c.recent)
+            PostMessageW(model.hub, RECHECK, 0, 0);
         schedule();
         return;
     }
     hover(p);
+    if(trace&&(m==WM_LBUTTONDOWN||m==WM_LBUTTONUP))logEvent(L"gesture "+std::to_wstring(m)+L" over "+std::to_wstring(over)+L" held "+std::to_wstring(held)+L" drag "+std::to_wstring(drag));
     if (m == WM_LBUTTONDOWN && removing < 0) {
         held = over;
         down = p;
@@ -348,8 +492,15 @@ void Dock::input(UINT m, WPARAM, LPARAM lp) {
         RECT keep = l.rest;
         OffsetRect(&keep, -l.area.left, -l.area.top);
         InflateRect(&keep, int(28 * l.dpi), int(28 * l.dpi));
-        if (moved)
-            model.move(from, PtInRect(&keep, p) ? l.index(p, int(tiles.size())) : -1);
+        if (moved && from < int(tiles.size()))
+            tiles[from].center = {float(l.vertical ? p.y : p.x), 0};
+        if (moved && from >= int(c.pins.size())) {
+            if (PtInRect(&keep, p) && slot(p) < int(c.pins.size()))
+                model.drop({model.items[from].path}, false, slot(p));
+        } else if (moved)
+            model.move(from, PtInRect(&keep, p)
+                                 ? std::min(l.index(p, int(tiles.size())), int(c.pins.size()) - 1)
+                                 : -1);
         else
             invoke(from);
         PostMessageW(model.hub, RECHECK, 0, 0);
@@ -366,6 +517,10 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
     if (!d)
         return DefWindowProcW(h, m, w, lp);
     switch (m) {
+    case WM_WINDOWPOSCHANGED:
+        if (d->wanted && (((WINDOWPOS*)lp)->flags & SWP_HIDEWINDOW))
+            PostMessageW(d->model.hub, RECHECK, 0, 0);
+        break;
     case WM_PAINT:
         d->paint();
         return 0;
@@ -384,6 +539,10 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
         d->schedule();
         return 0;
     case WM_TIMER:
+        if (w == 6) {
+            KillTimer(h, 6);
+            d->showLabel();
+        }
         if (w == 4) {
             KillTimer(h, 4);
             if (!d->wanted && d->glass) {
@@ -398,12 +557,13 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
             POINT p;
             GetCursorPos(&p);
             d->checkEdge(p);
-            KillTimer(h, 3);
         }
         return 0;
     case FRAME:
         if (d->wanted) {
             d->schedule();
+            if (d->model.shareView && d->glass)
+                d->glass->stop();
             logEvent(L"texture");
         }
         return 0;

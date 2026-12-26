@@ -5,6 +5,7 @@ cbuffer Params : register(b0) {
     float2 pointer;
     float thickness, frost;
     float dark, tint, live, scale;
+    float separator, vertical; float2 pad;
 };
 Texture2D scene : register(t0);
 SamplerState linearClamp : register(s0);
@@ -42,7 +43,7 @@ float4 ps(float4 pos : SV_POSITION) : SV_TARGET {
     float2 bend = n * thickness * scale * edge * (1.15 - .42 * edge) * smoothstep(0., .10, edge);
     float2 uv = (pos.xy - bend) / size;
     float2 spread = bend * .095 / size;
-    float3 base = lerp(float3(.91, .95, 1.), float3(.066, .082, .115), dark);
+    float3 base = lerp(float3(.96, .96, .96), float3(.09, .09, .09), dark);
     float3 c = base;
     if (live > .5) {
         c = sampleScene(uv);
@@ -52,7 +53,7 @@ float4 ps(float4 pos : SV_POSITION) : SV_TARGET {
             .7 * (scene.SampleLevel(linearClamp, uv - spread, 0).b - scene.SampleLevel(linearClamp, uv, 0).b);
         c = lerp(c, base, tint);
     }
-    // Narrow cool reflection along horizontal facets. The walls reflect a darker environment.
+    // Narrow neutral reflection along horizontal facets. The walls reflect a darker environment.
     float z = max(0., -d);
     float horizontal = smoothstep(.08, .98, abs(n.y));
     float upper = saturate(-n.y);
@@ -62,12 +63,19 @@ float4 ps(float4 pos : SV_POSITION) : SV_TARGET {
     float band = 1 - smoothstep(.13, 1.28, abs(z - .52 * scale));
     float core = exp2(-z / (2.5 * scale));
     float glint = band * (.065 + horizontal * (.48 + .17 * upper) + .3 * sparkle);
-    float3 tintLight = lerp(float3(.38,.83,1.), float3(.74,.98,1.), upper);
-    float3 sky = lerp(float3(.12,.48,.84),float3(.65,.92,1.), upper);
+    float3 tintLight = lerp(.87,1.,upper);
+    float sky = lerp(.56,.89,upper);
     c *= 1 - (.08 + .23 * (1-horizontal)) * core;
     c += .017 * (1 - p.y / halfSize.y) + sky * core * (.1 * horizontal + .13 * sparkle);
     c = lerp(c, max(c,tintLight), saturate(glint));
     c += band * (.065 * horizontal + .14 * sparkle);
+    if(separator>0){
+        float2 localAxis=vertical>.5?pos.yx:pos.xy;
+        float along=abs(localAxis.x-separator);
+        float across=vertical>.5?abs(p.x):abs(p.y);
+        float stroke=(1-smoothstep(.25,1.05,along))*(1-smoothstep(-.7,.7,across-(vertical>.5?halfSize.x:halfSize.y)*.64));
+        c=lerp(c,dark>.5?1.:0.,stroke*(dark>.5?.45:.32));
+    }
     float a = mask * alpha;
     return float4(saturate(c) * a, a + (1 - mask) * shade * alpha);
 }

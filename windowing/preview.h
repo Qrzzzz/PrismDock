@@ -1,10 +1,14 @@
 #pragma once
 #include "windowing/watch.h"
 #include "shell/integration.h"
+#include <uxtheme.h>
 class Preview {
     HWND h = nullptr;
     vector<HWND> items;
     vector<HTHUMBNAIL> thumbs;
+    bool glass = false, dark = false;
+    int unit = 10;
+    HFONT font{};
     int cell = 220, height = 155, cols = 1, hover = -1;
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (m == WM_NCCREATE)
@@ -14,23 +18,54 @@ class Preview {
             return DefWindowProcW(h, m, w, l);
         if (m == WM_PAINT) {
             PAINTSTRUCT paint;
-            auto dc = BeginPaint(h, &paint);
-            FillRect(dc, &paint.rcPaint, GetSysColorBrush(COLOR_WINDOW));
+            auto target = BeginPaint(h, &paint);
+            RECT client{};
+            GetClientRect(h, &client);
+            HDC dc{};
+            auto buffer = BeginBufferedPaint(target, &client, BPBF_TOPDOWNDIB, nullptr, &dc);
+            if (!buffer)
+                dc = target;
+            int u = s->unit;
+            auto panel = s->dark ? RGB(36, 37, 40) : RGB(247, 248, 250);
+            SetDCBrushColor(dc, s->glass ? RGB(0, 0, 0) : panel);
+            FillRect(dc, &client, HBRUSH(GetStockObject(DC_BRUSH)));
             SetBkMode(dc, TRANSPARENT);
-            SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+            SelectObject(dc, s->font);
+            SelectObject(dc, GetStockObject(NULL_PEN));
+            SelectObject(dc, GetStockObject(DC_BRUSH));
             for (int i = 0; i < int(s->items.size()); i++) {
+                bool on = s->hover == i;
                 int x = i % s->cols * s->cell, y = i / s->cols * s->height;
-                RECT r{x + 4, y + 4, x + s->cell - 4, y + s->height - 4};
-                if (i == s->hover)
-                    FillRect(dc, &r, GetSysColorBrush(COLOR_HIGHLIGHT));
-                SetTextColor(dc, GetSysColor(i == s->hover ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
+                RECT tile{x + u / 2, y + u / 2, x + s->cell - u / 2, y + s->height - u / 2};
+                SetDCBrushColor(dc, on ? (s->dark ? RGB(41, 75, 107) : RGB(214, 233, 254)) : panel);
+                RoundRect(dc, tile.left, tile.top, tile.right, tile.bottom, 2 * u, 2 * u);
+                RECT r{tile.left + u, tile.bottom - 3 * u, tile.right - u, tile.bottom - u / 2};
+                SetTextColor(dc, s->dark ? RGB(250, 250, 252) : RGB(31, 38, 51));
                 wchar_t title[256]{};
                 GetWindowTextW(s->items[i], title, 256);
-                r.top = r.bottom - 26;
-                r.left += 6;
-                r.right -= 6;
                 DrawTextW(dc, title, -1, &r,
                           DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            }
+            if (buffer) {
+                // GDI writes unassociated RGB. Preserve clear corners and premultiply the card fill.
+                RGBQUAD* pixels = nullptr;
+                int pitch = 0;
+                if (s->glass && SUCCEEDED(GetBufferedPaintBits(buffer, &pixels, &pitch))) {
+                    for (int y = 0; y < client.bottom; y++)
+                        for (int x = 0; x < client.right; x++) {
+                            auto& p = pixels[y * pitch + x];
+                            if (!p.rgbRed && !p.rgbGreen && !p.rgbBlue)
+                                continue;
+                            if (RGB(p.rgbRed, p.rgbGreen, p.rgbBlue) == panel) {
+                                p.rgbRed = p.rgbRed * 3 / 5;
+                                p.rgbGreen = p.rgbGreen * 3 / 5;
+                                p.rgbBlue = p.rgbBlue * 3 / 5;
+                                p.rgbReserved = 153;
+                            } else
+                                p.rgbReserved = 255;
+                        }
+                }
+                EndBufferedPaint(buffer, TRUE);
             }
             EndPaint(h, &paint);
             return 0;
@@ -65,10 +100,12 @@ class Preview {
             DwmUnregisterThumbnail(t);
         thumbs.clear();
         DestroyWindow(old);
+        DeleteObject(font);
+        BufferedPaintUnInit();
         PostMessageW(watch::hub, RECHECK, 0, 0);
     }
     ~Preview() { close(); }
-    void open(vector<HWND> handles, RECT work, RECT dock, int side, float dpi) {
+    void open(vector<HWND> handles, RECT work, RECT dock, int side, float dpi, bool night) {
         close();
         items = std::move(handles);
         if (items.empty())
@@ -98,6 +135,17 @@ class Preview {
         if (!h)
             return;
         hover = -1;
+        dark = night;
+        unit = std::max(6, int(10 * dpi));
+        font = CreateFontW(-int(13 * dpi), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                           CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
+        BufferedPaintInit();
+        BOOL useDark = dark;
+        DwmSetWindowAttribute(h, 20, &useDark, sizeof useDark);
+        int type = 3; // DWMSBT_TRANSIENTWINDOW
+        MARGINS frame{-1, -1, -1, -1};
+        glass = SUCCEEDED(DwmSetWindowAttribute(h, 38, &type, sizeof type)) &&
+                SUCCEEDED(DwmExtendFrameIntoClientArea(h, &frame));
         int round = 2;
         DwmSetWindowAttribute(h, 33, &round, sizeof round);
         for (int i = 0; i < n; i++) {
@@ -106,11 +154,12 @@ class Preview {
                 continue;
             thumbs.push_back(thumb);
             SIZE sz{};
-            if (FAILED(DwmQueryThumbnailSourceSize(thumb, &sz)) || sz.cx < 1 || sz.cy < 1 || height < 50)
+            if (FAILED(DwmQueryThumbnailSourceSize(thumb, &sz)) || sz.cx < 1 || sz.cy < 1 ||
+                height <= 6 * unit)
                 continue;
-            float scale = std::min(float(cell - 20) / sz.cx, float(height - 44) / sz.cy);
+            float scale = std::min(float(cell - 3 * unit) / sz.cx, float(height - 6 * unit) / sz.cy);
             int a = int(sz.cx * scale), b = int(sz.cy * scale), left = (i % cols) * cell + (cell - a) / 2,
-                top = (i / cols) * height + (height - 26 - b) / 2;
+                top = (i / cols) * height + (height - 4 * unit - b) / 2;
             DWM_THUMBNAIL_PROPERTIES p{};
             p.dwFlags = DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY;
             p.fVisible = TRUE;

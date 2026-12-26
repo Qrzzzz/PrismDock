@@ -5,18 +5,23 @@
 namespace integration {
 struct Asset {
     HICON image{};
-    wstring target, id;
+    wstring target, id, path;
     ~Asset() {
         if (image)
             DestroyIcon(image);
     }
 };
 using Icon = std::shared_ptr<Asset>;
+Icon load(const Pin&);
 struct Window {
     HWND h;
     wstring exe, id;
+    bool tray = false;
 };
 vector<Window> windows(bool needIds);
+wstring fileTarget(const wstring&);
+wstring explorerPath(HWND);
+bool clientMatch(const wstring& path, const wstring& exe);
 bool matches(const Window&, const Pin&, const Icon&);
 void activate(HWND);
 void launch(HWND, const wstring&);
@@ -30,6 +35,10 @@ struct Loader {
     std::condition_variable cv;
     vector<Pin> pending;
     vector<Icon> result;
+    wstring dragPath;
+    Icon dragResult;
+    void requestDrag(wstring);
+    Icon takeDrag();
     int generation = 0, done = 0;
     bool quitting = false;
     void start(HWND);
@@ -43,6 +52,7 @@ class DropTarget final : public IDropTarget {
 
   public:
     std::function<bool(POINT, bool)> hover;
+    std::function<void(wstring)> preview;
     std::function<void(vector<wstring>, bool)> add;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** p) override {
         if (!p)

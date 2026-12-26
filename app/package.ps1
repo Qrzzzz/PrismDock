@@ -4,7 +4,7 @@ $root=Split-Path $PSScriptRoot
 Push-Location $root
 try {
  if(!(Test-Path "$Build/PrismDock.exe")){throw "Release EXE missing"}
- $base="PrismDock-0.1.2-preview-win-x64"
+ $base="PrismDock-0.1.5-preview-win-x64"
  $target=New-Item -Type Directory -Force $Output
  $stage=New-Item -Type Directory (Join-Path $target ("stage-"+[guid]::NewGuid()))
  $portable=New-Item -Type Directory (Join-Path $stage $base)

@@ -41,18 +41,37 @@ inline bool active(HWND h) {
     return c != L"Shell_TrayWnd" && c != L"Shell_SecondaryTrayWnd" && c != L"tooltips_class32" &&
            c != L"#32768";
 }
+inline bool shellAtRest() {
+    bool clear = true;
+    EnumWindows(
+        [](HWND w, LPARAM arg) -> BOOL {
+            if (!IsWindowVisible(w) || IsIconic(w) || own(w) || GetWindow(w, GW_OWNER) ||
+                (GetWindowLongPtrW(w, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) ||
+                !GetWindowTextLengthW(w) || !active(w))
+                return TRUE;
+            *reinterpret_cast<bool*>(arg) = false;
+            return FALSE;
+        },
+        LPARAM(&clear));
+    return clear;
+}
 inline State inspect(RECT dock, RECT screen, Mode mode, bool previous) {
     HWND fg = GetForegroundWindow();
     State s;
     auto c = cls(fg);
-    s.desktop = own(fg) ? previous : desktop(fg);
-    s.switching = c == L"MultitaskingViewFrame" || c == L"XamlExplorerHostIslandWindow";
+    bool transient = !fg || own(fg) || IsIconic(fg) || c == L"Shell_TrayWnd" ||
+                     c == L"Shell_SecondaryTrayWnd" || c == L"ForegroundStaging";
+    s.desktop = desktop(fg) || (mode == Mode::Desktop && transient && (previous || shellAtRest()));
+    s.switching =
+        c == L"MultitaskingViewFrame" || (mode == Mode::Desktop && c == L"XamlExplorerHostIslandWindow");
     if (mode == Mode::Desktop && s.desktop)
         return s;
     if (active(fg)) {
         auto r = bounds(fg);
-        s.fullscreen = r.left <= screen.left && r.top <= screen.top && r.right >= screen.right &&
-                       r.bottom >= screen.bottom &&
+        auto ex = GetWindowLongPtrW(fg, GWL_EXSTYLE);
+        s.fullscreen = !(ex & (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)) &&
+                       c != L"XamlExplorerHostIslandWindow" && r.left <= screen.left && r.top <= screen.top &&
+                       r.right >= screen.right && r.bottom >= screen.bottom &&
                        (!IsZoomed(fg) || !(GetWindowLongPtrW(fg, GWL_STYLE) & WS_CAPTION));
     }
     if (mode == Mode::Intelligent) {
@@ -86,6 +105,7 @@ inline void start(HWND h) {
     hub = h;
     CoCreateInstance(CLSID_VirtualDesktopManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&desktops));
     for (auto [a, b] : {std::pair{EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND},
+                        {EVENT_SYSTEM_SWITCHEND, EVENT_SYSTEM_SWITCHEND},
                         {EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND},
                         {EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND},
                         {EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH},

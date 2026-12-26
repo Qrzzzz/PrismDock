@@ -26,12 +26,16 @@ struct Layout {
         auto r = mi.rcWork;
         float along = vertical ? r.bottom - r.top : r.right - r.left,
               across = vertical ? r.right - r.left : r.bottom - r.top;
-        float scale = std::min({dpi, along / (float(c.pins.size() + 2) * (c.size + c.gap) + 48),
-                                across / (c.size * 2.15f + 42 + c.margin)});
-        icon = scale * c.size;
-        step = scale * (c.size + c.gap);
+        float logical = c.adaptive
+                            ? std::clamp(roundf(std::min(along, across) / dpi / 19.f / 2) * 2, 36.f, 72.f)
+                            : float(c.size);
+        int capacity = int(c.pins.size()) + c.recent;
+        float scale = std::min({dpi, along / ((capacity + 3) * (logical + c.gap) + 48),
+                                across / (logical * 2.15f + 42 + c.margin)});
+        icon = scale * logical;
+        step = icon + scale * c.gap;
         pad = scale * 12;
-        length = c.pins.size() * step - c.gap * scale + pad * 2;
+        length = capacity * step - c.gap * scale + pad * 2;
         span = ceilf(std::min(along, length + 2 * icon + 24 * scale));
         depth = ceilf(icon * 2.1f + scale * 40);
         float margin = std::min(scale * c.margin, across - depth);
@@ -40,6 +44,13 @@ struct Layout {
         int left = r.left + int(vertical ? edge : (along - span) / 2),
             top = r.top + int(vertical ? (along - span) / 2 : edge);
         area = {left, top, left + LONG(vertical ? depth : span), top + LONG(vertical ? span : depth)};
+        resize(int(c.pins.size()), false);
+    }
+    float divider = 0;
+    void resize(int count, bool recent) {
+        divider = recent ? std::min(step * .38f, dpi * 18) : 0;
+        length = std::max(0, count - 1) * step + icon + pad * 2 + divider;
+        int left = area.left, top = area.top;
         rest = box(span * .5f, cross, length * .5f, icon * .5f + pad);
         OffsetRect(&rest, left, top);
     }
@@ -59,11 +70,13 @@ struct Layout {
         if (!PtInRect(&r, p))
             return false;
         float a = vertical ? p.y - area.top : p.x - area.left;
-        if (fabsf(a - span * .5f) > length * .5f)
+        if (fabsf(a - span * .5f) > std::min(length * .5f, 160 * dpi))
             return false;
-        return side == 0   ? p.y >= r.bottom - 2
-               : side == 1 ? p.y <= r.top + 1
-               : side == 2 ? p.x <= r.left + 1
-                           : p.x >= r.right - 2;
+        int band = std::max(4, int(dpi * 10));
+        auto w = mi.rcWork;
+        return side == 0   ? p.y >= w.bottom - band
+               : side == 1 ? p.y < w.top + band
+               : side == 2 ? p.x < w.left + band
+                           : p.x >= w.right - band;
     }
 };

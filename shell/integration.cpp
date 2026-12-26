@@ -1,8 +1,64 @@
 #include "integration.h"
+#include "tray.h"
 #include <propsys.h>
 #include <propkey.h>
 #include <commoncontrols.h>
+#include <exdisp.h>
+#include <shlwapi.h>
 namespace integration {
+// AppsFolder also returns absolute file-system names. Keep native paths in UTF-16.
+wstring fileTarget(const wstring& value) {
+    if (value.starts_with(apps)) {
+        auto key = value.substr(apps.size());
+        if (fs::path(key).is_absolute())
+            return key;
+    }
+    return value;
+}
+static int client(const wstring& path) {
+    auto name = fs::path(path).filename().wstring();
+    if (!_wcsicmp(name.c_str(), L"QQ.exe") || !_wcsicmp(name.c_str(), L"QQ") ||
+        !_wcsicmp(name.c_str(), L"Tencent.QQ"))
+        return 1;
+    if (!_wcsicmp(name.c_str(), L"Weixin.exe") || !_wcsicmp(name.c_str(), L"WeChat.exe") || name == L"微信" ||
+        name == L"WeChat")
+        return 2;
+    return 0;
+}
+bool clientMatch(const wstring& path, const wstring& exe) {
+    int app = client(path);
+    return app && app == client(exe);
+}
+wstring explorerPath(HWND h) {
+    if (cls(h) != L"CabinetWClass")
+        return {};
+    ComPtr<IShellWindows> list;
+    if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&list))))
+        return {};
+    long count = 0;
+    list->get_Count(&count);
+    for (long i = 0; i < count; i++) {
+        VARIANT key{};
+        key.vt = VT_I4;
+        key.lVal = i;
+        ComPtr<IDispatch> item;
+        ComPtr<IWebBrowser2> browser;
+        SHANDLE_PTR handle = 0;
+        if (FAILED(list->Item(key, &item)) || !item || FAILED(item.As(&browser)) ||
+            FAILED(browser->get_HWND(&handle)) || HWND(handle) != h)
+            continue;
+        BSTR url = nullptr;
+        if (SUCCEEDED(browser->get_LocationURL(&url)) && url) {
+            wchar_t path[32768]{};
+            DWORD n = 32768;
+            auto hr = PathCreateFromUrlW(url, path, &n, 0);
+            SysFreeString(url);
+            if (SUCCEEDED(hr))
+                return path;
+        }
+    }
+    return {};
+}
 static wstring appid(IPropertyStore* store) {
     PROPVARIANT v{};
     wstring id;
@@ -16,13 +72,18 @@ wstring title(const Pin& p) {
         return p.name;
     if (p.path == bin)
         return L"回收站";
-    auto name = fs::path(p.path).stem().wstring();
+    fs::path path(fileTarget(p.path));
+    auto attr = GetFileAttributesW(path.c_str());
+    auto name = attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)
+                    ? path.filename().wstring()
+                    : path.stem().wstring();
     return name.empty() ? p.path : name;
 }
-static Icon load(const Pin& p) {
+Icon load(const Pin& p) {
     auto a = std::make_shared<Asset>();
-    a->target = p.path;
-    if (p.path.starts_with(apps)) {
+    a->path = p.path;
+    a->target = fileTarget(p.path);
+    if (a->target.starts_with(apps)) {
         a->id = p.path.substr(apps.size());
         ComPtr<IShellItem2> item;
         if (SUCCEEDED(SHCreateItemFromParsingName(p.path.c_str(), nullptr, IID_PPV_ARGS(&item)))) {
@@ -56,10 +117,10 @@ static Icon load(const Pin& p) {
         wstring path = wstring(dll) + L"\\shell32.dll";
         SHDefExtractIconW(path.c_str(), binFull() ? 32 : 31, 0, &a->image, nullptr, MAKELONG(96, 32));
     }
-    auto path = p.icon.empty() ? p.path : p.icon;
+    auto path = p.icon.empty() ? fileTarget(p.path) : p.icon;
     // Prefer the embedded, high-resolution application icon without opening Shell image lists.
-    if (!a->image && !_wcsicmp(fs::path(path).extension().c_str(),L".exe"))
-        SHDefExtractIconW(path.c_str(),0,0,&a->image,nullptr,MAKELONG(96,32));
+    if (!a->image && !_wcsicmp(fs::path(path).extension().c_str(), L".exe"))
+        SHDefExtractIconW(path.c_str(), 0, 0, &a->image, nullptr, MAKELONG(96, 32));
     if (!a->image && !_wcsicmp(fs::path(path).extension().c_str(), L".ico"))
         a->image = (HICON)LoadImageW(nullptr, path.c_str(), IMAGE_ICON, 96, 96, LR_LOADFROMFILE);
     if (!a->image) {
@@ -86,17 +147,35 @@ void Loader::start(HWND h) {
     notify = h;
     thread = std::thread([this] {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        vector<Icon> previous;
+        vector<Pin> sources;
         std::unique_lock guard(lock);
         for (;;) {
-            cv.wait(guard, [this] { return quitting || generation != done; });
+            cv.wait(guard, [this] { return quitting || generation != done || !dragPath.empty(); });
             if (quitting)
                 break;
+            if (!dragPath.empty()) {
+                auto path = std::exchange(dragPath, {});
+                guard.unlock();
+                auto icon = load(Pin{path});
+                guard.lock();
+                dragResult = std::move(icon);
+                PostMessageW(notify, ICONS, 1, 0);
+                continue;
+            }
             auto pins = pending;
             int g = generation;
             guard.unlock();
             vector<Icon> icons;
-            for (auto& pin : pins)
-                icons.push_back(load(pin));
+            for (auto& pin : pins) {
+                auto it = std::find_if(sources.begin(), sources.end(), [&](auto& old) {
+                    return old.path == pin.path && old.icon == pin.icon;
+                });
+                icons.push_back(pin.path != bin && it != sources.end() ? previous[it - sources.begin()]
+                                                                       : load(pin));
+            }
+            previous = icons;
+            sources = std::move(pins);
             guard.lock();
             if (g == generation) {
                 result = std::move(icons);
@@ -107,6 +186,15 @@ void Loader::start(HWND h) {
         guard.unlock();
         CoUninitialize();
     });
+}
+void Loader::requestDrag(wstring path) {
+    std::lock_guard guard(lock);
+    dragPath = std::move(path);
+    cv.notify_one();
+}
+Icon Loader::takeDrag() {
+    std::lock_guard guard(lock);
+    return std::move(dragResult);
 }
 void Loader::request(const vector<Pin>& pins) {
     std::lock_guard guard(lock);
@@ -131,12 +219,25 @@ Loader::~Loader() {
         thread.join();
 }
 vector<Window> windows(bool needIds) {
-    struct Scan{bool ids;vector<Window> result;} scan{needIds};
+    struct Scan {
+        bool ids;
+        vector<Window> result;
+    } scan{needIds};
     EnumWindows(
         [](HWND h, LPARAM data) -> BOOL {
-            if (!IsWindowVisible(h) || own(h) || !GetWindowTextLengthW(h) ||
+            bool tray = !IsWindowVisible(h);
+            if (own(h) || !GetWindowTextLengthW(h) ||
                 (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) || GetWindow(h, GW_OWNER))
                 return TRUE;
+            if (tray) {
+                auto type = cls(h);
+                if (type != L"Chrome_WidgetWin_1" && type != L"WeChatMainWndForPC" &&
+                    !(type.starts_with(L"Qt") && type.ends_with(L"QWindowIcon")))
+                    return TRUE;
+                auto r = bounds(h);
+                if (r.right - r.left < 360 || r.bottom - r.top < 300)
+                    return TRUE;
+            }
             DWORD cloak = 0;
             DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloak, sizeof cloak);
             if (cloak)
@@ -155,10 +256,22 @@ vector<Window> windows(bool needIds) {
             if (!getId || getId(process, &len, id) != ERROR_SUCCESS)
                 id[0] = 0;
             CloseHandle(process);
-            auto& scan=*reinterpret_cast<Scan*>(data);
-            Window v{h, exe, id};
+            auto& scan = *reinterpret_cast<Scan*>(data);
+            if (tray) {
+                int app = client(exe);
+                if (!app)
+                    return TRUE;
+                wchar_t name[96]{};
+                GetWindowTextW(h, name, 96);
+                wstring caption(name);
+                if (app == 1 && caption != L"QQ")
+                    return TRUE;
+                if (app == 2 && caption != L"微信" && caption != L"WeChat" && caption != L"Weixin")
+                    return TRUE;
+            }
+            Window v{h, exe, id, tray};
             auto c = cls(h);
-            if (c == L"ApplicationFrameWindow" || (scan.ids&&v.id.empty())) {
+            if (c == L"ApplicationFrameWindow" || (scan.ids && v.id.empty())) {
                 ComPtr<IPropertyStore> store;
                 if (SUCCEEDED(SHGetPropertyStoreForWindow(h, IID_PPV_ARGS(&store))))
                     v.id = appid(store.Get());
@@ -171,6 +284,8 @@ vector<Window> windows(bool needIds) {
     return std::move(scan.result);
 }
 bool matches(const Window& v, const Pin& p, const Icon& a) {
+    if (clientMatch(p.path, v.exe) || (a && clientMatch(a->target, v.exe)))
+        return true;
     if (a && !a->id.empty() && !v.id.empty()) {
         if (!_wcsicmp(v.id.c_str(), a->id.c_str()))
             return true;
@@ -193,11 +308,75 @@ bool matches(const Window& v, const Pin& p, const Icon& a) {
     return false;
 }
 void activate(HWND h) {
-    if (IsIconic(h))
+    if (!IsWindowVisible(h) || IsIconic(h)) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        auto proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        wchar_t path[32768]{};
+        DWORD length = 32768;
+        if (proc) {
+            QueryFullProcessImageNameW(proc, 0, path, &length);
+            CloseHandle(proc);
+        }
+        if (int app = client(path)) {
+            static std::atomic<bool> restoring{};
+            static std::jthread worker;
+            if (restoring.exchange(true))
+                return;
+            AllowSetForegroundWindow(pid);
+            worker = std::jthread([app, h, pid] {
+                bool direct = app == 1 && invokeQQ(pid);
+                bool ok = direct;
+                if (!ok && SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
+                    ok = invokeTray(app == 1);
+                    CoUninitialize();
+                }
+                // The tray may restore a different top-level HWND or disappear before Invoke returns.
+                bool found = false;
+                for (int attempt = 0; attempt < (ok ? 10 : 2) && !found; attempt++) {
+                    Sleep(60);
+                    for (auto& w : windows(false)) {
+                        DWORD owner = 0;
+                        GetWindowThreadProcessId(w.h, &owner);
+                        if (owner != pid || w.tray || !IsWindowEnabled(w.h))
+                            continue;
+                        if (IsIconic(w.h)) {
+                            if (!ok && h == w.h)
+                                ShowWindowAsync(h, SW_RESTORE);
+                            else
+                                continue;
+                        }
+                        if (w.h != h && GetForegroundWindow() != w.h) {
+                            wchar_t title[32]{};
+                            GetWindowTextW(w.h, title, 32);
+                            if (wstring(title) != L"QQ" && wstring(title) != L"微信" &&
+                                wstring(title) != L"WeChat" && wstring(title) != L"Weixin")
+                                continue;
+                        }
+                        SetForegroundWindow(w.h);
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found && direct && SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
+                    ok = invokeTray(true);
+                    CoUninitialize();
+                }
+                if (!found && !ok)
+                    logEvent(L"client tray unavailable");
+                restoring = false;
+            });
+            return;
+        }
+        if (!IsWindowVisible(h))
+            return;
         ShowWindowAsync(h, SW_RESTORE);
-    SetForegroundWindow(h);
+    }
+    auto popup = GetLastActivePopup(h);
+    SetForegroundWindow(IsWindowVisible(popup) && !IsWindowEnabled(h) ? popup : h);
 }
-void launch(HWND owner, const wstring& path) {
+void launch(HWND owner, const wstring& original) {
+    auto path = fileTarget(original);
     SHELLEXECUTEINFOW s{sizeof s};
     s.hwnd = owner;
     s.lpFile = path.c_str();
@@ -209,6 +388,17 @@ void launch(HWND owner, const wstring& path) {
                                        IID_PPV_ARGS(&a))) &&
             SUCCEEDED(a->ActivateApplication(path.substr(apps.size()).c_str(), nullptr, AO_NONE, &pid)))
             return;
+    }
+    if (fs::path(path).is_absolute()) {
+        PIDLIST_ABSOLUTE target = nullptr;
+        if (SUCCEEDED(SHParseDisplayName(path.c_str(), nullptr, &target, 0, nullptr))) {
+            s.fMask = SEE_MASK_IDLIST;
+            s.lpIDList = target;
+            s.lpFile = nullptr;
+            ShellExecuteExW(&s);
+            CoTaskMemFree(target);
+            return;
+        }
     }
     ShellExecuteExW(&s);
 }
@@ -241,6 +431,13 @@ void recycle(HWND h, const vector<wstring>& paths) {
 static FORMATETC format{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
 HRESULT DropTarget::DragEnter(IDataObject* o, DWORD k, POINTL p, DWORD* effect) {
     accepted = o->QueryGetData(&format) == S_OK;
+    STGMEDIUM medium{};
+    if (accepted && preview && SUCCEEDED(o->GetData(&format, &medium))) {
+        wchar_t path[32768]{};
+        if (DragQueryFileW((HDROP)medium.hGlobal, 0, path, 32768))
+            preview(path);
+        ReleaseStgMedium(&medium);
+    }
     return DragOver(k, p, effect);
 }
 HRESULT DropTarget::DragOver(DWORD, POINTL p, DWORD* effect) {
