@@ -1,0 +1,22 @@
+# 构建和打包
+
+使用 64 位 Windows、CMake 3.23 以上、Ninja 和支持 C++20 的 LLVM-MinGW。预览包使用 CMake 4.4.0、Ninja 1.13.2 和 [LLVM-MinGW 20261215 UCRT x86_64](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215)。编译器归档 SHA-256 为 `3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797`。将解压后的 bin、CMake 和 Ninja 放入 PATH。推荐 PowerShell 7。
+
+```powershell
+cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DLOCAL_GPU_TEST=ON
+cmake --build build --parallel 6
+ctest --test-dir build --output-on-failure
+./tests/smoke.ps1 -Exe ./build/PrismDock.exe -Seconds 10
+./build/LiveTest.exe
+./build/FlowTest.exe --pointer
+./tests/idle.ps1 -Exe ./build/PrismDock.exe -Grid -Seconds 30
+./app/package.ps1 -Build build
+```
+
+应用启动前先退出其他实例。LiveTest 和带 --pointer 的 FlowTest 会操作当前桌面，先阅读验收说明。交互测试在独立的临时目录内运行，保留测试结果。测试程序详细说明见 [验收记录](VALIDATION.md)。默认关闭 LOCAL_GPU_TEST 时，CTest 仅运行不需要桌面的状态策略测试。真实桌面验证程序必须单独运行。
+
+HLSL 在 CMake 配置时嵌入二进制，运行时通过系统 D3DCompiler 编译。修改着色器后重新构建。图标源程序为 app/icon.py，原始 ICO 已在仓库中。仅重新生成图标时需要 Python 3。
+
+打包脚本输出主程序 ZIP、独立测试 ZIP 和 SHA256SUMS.txt，按清单取文件，回解主包复核哈希。工作流在 main、PR 和手动触发时编译、执行无桌面测试并上传构件。推送 v 开头的版本标签会创建 GitHub 预发布。不要在未更新版本号及验收记录前推送版本标签。远端 Actions 尚未实跑。
+
+CMake 保留 MSVC 配置分支，未在本机使用 Visual Studio 工具链验证。

@@ -1,0 +1,9 @@
+.tools/
+build*/
+dist/
+*.user
+.vs/
+*.log
+*.ini
+*.bmp
+*.zip

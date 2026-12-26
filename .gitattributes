@@ -1,0 +1,9 @@
+* text=auto
+*.png binary
+*.ico binary
+*.bmp binary
+*.zip binary
+*.exe binary
+*.ps1 text eol=crlf
+*.rc text eol=crlf
+*.bat text eol=crlf

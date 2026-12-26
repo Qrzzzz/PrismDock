@@ -1,0 +1,1 @@
+constexpr const char shader[]=R"HLSL(@SHADER@)HLSL";

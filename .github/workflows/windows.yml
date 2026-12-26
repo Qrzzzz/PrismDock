@@ -1,0 +1,48 @@
+name: Windows x64
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install portable compiler
+        shell: pwsh
+        run: |
+          $name = 'llvm-mingw-20261215-ucrt-x86_64'
+          $url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$name.zip"
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP/llvm.zip"
+          tar -xf "$env:RUNNER_TEMP/llvm.zip" -C "$env:RUNNER_TEMP"
+          "$env:RUNNER_TEMP\$name\bin" >> $env:GITHUB_PATH
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
+      - run: cmake --build build --parallel 4
+      - run: ctest --test-dir build --output-on-failure
+      - run: ./app/package.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PrismDock-x64
+          path: dist/*
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PrismDock-x64
+          path: dist
+      - name: Create preview release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = (Get-ChildItem dist -File).FullName
+          gh release create $env:GITHUB_REF_NAME @files --repo $env:GITHUB_REPOSITORY --verify-tag --prerelease --generate-notes

@@ -1,0 +1,127 @@
+#pragma once
+#include "base.h"
+#include "windowing/policy.h"
+
+struct Pin {
+    wstring path, name, icon;
+};
+inline const wstring bin = L"shell:RecycleBinFolder", apps = L"shell:AppsFolder\\";
+struct Config {
+    Mode mode = Mode::Desktop;
+    int side = 0, size = 50, gap = 9, radius = 24, margin = 10, opacity = 96, bend = 18, blur = 4, tint = 22,
+        theme = 0;
+    bool edge = false, motion = true, eco = false;
+    wstring monitor;
+    vector<Pin> pins;
+    fs::path file = folder() / L"PrismDock.ini";
+    void load() {
+        auto get = [&](const wstring& key) {
+            wchar_t v[8192]{};
+            GetPrivateProfileStringW(L"Prism", key.c_str(), L"", v, 8192, file.c_str());
+            return wstring(v);
+        };
+        auto n = [&](const wchar_t* k, int d, int a, int b) {
+            return std::clamp(int(GetPrivateProfileIntW(L"Prism", k, d, file.c_str())), a, b);
+        };
+        mode = Mode(n(L"mode", 0, 0, 2));
+        side = n(L"side", 0, 0, 3);
+        size = n(L"size", 50, 24, 100);
+        gap = n(L"gap", 9, 0, 32);
+        radius = n(L"radius", 24, 0, 70);
+        margin = n(L"margin", 10, 0, 150);
+        opacity = n(L"opacity", 96, 25, 100);
+        bend = n(L"bend", 18, 0, 42);
+        blur = n(L"blur", 4, 0, 24);
+        tint = n(L"tint", 22, 0, 95);
+        theme = n(L"theme", 0, 0, 2);
+        edge = n(L"edge", 0, 0, 1);
+        motion = n(L"motion", 1, 0, 1);
+        eco = n(L"eco", 0, 0, 1);
+        monitor = get(L"monitor");
+        pins.clear();
+        for (int i = 0; i < n(L"count", 0, 0, 256); i++) {
+            auto k = std::to_wstring(i);
+            auto path = get(L"path" + k);
+            if (!path.empty())
+                pins.push_back({path, get(L"name" + k), get(L"icon" + k)});
+        }
+        if (pins.empty()) {
+            wchar_t dir[MAX_PATH];
+            GetWindowsDirectoryW(dir, MAX_PATH);
+            pins = {{wstring(dir) + L"\\explorer.exe", L"文件资源管理器"},
+                    {wstring(dir) + L"\\System32\\notepad.exe", L"记事本"}};
+            for (auto path : {L"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+                              L"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"})
+                if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) {
+                    pins.push_back({path});
+                    break;
+                }
+            pins.push_back(
+                {L"ms-settings:", L"设置", wstring(dir) + L"\\ImmersiveControlPanel\\SystemSettings.exe"});
+            pins.push_back({bin, L"回收站"});
+        }
+    }
+    bool save() const {
+        auto tmp = file;
+        tmp += L".new";
+
+        std::wstring text = L"\xfeff[Prism]\r\n";
+        auto write = [&](wstring k, wstring v) {
+            std::replace(v.begin(), v.end(), L'\n', L' ');
+            std::replace(v.begin(), v.end(), L'\r', L' ');
+            text += k + L"=" + v + L"\r\n";
+        };
+        auto num = [&](wstring k, int v) { write(k, std::to_wstring(v)); };
+        num(L"mode", int(mode));
+        num(L"side", side);
+        num(L"size", size);
+        num(L"gap", gap);
+        num(L"radius", radius);
+        num(L"margin", margin);
+        num(L"opacity", opacity);
+        num(L"bend", bend);
+        num(L"blur", blur);
+        num(L"tint", tint);
+        num(L"theme", theme);
+        num(L"edge", edge);
+        num(L"eco", eco);
+        num(L"motion", motion);
+        write(L"monitor", monitor);
+        num(L"count", int(pins.size()));
+        for (size_t i = 0; i < pins.size(); i++) {
+            auto k = std::to_wstring(i);
+            auto& p = pins[i];
+            write(L"path" + k, p.path);
+            write(L"name" + k, p.name);
+            write(L"icon" + k, p.icon);
+        }
+        std::ofstream out(tmp, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(text.data()), text.size() * sizeof(wchar_t));
+        out.close();
+        return out.good() &&
+               MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    }
+};
+inline bool startup(bool change = false, bool enable = false) {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, nullptr,
+                        0, KEY_QUERY_VALUE | (change ? KEY_SET_VALUE : 0), nullptr, &key,
+                        nullptr) != ERROR_SUCCESS)
+        return false;
+    const auto name = L"PrismDock";
+    wchar_t exe[32768]{};
+    GetModuleFileNameW(nullptr, exe, 32768);
+    wstring cmd = L"\"" + wstring(exe) + L"\"";
+    LONG rc;
+    if (!change)
+        rc = RegQueryValueExW(key, name, nullptr, nullptr, nullptr, nullptr);
+    else if (enable)
+        rc = RegSetValueExW(key, name, 0, REG_SZ, (BYTE*)cmd.c_str(), DWORD((cmd.size() + 1) * 2));
+    else {
+        rc = RegDeleteValueW(key, name);
+        if (rc == ERROR_FILE_NOT_FOUND)
+            rc = 0;
+    }
+    RegCloseKey(key);
+    return rc == 0;
+}

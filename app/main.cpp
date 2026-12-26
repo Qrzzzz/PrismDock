@@ -1,0 +1,569 @@
+#include "dock/dock.h"
+#include "settings/dialogs.h"
+#include <commctrl.h>
+#include <wtsapi32.h>
+using namespace integration;
+constexpr auto controller = L"PrismDock.Controller";
+constexpr UINT BINCHANGE = WM_APP + 7, SETTINGS = WM_APP + 8;
+enum Command {
+    Open = 100,
+    NewInstance,
+    Minimize,
+    Restore,
+    Close,
+    Unpin,
+    Edit,
+    Empty,
+    Add,
+    AddFolder,
+    Apps,
+    Bin,
+    Settings,
+    Quit,
+    Desktop,
+    Intelligent,
+    Always
+};
+class App {
+    static constexpr UINT EDGE_MOVE = WM_APP + 9;
+    inline static HWND edgeHub{};
+    inline static bool edgePending = false;
+    HHOOK edgeHook{};
+    inline static POINT edgePoint{};
+    // WH_MOUSE_LL executes on this process's message thread. Never block input or inspect clicks.
+    static LRESULT CALLBACK pointerEvent(int code, WPARAM w, LPARAM l) {
+        if (code == HC_ACTION && w == WM_MOUSEMOVE && edgeHub) {
+            edgePoint = reinterpret_cast<MSLLHOOKSTRUCT*>(l)->pt;
+            if (!edgePending)
+                edgePending = PostMessageW(edgeHub, EDGE_MOVE, 0, 0) != FALSE;
+        }
+        return CallNextHookEx(nullptr, code, w, l);
+    }
+    void monitorEdge(bool enabled) {
+        if (enabled && !edgeHook) {
+            edgeHub = h;
+            edgeHook = SetWindowsHookExW(WH_MOUSE_LL, pointerEvent, GetModuleHandleW(nullptr), 0);
+            if (!edgeHook)
+                logEvent(L"edge hook unavailable");
+        } else if (!enabled && edgeHook) {
+            UnhookWindowsHookEx(edgeHook);
+            edgeHook = nullptr;
+            edgeHub = nullptr;
+            edgePending = false;
+        }
+    }
+    Model model;
+    Config& c = model.config;
+    vector<std::unique_ptr<Dock>> docks;
+    vector<HMONITOR> monitors;
+    Loader loader;
+    HWND h{};
+    NOTIFYICONDATAW tray{};
+    UINT restart = RegisterWindowMessageW(L"TaskbarCreated");
+    ULONG binWatch = 0;
+    int removing = -1;
+    bool locked = false, pendingReset = false, queued = false, lastFull = false;
+    bool active() const {
+        return std::any_of(docks.begin(), docks.end(), [](auto& d) { return d->displayed(); });
+    }
+    void addTray() {
+        tray.cbSize = sizeof tray;
+        tray.hWnd = h;
+        tray.uID = 1;
+        tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        tray.uCallbackMessage = TRAY;
+        tray.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
+        if (!tray.hIcon)
+            tray.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        wcscpy_s(tray.szTip, L"Prism Dock");
+        Shell_NotifyIconW(NIM_ADD, &tray);
+    }
+    void theme() {
+        DWORD light = 1, len = sizeof light;
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &len);
+        model.dark = c.theme == 2 || (!c.theme && !light);
+    }
+    void save() {
+        if (!c.save())
+            MessageBoxW(h, L"保存失败。请将便携程序放在当前用户可写的文件夹。", L"Prism Dock", MB_ICONERROR);
+    }
+    void rebuild() {
+        logEvent(L"rebuild");
+        if (model.modal) {
+            pendingReset = true;
+            return;
+        }
+        pendingReset = false;
+        model.preview.close();
+        docks.clear();
+        monitors.clear();
+        theme();
+        EnumDisplayMonitors(
+            nullptr, nullptr,
+            [](HMONITOR m, HDC, LPRECT, LPARAM data) -> BOOL {
+                reinterpret_cast<vector<HMONITOR>*>(data)->push_back(m);
+                return TRUE;
+            },
+            LPARAM(&monitors));
+        if (locked) {
+            monitorEdge(false);
+            return;
+        }
+        auto primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+        for (auto m : monitors) {
+            MONITORINFOEXW mi{};
+            mi.cbSize = sizeof mi;
+            GetMonitorInfoW(m, &mi);
+            if (c.monitor == L"*" || c.monitor == mi.szDevice || (c.monitor.empty() && m == primary))
+                docks.push_back(std::make_unique<Dock>(model, m));
+        }
+        if (docks.empty() && primary)
+            docks.push_back(std::make_unique<Dock>(model, primary));
+        evaluate();
+        scan();
+    }
+    void scan() {
+        if (!active())
+            return;
+        auto old = model.running;
+        model.scan();
+        if (old != model.running)
+            for (auto& d : docks)
+                if (d->displayed())
+                    d->schedule();
+    }
+    void evaluate() {
+        bool was = active();
+        for (auto& d : docks)
+            d->evaluate();
+        monitorEdge(!locked && c.mode == Mode::Intelligent && c.edge &&
+                    std::any_of(docks.begin(), docks.end(),
+                                [](auto& d) { return !d->displayed() || d->edgeActive(); }));
+        if (!was && active())
+            SetTimer(h, 4, 60, nullptr);
+    }
+    void update(bool resize) {
+        save();
+        loader.request(c.pins);
+        if (resize) {
+            model.icons.clear();
+            model.running.clear();
+            for (auto& d : docks)
+                d->reorder();
+            PostMessageW(h, RESETDOCK, 0, 0);
+        } else
+            for (auto& d : docks) {
+                d->reorder();
+                d->invalidate();
+            }
+    }
+    void add(vector<Pin> pins) {
+        bool change = false;
+        for (auto& pin : pins) {
+            if (pin.path.empty() || c.pins.size() >= 256)
+                continue;
+            if (std::none_of(c.pins.begin(), c.pins.end(),
+                             [&](auto& p) { return !_wcsicmp(p.path.c_str(), pin.path.c_str()); })) {
+                c.pins.push_back(std::move(pin));
+                change = true;
+            }
+        }
+        if (change)
+            update(true);
+    }
+    void move(int i, int j) {
+        if (removing >= 0)
+            return;
+        if (i == j || i < 0 || i >= int(c.pins.size()))
+            return;
+        if (j < 0) {
+            if (c.pins.size() == 1)
+                return;
+            if (c.motion && active()) {
+                removing = i;
+                for (auto& d : docks)
+                    d->unpin(i);
+                SetTimer(h, 7, 275, nullptr);
+            } else {
+                c.pins.erase(c.pins.begin() + i);
+                update(true);
+            }
+            return;
+        }
+        if (j >= int(c.pins.size()))
+            return;
+        auto shift = [i, j](auto& items) {
+            if (int(items.size()) <= std::max(i, j))
+                return;
+            auto item = std::move(items[i]);
+            items.erase(items.begin() + i);
+            items.insert(items.begin() + j, std::move(item));
+        };
+        shift(c.pins);
+        shift(model.icons);
+        shift(model.running);
+        update(false);
+    }
+    void command(int id, int index = -1) {
+        settings::Dialog dialog{c};
+        if (id == Settings) {
+            for (auto m : monitors) {
+                MONITORINFOEXW mi{};
+                mi.cbSize = sizeof mi;
+                GetMonitorInfoW(m, &mi);
+                dialog.monitors.emplace_back(mi.szDevice);
+            }
+            if (!docks.empty())
+                dialog.status = docks.front()->status();
+            if (dialog.open(h, 101)) {
+                save();
+                pendingReset = true;
+            }
+        }
+        if (id == Quit)
+            PostMessageW(h, WM_CLOSE, 0, 0);
+        if (id >= Desktop && id <= Always) {
+            c.mode = Mode(id - Desktop);
+            save();
+            pendingReset = true;
+        }
+        if (id == Add || id == AddFolder)
+            add({Pin{settings::choose(h, id == AddFolder)}});
+        if (id == Apps && dialog.open(h, 103))
+            add({dialog.pin});
+        if (id == Bin)
+            add({Pin{bin, L"回收站"}});
+        if (index < 0 || index >= int(c.pins.size()))
+            return;
+        auto p = c.pins[index];
+        if (id == Edit) {
+            dialog.pin = p;
+            if (dialog.open(h, 102)) {
+                c.pins[index] = dialog.pin;
+                update(false);
+            }
+        }
+        if (id == Unpin)
+            move(index, -1);
+        if (id == Empty && p.path == bin)
+            SHEmptyRecycleBinW(h, nullptr, 0);
+        if (id == NewInstance)
+            launch(h, p.path);
+        if (id >= Open && id <= Close && id != NewInstance) {
+            model.scan();
+            auto handles = model.running[index];
+            if (id == Open) {
+                if (handles.empty())
+                    launch(h, p.path);
+                else
+                    activate(handles.front());
+            }
+            for (auto win : handles) {
+                if (id == Minimize)
+                    ShowWindowAsync(win, SW_MINIMIZE);
+                if (id == Restore)
+                    ShowWindowAsync(win, SW_RESTORE);
+                if (id == Close)
+                    PostMessageW(win, WM_CLOSE, 0, 0);
+            }
+        }
+    }
+    void done() {
+        model.modal = false;
+        PostMessageW(h, pendingReset ? RESETDOCK : RECHECK, 0, 0);
+    }
+    void menu(int index, POINT p) {
+        if (model.modal || removing >= 0)
+            return;
+        model.modal = true;
+        auto m = CreatePopupMenu();
+        auto row = [&](int id, const wchar_t* name, UINT style = 0) {
+            AppendMenuW(m, MF_STRING | style, id, name);
+        };
+        auto sep = [&] { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); };
+        if (index >= 0 && index < int(c.pins.size())) {
+            model.scan();
+            auto& pin = c.pins[index];
+            row(Open, title(pin).c_str());
+            SetMenuDefaultItem(m, Open, FALSE);
+            if (pin.path == bin)
+                row(Empty, L"清空回收站…", binFull() ? 0 : MF_GRAYED);
+            else if (!model.running[index].empty()) {
+                row(NewInstance, L"新建窗口");
+                row(Minimize, L"最小化所有窗口");
+                row(Restore, L"还原所有窗口");
+                row(Close, L"关闭所有窗口");
+            }
+            sep();
+            row(Edit, L"编辑名称和图标…");
+            row(Unpin, L"取消固定", c.pins.size() > 1 ? 0 : MF_GRAYED);
+            sep();
+        }
+        row(Apps, L"固定应用…");
+        row(Add, L"固定文件或快捷方式…");
+        row(AddFolder, L"固定文件夹…");
+        if (std::none_of(c.pins.begin(), c.pins.end(), [](auto& a) { return a.path == bin; }))
+            row(Bin, L"固定回收站");
+        sep();
+        for (int i = 0; i < 3; i++)
+            row(Desktop + i, std::array{L"仅在桌面显示", L"智能隐藏", L"始终显示"}[i],
+                int(c.mode) == i ? MF_CHECKED : 0);
+        sep();
+        row(Settings, L"设置…");
+        row(Quit, L"退出");
+        SetForegroundWindow(h);
+        int id = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, h, nullptr);
+        DestroyMenu(m);
+        PostMessageW(h, WM_NULL, 0, 0);
+        command(id, index);
+        done();
+    }
+    LRESULT handle(UINT m, WPARAM w, LPARAM l) {
+        if (m == restart) {
+            addTray();
+            PostMessageW(h, RESETDOCK, 0, 0);
+            return 0;
+        }
+        switch (m) {
+        case WM_CLOSE:
+            logEvent(L"close");
+            PostQuitMessage(0);
+            return 0;
+        case WM_ENDSESSION:
+            if (w)
+                PostQuitMessage(0);
+            return 0;
+        case SETTINGS:
+            if (!model.modal) {
+                model.modal = true;
+                command(Settings);
+                done();
+            }
+            return 0;
+        case WM_WTSSESSION_CHANGE:
+            if (w == WTS_SESSION_LOCK || w == WTS_SESSION_UNLOCK) {
+                locked = w == WTS_SESSION_LOCK;
+                PostMessageW(h, RESETDOCK, 0, 0);
+            }
+            return 0;
+        case WM_DISPLAYCHANGE:
+        case WM_DPICHANGED:
+        case WM_THEMECHANGED:
+        case WM_SETTINGCHANGE:
+            logEvent(L"configuration " + std::to_wstring(m) + L" " + std::to_wstring(w));
+            SetTimer(h, 5, 240, nullptr);
+            return 0;
+        case RESETDOCK:
+            rebuild();
+            return 0;
+        case RECHECK:
+            if (w == EVENT_SYSTEM_FOREGROUND || !w || w == EVENT_SYSTEM_DESKTOPSWITCH ||
+                w == EVENT_SYSTEM_MINIMIZEEND) {
+                evaluate();
+                SetTimer(h, 1, 130, nullptr);
+            } else if (!queued) {
+                queued = true;
+                SetTimer(h, 1, 40, nullptr);
+            }
+            if (w != EVENT_OBJECT_LOCATIONCHANGE && active())
+                SetTimer(h, 4, 140, nullptr);
+            return 0;
+        case WM_TIMER:
+            KillTimer(h, w);
+            if (w == 7 && removing >= 0) {
+                int i = std::exchange(removing, -1);
+                if (i < int(c.pins.size())) {
+                    c.pins.erase(c.pins.begin() + i);
+                    update(true);
+                }
+            }
+            if (w == 1) {
+                queued = false;
+                evaluate();
+            }
+            if (w == 4)
+                scan();
+            if (w == 5)
+                rebuild();
+            if (w == 6) {
+                bool full = binFull();
+                if (lastFull != full) {
+                    lastFull = full;
+                    loader.request(c.pins);
+                }
+            }
+            return 0;
+        case ICONS:
+            if (loader.take(model.icons)) {
+                logEvent(L"icons " + std::to_wstring(model.icons.size()));
+                for (auto& d : docks)
+                    d->invalidate();
+                scan();
+            }
+            return 0;
+        case BINCHANGE:
+            SetTimer(h, 6, 300, nullptr);
+            return 0;
+        case TRAY: {
+            if (l == WM_RBUTTONUP) {
+                POINT p;
+                GetCursorPos(&p);
+                menu(-1, p);
+            }
+            if (l == WM_LBUTTONUP)
+                PostMessageW(h, SETTINGS, 0, 0);
+            return 0;
+        }
+        case EDGE_MOVE: {
+            edgePending = false;
+            POINT p = edgePoint;
+
+            for (auto& d : docks)
+                if (!d->displayed() || d->edgeActive())
+                    d->checkEdge(p);
+            break;
+        }
+        }
+        return DefWindowProcW(h, m, w, l);
+    }
+    static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+        if (m == WM_NCCREATE) {
+            auto app = (App*)((CREATESTRUCTW*)l)->lpCreateParams;
+            app->h = h;
+            SetWindowLongPtrW(h, GWLP_USERDATA, LONG_PTR(app));
+        }
+        auto self = (App*)GetWindowLongPtrW(h, GWLP_USERDATA);
+        if (!self)
+            return DefWindowProcW(h, m, w, l);
+        try {
+            return self->handle(m, w, l);
+        } catch (...) {
+            logEvent(L"controller exception");
+            PostQuitMessage(2);
+            return 0;
+        }
+    }
+
+  public:
+    int run(HINSTANCE instance, bool settings) {
+        c.load();
+        WNDCLASSW wc{};
+        wc.hInstance = instance;
+        wc.lpszClassName = controller;
+        wc.lpfnWndProc = proc;
+        RegisterClassW(&wc);
+        model.hub = CreateWindowExW(WS_EX_TOOLWINDOW, controller, L"Prism Dock", WS_POPUP, 0, 0, 0, 0,
+                                    nullptr, nullptr, instance, this);
+        if (!model.hub)
+            return 1;
+        model.move = [this](int i, int j) { move(i, j); };
+        model.drop = [this](vector<wstring> paths, bool trash) {
+            if (trash) {
+                model.modal = true;
+                recycle(h, paths);
+                done();
+            } else {
+                vector<Pin> pins;
+                for (auto& path : paths)
+                    pins.push_back({path});
+                add(std::move(pins));
+            }
+        };
+        model.menu = [this](int i, POINT p) { menu(i, p); };
+        WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
+        addTray();
+        watch::start(h);
+        PIDLIST_ABSOLUTE pidl = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_RecycleBinFolder, 0, nullptr, &pidl))) {
+            SHChangeNotifyEntry entry{pidl, TRUE};
+            binWatch = SHChangeNotifyRegister(h, SHCNRF_ShellLevel | SHCNRF_InterruptLevel, SHCNE_ALLEVENTS,
+                                              BINCHANGE, 1, &entry);
+            CoTaskMemFree(pidl);
+        }
+        lastFull = binFull();
+        loader.start(h);
+        loader.request(c.pins);
+        rebuild();
+        if (settings)
+            PostMessageW(h, SETTINGS, 0, 0);
+        logEvent(L"ready");
+        HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 2, TIMER_ALL_ACCESS);
+        if (!timer)
+            timer = CreateWaitableTimerW(nullptr, FALSE, nullptr);
+        MSG msg{};
+        for (;;) {
+            for (int i = 0; i < 128 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); i++) {
+                if (msg.message == WM_QUIT) {
+                    logEvent(L"quit");
+                    CloseHandle(timer);
+                    return int(msg.wParam);
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            double next = 1e30;
+            for (auto& d : docks) {
+                d->tick(seconds());
+                next = std::min(next, d->deadline());
+            }
+            if (next >= 1e30) {
+                MsgWaitForMultipleObjectsEx(0, nullptr, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                continue;
+            }
+            LARGE_INTEGER due{};
+            due.QuadPart = -std::max(1LL, (long long)((next - seconds()) * 1e7));
+            SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
+            MsgWaitForMultipleObjectsEx(1, &timer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
+    }
+    ~App() {
+        monitorEdge(false);
+        model.preview.close();
+        docks.clear();
+        watch::stop();
+        if (binWatch)
+            SHChangeNotifyDeregister(binWatch);
+        Shell_NotifyIconW(NIM_DELETE, &tray);
+        if (h) {
+            WTSUnRegisterSessionNotification(h);
+            DestroyWindow(h);
+        }
+    }
+};
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR args, int) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    HANDLE guard = CreateMutexW(nullptr, TRUE, L"Local\\PrismDock.Instance");
+    if (!guard)
+        return 1;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        auto h = FindWindowW(controller, nullptr);
+        if (h) {
+            DWORD id;
+            GetWindowThreadProcessId(h, &id);
+            AllowSetForegroundWindow(id);
+            PostMessageW(h, SETTINGS, 0, 0);
+        }
+        CloseHandle(guard);
+        return 0;
+    }
+    trace = wcsstr(args, L"--trace") != nullptr;
+
+    snapshot = wcsstr(args, L"--snapshot") != nullptr;
+    if (FAILED(OleInitialize(nullptr)))
+        return 1;
+    INITCOMMONCONTROLSEX cc{sizeof cc, ICC_STANDARD_CLASSES};
+    InitCommonControlsEx(&cc);
+    int result = 1;
+    try {
+        App app;
+        result = app.run(inst, wcsstr(args, L"--settings") != nullptr);
+    } catch (HRESULT e) {
+        logEvent(L"startup error " + std::to_wstring(e));
+        MessageBoxW(nullptr, L"无法初始化程序坞窗口。", L"Prism Dock", MB_ICONERROR);
+    }
+    OleUninitialize();
+    ReleaseMutex(guard);
+    CloseHandle(guard);
+    return result;
+}

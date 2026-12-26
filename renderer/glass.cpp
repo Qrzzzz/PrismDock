@@ -1,0 +1,312 @@
+#include "glass.h"
+#include <wincodec.h>
+#include <d3d11_4.h>
+#include "glass_bytecode.h"
+
+static float sdrScale(const wchar_t* name) {
+    UINT n=0,m=0;
+    if(GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS,&n,&m)!=ERROR_SUCCESS)return 1;
+    vector<DISPLAYCONFIG_PATH_INFO> paths(n);
+    vector<DISPLAYCONFIG_MODE_INFO> modes(m);
+    if(QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS,&n,paths.data(),&m,modes.data(),nullptr)!=ERROR_SUCCESS)return 1;
+    for(UINT i=0;i<n;i++){
+        auto& p=paths[i];
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+        source.header={DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,sizeof source,p.sourceInfo.adapterId,p.sourceInfo.id};
+        if(DisplayConfigGetDeviceInfo(&source.header)!=ERROR_SUCCESS||_wcsicmp(name,source.viewGdiDeviceName))continue;
+        DISPLAYCONFIG_SDR_WHITE_LEVEL info{};
+        info.header={DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,sizeof info,p.targetInfo.adapterId,p.targetInfo.id};
+        if(DisplayConfigGetDeviceInfo(&info.header)==ERROR_SUCCESS&&info.SDRWhiteLevel>=1000)
+            return 1000.f/info.SDRWhiteLevel;
+    }
+    return 1;
+}
+void Glass::init(HWND h, HMONITOR monitor, RECT rect) {
+    window = h;
+    width = rect.right - rect.left;
+    height = rect.bottom - rect.top;
+    ComPtr<IDXGIFactory2> factory;
+    check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
+
+    DXGI_OUTPUT_DESC desc{};
+    for (UINT i = 0; !output && factory->EnumAdapters1(i, adapter.ReleaseAndGetAddressOf()) == S_OK; i++) {
+        ComPtr<IDXGIOutput> o;
+        for (UINT j = 0; adapter->EnumOutputs(j, o.ReleaseAndGetAddressOf()) == S_OK; j++) {
+            check(o->GetDesc(&desc));
+            if (desc.Monitor == monitor) {
+                check(o.As(&output));
+                break;
+            }
+        }
+    }
+    if (!output)
+        throw HRESULT(E_FAIL);
+    region = rect;
+    OffsetRect(&region, -desc.DesktopCoordinates.left, -desc.DesktopCoordinates.top);
+    check(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                            nullptr, 0, D3D11_SDK_VERSION, &dev, nullptr, &ctx));
+    DXGI_SWAP_CHAIN_DESC1 s{};
+    s.Width = width;
+    s.Height = height;
+    s.BufferCount = 2;
+    s.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    s.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+    s.SampleDesc.Count = 1;
+    s.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    s.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    check(factory->CreateSwapChainForComposition(dev.Get(), &s, nullptr, &swap));
+    ComPtr<IDXGIDevice> dx;
+    check(dev.As(&dx));
+    check(DCompositionCreateDevice(dx.Get(), IID_PPV_ARGS(&comp)));
+    check(comp->CreateTargetForHwnd(h, TRUE, &target));
+    check(comp->CreateVisual(&visual));
+    check(visual->SetContent(swap.Get()));
+    check(target->SetRoot(visual.Get()));
+    check(comp->Commit());
+    check(swap->GetBuffer(0, IID_PPV_ARGS(&back)));
+    check(dev->CreateRenderTargetView(back.Get(), nullptr, &rtv));
+    D3D11_TEXTURE2D_DESC t{};
+    back->GetDesc(&t);
+    t.BindFlags = D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;
+    t.MiscFlags = 0;
+    check(dev->CreateTexture2D(&t,nullptr,&scene));
+    check(dev->CreateShaderResourceView(scene.Get(),nullptr,&srv));
+    check(dev->CreateRenderTargetView(scene.Get(),nullptr,&converted));
+    white=sdrScale(desc.DeviceName);
+    check(dev->CreateVertexShader(vsBytes,sizeof vsBytes,nullptr,&vs));
+    check(dev->CreatePixelShader(psBytes,sizeof psBytes,nullptr,&ps));
+    check(dev->CreateVertexShader(iconVSBytes,sizeof iconVSBytes,nullptr,&iconVS));
+    check(dev->CreatePixelShader(iconPSBytes,sizeof iconPSBytes,nullptr,&iconPS));
+    check(dev->CreatePixelShader(convertPSBytes,sizeof convertPSBytes,nullptr,&convert));
+    D3D11_BLEND_DESC mix{};
+    auto& rt=mix.RenderTarget[0];rt.BlendEnable=TRUE;
+    rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;
+    rt.SrcBlend=rt.SrcBlendAlpha=D3D11_BLEND_ONE;
+    rt.DestBlend=rt.DestBlendAlpha=D3D11_BLEND_INV_SRC_ALPHA;
+    rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+    check(dev->CreateBlendState(&mix,&blend));
+    D3D11_BUFFER_DESC b{};
+    b.ByteWidth = sizeof(Params);
+    b.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    check(dev->CreateBuffer(&b, nullptr, &constants));
+    D3D11_SAMPLER_DESC sd{};
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sd.MaxLOD = 1;
+    check(dev->CreateSamplerState(&sd, &sampler));
+    b.ByteWidth=32;
+    check(dev->CreateBuffer(&b,nullptr,&spriteConstants));
+    if (desc.Rotation != DXGI_MODE_ROTATION_IDENTITY)
+        output.Reset();
+}
+bool Glass::start() {
+    if (capture.joinable())
+        return true;
+    live = false;
+    ComPtr<IDXGIOutputDuplication> dup;
+    if (!output || !SetWindowDisplayAffinity(window, 0x11)) {
+        logEvent(L"affinity/rotation fallback " + std::to_wstring(GetLastError()));
+        return false;
+    }
+    // Protect the implicit driver calls that DXGI may issue from the capture thread, too.
+    ComPtr<ID3D11Multithread> guard;
+    auto sourceDevice=dev;auto copy=ctx;
+    ComPtr<ID3D11Texture2D> staging;
+    D3D11_TEXTURE2D_DESC desc{};
+    scene->GetDesc(&desc);
+    desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    auto hr=ctx.As(&guard);
+    if(SUCCEEDED(hr)){
+        guard->SetMultithreadProtected(TRUE);
+        if(!guard->GetMultithreadProtected())hr=E_FAIL;
+    }
+    if(SUCCEEDED(hr)){
+        ComPtr<IDXGIOutput5> modern;
+        DXGI_FORMAT formats[]={DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_R16G16B16A16_FLOAT};
+        hr=output.As(&modern);
+        if(SUCCEEDED(hr))hr=modern->DuplicateOutput1(sourceDevice.Get(),0,2,formats,&dup);
+        if(SUCCEEDED(hr)){
+            DXGI_OUTDUPL_DESC d{};dup->GetDesc(&d);desc.Format=d.ModeDesc.Format;
+        }else if(hr!=E_ACCESSDENIED){
+            hr=output->DuplicateOutput(sourceDevice.Get(),&dup);
+        }
+        if(SUCCEEDED(hr))hr=sourceDevice->CreateTexture2D(&desc,nullptr,&staging);
+        if(SUCCEEDED(hr)&&desc.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&!linearView){
+            desc.Usage=D3D11_USAGE_DEFAULT;desc.CPUAccessFlags=0;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+            hr=dev->CreateTexture2D(&desc,nullptr,linear.ReleaseAndGetAddressOf());
+            if(SUCCEEDED(hr))hr=dev->CreateShaderResourceView(linear.Get(),nullptr,&linearView);
+        }
+        if(SUCCEEDED(hr))logEvent(L"capture format "+std::to_wstring(desc.Format)+L" SDR scale "+std::to_wstring(white));
+    }
+    if (FAILED(hr)) {
+        SetWindowDisplayAffinity(window, WDA_NONE);
+        logEvent(L"duplication failed " + std::to_wstring(hr));
+        return false;
+    }
+    stopping = false;
+    posted = false;
+    fp16=desc.Format==DXGI_FORMAT_R16G16B16A16_FLOAT;
+    capture = std::thread(&Glass::worker, this, dup, copy, staging);
+    return true;
+}
+void Glass::stop() {
+    stopping = true;
+    if (capture.joinable())
+        capture.join();
+    if (window)
+        SetWindowDisplayAffinity(window, WDA_NONE);
+}
+void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContext> copy,
+                   ComPtr<ID3D11Texture2D> staging) {
+    D3D11_TEXTURE2D_DESC fmt{};staging->GetDesc(&fmt);
+    size_t pitch=size_t(width)*(fmt.Format==DXGI_FORMAT_R16G16B16A16_FLOAT?8:4);
+    vector<BYTE> last(pitch*height);
+    bool first = true;
+    int copied=0,received=0;double since=seconds();
+    try {
+        while (!stopping) {
+            DXGI_OUTDUPL_FRAME_INFO info{};
+            ComPtr<IDXGIResource> frame;
+            auto hr = dup->AcquireNextFrame(32, &info, &frame);
+            if (hr == DXGI_ERROR_WAIT_TIMEOUT)
+                continue;
+            check(hr);
+            if(trace&&seconds()-since>=3){
+                logEvent(L"received "+std::to_wstring(received)+L" roi "+std::to_wstring(copied));
+                since=seconds();copied=received=0;
+            }
+            ++received;
+            bool needed = first;
+            if (!first && info.LastPresentTime.QuadPart) {
+                UINT bytes = 0;
+                vector<RECT> dirty(info.TotalMetadataBufferSize / sizeof(RECT) + 1);
+                if (FAILED(dup->GetFrameDirtyRects(UINT(dirty.size() * sizeof(RECT)), dirty.data(), &bytes)))
+                    needed = true;
+                for (size_t i = 0; i < bytes / sizeof(RECT) && !needed; i++)
+                    needed = overlap(region, dirty[i]);
+                vector<DXGI_OUTDUPL_MOVE_RECT> moves(
+                    info.TotalMetadataBufferSize / sizeof(DXGI_OUTDUPL_MOVE_RECT) + 1);
+                if (FAILED(
+                        dup->GetFrameMoveRects(UINT(moves.size() * sizeof(moves[0])), moves.data(), &bytes)))
+                    needed = true;
+                for (size_t i = 0; i < bytes / sizeof(moves[0]) && !needed; i++)
+                    needed = overlap(region, moves[i].DestinationRect);
+            }
+            if (needed && !stopping) {
+                ++copied;
+                ComPtr<ID3D11Texture2D> src;
+                check(frame.As(&src));
+
+                D3D11_BOX box{UINT(region.left),  UINT(region.top),    0,
+                              UINT(region.right), UINT(region.bottom), 1};
+                copy->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, src.Get(), 0, &box);
+                D3D11_MAPPED_SUBRESOURCE map{};
+                check(copy->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map));
+                bool changed = first;
+                for (int j = 0; j < height; j++) {
+                    auto a = last.data() + size_t(j) * pitch,
+                         b = static_cast<BYTE*>(map.pData) + j * map.RowPitch;
+                    if (memcmp(a, b, pitch)) {
+                        changed = true;
+                        memcpy(a, b, pitch);
+                    }
+                }
+                copy->Unmap(staging.Get(), 0);
+                if (changed) {
+                    std::lock_guard lock(pixels);
+                    copy->CopySubresourceRegion(fp16?linear.Get():scene.Get(),0,0,0,0,src.Get(),0,&box);
+                    live = true;
+                    first = false;
+                    if (!posted.exchange(true))
+                        PostMessageW(window, FRAME, 0, 0);
+                }
+            }
+            dup->ReleaseFrame();
+        }
+    } catch (HRESULT hr) {
+        if (!stopping)
+            PostMessageW(window, LOST, WPARAM(hr), 0);
+    }
+}
+ID3D11ShaderResourceView* Glass::bitmap(HICON icon){
+    for(auto& item:cache)if(item.first==icon)return item.second.Get();
+    ComPtr<IWICImagingFactory> factory; ComPtr<IWICBitmap> b;ComPtr<IWICFormatConverter> c;
+    if(FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)))||
+       FAILED(factory->CreateBitmapFromHICON(icon,&b))||FAILED(factory->CreateFormatConverter(&c)))return nullptr;
+    if(FAILED(c->Initialize(b.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom)))return nullptr;
+    D3D11_TEXTURE2D_DESC d{};
+    if(FAILED(c->GetSize(&d.Width,&d.Height)))return nullptr;
+    vector<BYTE> buf(size_t(d.Width)*d.Height*4);
+    if(FAILED(c->CopyPixels(nullptr,4*d.Width,UINT(buf.size()),buf.data())))return nullptr;
+    d.ArraySize=d.MipLevels=d.SampleDesc.Count=1;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.Usage=D3D11_USAGE_IMMUTABLE;
+    ComPtr<ID3D11Texture2D> tex;ComPtr<ID3D11ShaderResourceView> view;
+    D3D11_SUBRESOURCE_DATA data{buf.data(),d.Width*4,0};
+    check(dev->CreateTexture2D(&d,&data,&tex));check(dev->CreateShaderResourceView(tex.Get(),nullptr,&view));
+    cache.emplace_back(icon,view);
+    return view.Get();
+}
+void Glass::save(ID3D11Texture2D* src, const wchar_t* path) {
+    if(!readback){
+        D3D11_TEXTURE2D_DESC d{};scene->GetDesc(&d);d.BindFlags=0;d.Usage=D3D11_USAGE_STAGING;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        check(dev->CreateTexture2D(&d,nullptr,&readback));
+    }
+    ctx->CopyResource(readback.Get(), src);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    check(ctx->Map(readback.Get(), 0, D3D11_MAP_READ, 0, &m));
+    BITMAPINFOHEADER bi{sizeof bi, width, -height, 1, 32, BI_RGB};
+    BITMAPFILEHEADER bf{0x4d42, DWORD(54 + width * height * 4), 0, 0, 54};
+    std::ofstream out(folder() / path, std::ios::binary);
+    out.write((char*)&bf, sizeof bf).write((char*)&bi, sizeof bi);
+    for (int y = 0; y < height; y++)
+        out.write((char*)m.pData + y * m.RowPitch, width * 4);
+    ctx->Unmap(readback.Get(), 0);
+}
+void Glass::upload(const Params& u){
+    if(!posted.exchange(false)||!fp16)return;
+    Params p=u;p.live=white;
+    ctx->UpdateSubresource(constants.Get(),0,nullptr,&p,0,0);
+    ctx->OMSetRenderTargets(1,converted.GetAddressOf(),nullptr);
+    ctx->PSSetShader(convert.Get(),nullptr,0);ctx->PSSetShaderResources(0,1,linearView.GetAddressOf());
+    ctx->Draw(3,0);
+}
+void Glass::draw(Params u,const vector<Sprite>& icons,bool dump,bool debug){
+    std::lock_guard lock(pixels);
+    D3D11_VIEWPORT viewport{0,0,float(width),float(height),0,1};
+    ctx->RSSetViewports(1,&viewport);ctx->OMSetBlendState(nullptr,nullptr,~0u);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(vs.Get(),nullptr,0);
+    ctx->PSSetConstantBuffers(0,1,constants.GetAddressOf());ctx->PSSetSamplers(0,1,sampler.GetAddressOf());
+    u.live=live?1.f:0.f;upload(u);
+    ctx->UpdateSubresource(constants.Get(),0,nullptr,&u,0,0);
+    ctx->OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);
+    ctx->PSSetShader(ps.Get(),nullptr,0);ctx->PSSetShaderResources(0,1,srv.GetAddressOf());ctx->Draw(3,0);
+    ID3D11ShaderResourceView* none=nullptr;ctx->PSSetShaderResources(0,1,&none);
+    if (dump && live) {
+        save(scene.Get(), L"source.bmp");
+        save(back.Get(), L"glass.bmp");
+    }
+    ctx->OMSetBlendState(blend.Get(),nullptr,~0u);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ctx->VSSetShader(iconVS.Get(),nullptr,0);ctx->PSSetShader(iconPS.Get(),nullptr,0);
+    ctx->VSSetConstantBuffers(0,1,constants.GetAddressOf());
+    ctx->VSSetConstantBuffers(1,1,spriteConstants.GetAddressOf());
+    ctx->PSSetConstantBuffers(1,1,spriteConstants.GetAddressOf());
+    for(auto& i:icons){
+        if(i.icon)if(auto view=bitmap(i.icon)){
+            float params[8]{i.x-i.size*.5f,i.y-i.size*.5f,i.size,i.opacity};
+            ctx->UpdateSubresource(spriteConstants.Get(),0,nullptr,params,0,0);
+            ctx->PSSetShaderResources(0,1,&view);ctx->Draw(4,0);
+        }
+        if(i.running){
+            float params[8]{i.x-2*u.dpi,i.y+i.size*.5f+2*u.dpi,4*u.dpi,1,
+                u.dark?1.f:.08f,u.dark?1.f:.13f,u.dark?1.f:.2f,u.a};
+            ctx->UpdateSubresource(spriteConstants.Get(),0,nullptr,params,0,0);ctx->Draw(4,0);
+        }
+    }
+    ctx->PSSetShaderResources(0,1,&none);
+    ctx->OMSetRenderTargets(0,nullptr,nullptr);
+    if (debug)
+        save(back.Get(), L"surface.bmp");
+    check(swap->Present(0, 0));
+}

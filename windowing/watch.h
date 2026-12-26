@@ -1,0 +1,108 @@
+#pragma once
+#include "core/base.h"
+#include "policy.h"
+namespace watch {
+inline HWND hub{};
+inline vector<HWINEVENTHOOK> hooks;
+inline ComPtr<IVirtualDesktopManager> desktops;
+inline bool desktop(HWND h) {
+    if (!h)
+        return false;
+    auto c = cls(h);
+    auto shell = GetShellWindow();
+    if (h == shell || h == GetDesktopWindow())
+        return true;
+    if (c != L"WorkerW" && c != L"Progman")
+        return false;
+    DWORD a = 0, b = 0;
+    GetWindowThreadProcessId(h, &a);
+    GetWindowThreadProcessId(shell, &b);
+    return a && a == b;
+}
+inline bool active(HWND h) {
+    if (!h || own(h) || !IsWindowVisible(h) || IsIconic(h) || desktop(h))
+        return false;
+    // A zero-alpha layered overlay can span all monitors without obscuring the Dock.
+    if (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_LAYERED) {
+        BYTE alpha = 255;
+        DWORD flags = 0;
+        COLORREF key = 0;
+        if (GetLayeredWindowAttributes(h, &key, &alpha, &flags) && (flags & LWA_ALPHA) && alpha == 0)
+            return false;
+    }
+    DWORD cloaked = 0;
+    DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
+    if (cloaked)
+        return false;
+    BOOL here = TRUE;
+    if (desktops && SUCCEEDED(desktops->IsWindowOnCurrentVirtualDesktop(h, &here)) && !here)
+        return false;
+    auto c = cls(h);
+    return c != L"Shell_TrayWnd" && c != L"Shell_SecondaryTrayWnd" && c != L"tooltips_class32" &&
+           c != L"#32768";
+}
+inline State inspect(RECT dock, RECT screen, Mode mode, bool previous) {
+    HWND fg = GetForegroundWindow();
+    State s;
+    auto c = cls(fg);
+    s.desktop = own(fg) ? previous : desktop(fg);
+    s.switching = c == L"MultitaskingViewFrame" || c == L"XamlExplorerHostIslandWindow";
+    if (mode == Mode::Desktop && s.desktop)
+        return s;
+    if (active(fg)) {
+        auto r = bounds(fg);
+        s.fullscreen = r.left <= screen.left && r.top <= screen.top && r.right >= screen.right &&
+                       r.bottom >= screen.bottom &&
+                       (!IsZoomed(fg) || !(GetWindowLongPtrW(fg, GWL_STYLE) & WS_CAPTION));
+    }
+    if (mode == Mode::Intelligent) {
+        struct Probe {
+            RECT dock;
+            bool hit = false;
+        } p{dock};
+        EnumWindows(
+            [](HWND h, LPARAM arg) -> BOOL {
+                auto& p = *reinterpret_cast<Probe*>(arg);
+                if (!IsWindowVisible(h) || IsIconic(h) || own(h) || !overlap(bounds(h), p.dock))
+                    return TRUE;
+                if ((GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TRANSPARENT) || !active(h))
+                    return TRUE;
+
+                p.hit = true;
+                return FALSE;
+            },
+            LPARAM(&p));
+        s.covered = p.hit;
+    }
+    return s;
+}
+inline void CALLBACK notify(HWINEVENTHOOK, DWORD e, HWND h, LONG obj, LONG child, DWORD, DWORD) {
+    if (e >= EVENT_OBJECT_CREATE && (obj != OBJID_WINDOW || child != CHILDID_SELF ||
+                                     (e == EVENT_OBJECT_LOCATIONCHANGE && GetAncestor(h, GA_ROOT) != h)))
+        return;
+    PostMessageW(hub, RECHECK, e, 0);
+}
+inline void start(HWND h) {
+    hub = h;
+    CoCreateInstance(CLSID_VirtualDesktopManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&desktops));
+    for (auto [a, b] : {std::pair{EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND},
+                        {EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND},
+                        {EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND},
+                        {EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH},
+                        {EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE},
+                        {EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE},
+                        {EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED}}) {
+        auto hook =
+            SetWinEventHook(a, b, nullptr, notify, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        if (!hook)
+            throw HRESULT_FROM_WIN32(GetLastError());
+        hooks.push_back(hook);
+    }
+}
+inline void stop() {
+    for (auto h : hooks)
+        UnhookWinEvent(h);
+    hooks.clear();
+    desktops.Reset();
+}
+} // namespace watch

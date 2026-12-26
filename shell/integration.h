@@ -1,0 +1,69 @@
+#pragma once
+#include "core/config.h"
+#include <functional>
+#include <condition_variable>
+namespace integration {
+struct Asset {
+    HICON image{};
+    wstring target, id;
+    ~Asset() {
+        if (image)
+            DestroyIcon(image);
+    }
+};
+using Icon = std::shared_ptr<Asset>;
+struct Window {
+    HWND h;
+    wstring exe, id;
+};
+vector<Window> windows(bool needIds);
+bool matches(const Window&, const Pin&, const Icon&);
+void activate(HWND);
+void launch(HWND, const wstring&);
+void recycle(HWND, const vector<wstring>&);
+bool binFull();
+wstring title(const Pin&);
+struct Loader {
+    HWND notify{};
+    std::thread thread;
+    std::mutex lock;
+    std::condition_variable cv;
+    vector<Pin> pending;
+    vector<Icon> result;
+    int generation = 0, done = 0;
+    bool quitting = false;
+    void start(HWND);
+    void request(const vector<Pin>&);
+    bool take(vector<Icon>&);
+    ~Loader();
+};
+class DropTarget final : public IDropTarget {
+    ULONG refs = 1;
+    bool accepted = false;
+
+  public:
+    std::function<bool(POINT, bool)> hover;
+    std::function<void(vector<wstring>, bool)> add;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** p) override {
+        if (!p)
+            return E_POINTER;
+        *p = nullptr;
+        if (id != IID_IUnknown && id != IID_IDropTarget)
+            return E_NOINTERFACE;
+        *p = this;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        auto n = --refs;
+        if (!n)
+            delete this;
+        return n;
+    }
+    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject*, DWORD, POINTL, DWORD*) override;
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL, DWORD*) override;
+    HRESULT STDMETHODCALLTYPE DragLeave() override;
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject*, DWORD, POINTL, DWORD*) override;
+};
+} // namespace integration

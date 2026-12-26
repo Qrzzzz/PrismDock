@@ -1,0 +1,12 @@
+{
+  "DesktopThroughout": false,
+  "Seconds": 64.3510268,
+  "CPUPercent": 0.2803844089619913,
+  "MeanWSMiB": 158.76171875,
+  "MeanPrivateMiB": 121.93157552083333,
+  "GPUCount": 60,
+  "BusiestEngineMeanPercent": 9.847624548471481,
+  "BusiestEngineMaxPercent": 14.455645988724985,
+  "TextureEvents": 3190,
+  "StateChanges": 4
+}

@@ -1,0 +1,13 @@
+{
+  "Grid": true,
+  "VisibleThroughout": true,
+  "Seconds": 32.1451929,
+  "CPUPercent": 0.038487859605033384,
+  "MeanWSMiB": 107.840234375,
+  "MeanPrivateMiB": 80.65234375,
+  "GPUCount": 30,
+  "BusiestEngineMeanPercent": 6.566993209257415,
+  "BusiestEngineMaxPercent": 6.953782023373058,
+  "TextureEvents": 0,
+  "StateChanges": 0
+}

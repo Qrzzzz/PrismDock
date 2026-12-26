@@ -1,0 +1,5 @@
+Desktop visible False
+Desktop mode CPU 0.000% WS 31.25 MiB private 6.94 MiB
+Settings saved. Always visible True
+Always mode CPU 0.347% WS 157.43 MiB private 121.23 MiB
+Process exit 0
