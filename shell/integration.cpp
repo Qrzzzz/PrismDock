@@ -1,4 +1,5 @@
 #include "integration.h"
+#include "icon_batch.h"
 #include "tray.h"
 #include <propsys.h>
 #include <propkey.h>
@@ -16,12 +17,11 @@ wstring fileTarget(const wstring& value) {
     return value;
 }
 static int client(const wstring& path) {
-    auto name = fs::path(path).filename().wstring();
-    if (!_wcsicmp(name.c_str(), L"QQ.exe") || !_wcsicmp(name.c_str(), L"QQ") ||
-        !_wcsicmp(name.c_str(), L"Tencent.QQ"))
+    auto name = PathFindFileNameW(path.c_str());
+    if (!_wcsicmp(name, L"QQ.exe") || !_wcsicmp(name, L"QQ") || !_wcsicmp(name, L"Tencent.QQ"))
         return 1;
-    if (!_wcsicmp(name.c_str(), L"Weixin.exe") || !_wcsicmp(name.c_str(), L"WeChat.exe") || name == L"微信" ||
-        name == L"WeChat")
+    if (!_wcsicmp(name, L"Weixin.exe") || !_wcsicmp(name, L"WeChat.exe") || !wcscmp(name, L"微信") ||
+        !_wcsicmp(name, L"WeChat"))
         return 2;
     return 0;
 }
@@ -185,12 +185,19 @@ void Loader::start(HWND h) {
             int g = generation;
             guard.unlock();
             vector<Icon> icons;
-            for (auto& pin : pins) {
-                auto it = std::find_if(sources.begin(), sources.end(), [&](auto& old) {
-                    return old.path == pin.path && old.icon == pin.icon;
-                });
-                icons.push_back(it != sources.end() ? previous[it - sources.begin()]
-                                                    : load(pin, binState.load()));
+            {
+                IconBatch batch;
+                for (auto& pin : pins) {
+                    auto it = std::find_if(sources.begin(), sources.end(), [&](auto& old) {
+                        return old.path == pin.path && old.icon == pin.icon;
+                    });
+                    Icon icon;
+                    if (it != sources.end())
+                        icon = previous[it - sources.begin()];
+                    else if (notify && pin.path.starts_with(apps) && fileTarget(pin.path).starts_with(apps))
+                        icon = batch.resolve(pin);
+                    icons.push_back(icon ? std::move(icon) : load(pin, binState.load()));
+                }
             }
             previous = icons;
             sources = std::move(pins);
@@ -323,11 +330,11 @@ bool matches(const Window& v, const Pin& p, const Icon& a) {
                 v.id.find(L"immersivecontrolpanel") != wstring::npos) ||
                v.exe.ends_with(L"SystemSettings.exe");
     if (_wcsicmp(v.exe.c_str(), target.c_str()) == 0) {
-        if (!_wcsicmp(fs::path(v.exe).filename().c_str(), L"explorer.exe"))
+        if (!_wcsicmp(PathFindFileNameW(v.exe.c_str()), L"explorer.exe"))
             return cls(v.h) == L"CabinetWClass";
         return true;
     }
-    if (!_wcsicmp(fs::path(target).filename().c_str(), L"notepad.exe") &&
+    if (!_wcsicmp(PathFindFileNameW(target.c_str()), L"notepad.exe") &&
         v.id.find(L"WindowsNotepad") != wstring::npos)
         return true;
     return false;
@@ -455,7 +462,7 @@ void recycle(HWND h, const vector<wstring>& paths) {
 }
 static FORMATETC format{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
 HRESULT DropTarget::DragEnter(IDataObject* o, DWORD k, POINTL p, DWORD* effect) {
-    accepted = o->QueryGetData(&format) == S_OK;
+    accepted = (!allow || allow()) && o->QueryGetData(&format) == S_OK;
     STGMEDIUM medium{};
     if (accepted && preview && SUCCEEDED(o->GetData(&format, &medium))) {
         wchar_t path[32768]{};

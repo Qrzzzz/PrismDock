@@ -46,13 +46,16 @@ try {
  $dialog=Wait-PrismWindow '#32770' 'Prism Dock 设置'
  Start-Sleep -Milliseconds 350; $combo=[PrismSmoke]::GetDlgItem($dialog,10)
  if([PrismSmoke]::SendMessage($combo,0x14E,2,0) -ne 2){throw 'Mode not set'}
+ [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,82),245,0,0)
+ [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,93),245,0,0)
+ [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,81),245,0,0)
  [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,35),245,0,0)
  [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,20),1029,1,56)
  [void][PrismSmoke]::PostMessage($dialog,273,1,0)
  Start-Sleep -Milliseconds 1400
  $surface=Wait-PrismWindow 'PrismDock.Surface' 'Prism'
  $ini=Get-Content "$dir/PrismDock.ini" -Raw
- if(!$ini.Contains("size=56") -or !$ini.Contains("mode=2")){throw "Settings not persisted"}
+ if(!$ini.Contains("size=56") -or !$ini.Contains("mode=2") -or !$ini.Contains("appearance=3")){throw "Settings not persisted"}
  "Settings saved. Always visible $([PrismSmoke]::IsWindowVisible($surface))"
  Measure-Prism "Always mode"
  if($p.HasExited){throw "Unexpected exit $($p.ExitCode)"}

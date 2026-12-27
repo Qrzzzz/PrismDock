@@ -3,6 +3,8 @@
 struct Motion {
     float value{}, velocity{};
     bool step(float goal, double delta, bool animate, float decay = 25, float frequency = 0) {
+        if (value == goal && velocity == 0)
+            return false;
         if (!animate) {
             value = goal;
             velocity = 0;

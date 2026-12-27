@@ -13,7 +13,8 @@ struct Model {
     vector<vector<HWND>> running;
     Preview preview;
     HWND hub{}, lastQQ{}, lastWeixin{};
-    bool modal = false, dark = false;
+    bool modal = false, dark = false, systemMotion = true;
+    bool animate() const { return config.motion && systemMotion; }
     std::function<void(wstring)> requestDrag;
     std::function<void(int, POINT)> menu;
     std::function<void(int, int)> move;
@@ -27,9 +28,8 @@ struct Model {
         running.assign(items.size(), {});
         for (size_t i = 0; i < items.size(); i++) {
             HWND hidden = nullptr;
+            auto icon = i < icons.size() && icons[i] && icons[i]->path == items[i].path ? icons[i] : nullptr;
             for (auto& w : windows) {
-                auto icon =
-                    i < icons.size() && icons[i] && icons[i]->path == items[i].path ? icons[i] : nullptr;
                 if (!integration::matches(w, items[i], icon) && w.h != items[i].window)
                     continue;
                 if (!w.tray)
@@ -56,7 +56,7 @@ class Dock {
     std::unique_ptr<Glass> glass;
     vector<Tile> tiles;
     vector<Sprite> sprites;
-    Motion reveal;
+    Motion reveal, extent;
     bool wanted = false, desktop = false, inside = false, edge = false, tracking = false, drag = false,
          refresh = false;
     POINT pointer{-1000, -1000}, down{};
@@ -98,11 +98,6 @@ class Dock {
     }
     void checkEdge(POINT);
     void schedule() { refresh = true; }
-    void invalidate() {
-        if (glass)
-            glass->invalidate();
-        schedule();
-    }
     void tick(double);
     double deadline() const { return refresh ? next : 1e30; }
     bool interacting() const { return held >= 0 || external || inside; }

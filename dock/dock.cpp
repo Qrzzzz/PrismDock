@@ -17,6 +17,7 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
     if (!h)
         throw HRESULT_FROM_WIN32(GetLastError());
     auto drop = new integration::DropTarget;
+    drop->allow = [this]() { return !model.modal; };
     drop->preview = [this](wstring path) {
         dragPath = std::move(path);
         if (!dragIcon || dragIcon->path != dragPath) {
@@ -91,7 +92,10 @@ void Dock::unpin(int i) {
 void Dock::reorder() {
     removing = -1;
     l.resize(int(model.items.size()), model.items.size() > c.pins.size());
+    if (tiles.empty())
+        extent.value = l.length;
     vector<Tile> ordered;
+    ordered.reserve(model.items.size());
     for (auto& pin : model.items) {
         auto it = std::find_if(tiles.begin(), tiles.end(), [&](auto& t) { return t.path == pin.path; });
         if (it != tiles.end())
@@ -103,13 +107,15 @@ void Dock::reorder() {
                 t.entry.value = 1.f;
             if (!external && dragPath == pin.path) {
                 t.entry.value = dragIcon ? opening.value * .7f : 0.f;
+                extent.value += opening.value * l.step;
                 opening = {};
                 insertion = -1;
             }
             if (dragIcon && dragIcon->path == pin.path) {
                 t.icon = std::move(dragIcon);
             }
-            t.center.value = l.span / 2 + (ordered.size() + .5f - model.items.size() * .5f) * l.step;
+            t.center.value = l.span / 2 + (ordered.size() + .5f - model.items.size() * .5f) * l.step +
+                             (ordered.size() < c.pins.size() ? -.5f : .5f) * l.divider;
             ordered.push_back(t);
         }
     }
@@ -132,7 +138,9 @@ void Dock::background() {
     if (!glass && material != Material::Software)
         initRenderer();
     if (glass && (!model.shareView || !glass->ready())) {
-        if (glass->start()) {
+        // Refraction bends inwards. Only the outermost blur taps extend past the glass.
+        auto crop = l.box(l.span * .5f, l.cross, l.span * .5f, l.icon * .5f + l.pad + c.blur * l.dpi + 2);
+        if (glass->start(crop, c.eco)) {
             material = Material::Real;
             KillTimer(h, 2);
         } else {
@@ -193,7 +201,7 @@ void Dock::evaluate() {
         KillTimer(h, 4);
         background();
         next = 0;
-        previous = seconds() - .016;
+        previous = seconds() - 1. / l.hz;
         tick(seconds());
         SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     } else {
@@ -255,9 +263,11 @@ void Dock::tick(double now) {
     if (trace && inside && now - previous < .1)
         logEvent(L"frame_us " + std::to_wstring(int((now - previous) * 1000000)));
     previous = now;
-    bool anim = c.motion;
-    bool moving = reveal.step(wanted ? 1.f : 0.f, dt, anim, 15, 14);
+    bool anim = model.animate();
+    bool moving = reveal.step(wanted ? 1.f : 0.f, dt, anim, wanted ? 17.f : 16.f, wanted ? 13.f : 9.f);
     if (!wanted && reveal.value <= .001f) {
+        if (!IsWindowVisible(h) && !glass)
+            return;
         reveal = {};
         if (glass)
             glass->stop();
@@ -281,13 +291,13 @@ void Dock::tick(double now) {
     shown = shown * shown * (3 - 2 * shown);
     int n = int(tiles.size());
     float a = l.vertical ? pointer.y : pointer.x;
-    moving |= opening.step(external && !trashHover ? 1.f : 0.f, dt, anim);
+    moving |= opening.step(external && !trashHover ? 1.f : 0.f, dt, anim, 24, 15);
     float space = opening.value * l.step;
-    float full = l.length + space;
+    float length = l.length - (removing >= 0 ? l.step : 0.f);
+    moving |= extent.step(length, dt, anim, 21, 15);
+    float magnification = 0;
     if (!external && space < .01f && dragIcon) {
         dragIcon.reset();
-        if (glass)
-            glass->invalidate();
     }
     for (int i = 0; i < n; i++) {
         auto& t = tiles[i];
@@ -295,34 +305,36 @@ void Dock::tick(double now) {
                   (i + .5f - n * .5f);
         float z = external ? (trashHover && over == i ? .32f : 0.f)
                            : (inside && !drag ? .48f * expf(-.65f * d * d) : 0);
-        moving |= t.zoom.step(z, dt, anim);
+        moving |= t.zoom.step(z, dt, anim, inside ? 35.f : 26.f);
         if (i < int(model.icons.size()) && model.icons[i] && model.icons[i]->path == t.path)
             t.icon = model.icons[i];
         if (t.icon || i == removing)
-            moving |= t.entry.step(i == removing ? 0.f : 1.f, dt, anim, 17, 16);
-        if (i == removing)
-            full -= (1 - t.entry.value) * l.step;
-        full += l.icon * t.zoom.value;
+            moving |= t.entry.step(i == removing ? 0.f : 1.f, dt, anim, 19, 14);
+        magnification += l.icon * t.zoom.value;
     }
-    float offset = (l.span - full) / 2 + l.pad;
+    // Magnification is already animated. Apply its displacement in this frame,
+    // independent of the spring that handles changes to the slot order.
+    float full = extent.value + space + magnification;
+    float offset = (l.span - length - space) * .5f + l.pad, shift = -magnification * .5f;
     float cross = l.cross;
     float dividerPos = 0, ghost = 0;
     sprites.clear();
     for (int i = 0; i < n; i++) {
         auto& t = tiles[i];
         if (i == insertion) {
-            ghost = offset + space * .5f - (l.step - l.icon) * .5f;
+            ghost = offset + shift + space * .5f - (l.step - l.icon) * .5f;
             offset += space;
         }
         if (i == int(c.pins.size())) {
-            dividerPos = offset + (l.divider - (l.step - l.icon)) * .5f;
+            dividerPos = offset + shift + (l.divider - (l.step - l.icon)) * .5f;
             offset += l.divider;
         }
         float size = l.icon * (1 + t.zoom.value);
-        float goal = offset + size * .5f;
-        offset += size + l.step - l.icon;
+        float goal = offset + l.icon * .5f;
         if (i == removing)
-            offset -= (1 - t.entry.value) * l.step;
+            goal -= l.step * .5f;
+        else
+            offset += l.step;
         if (drag && held >= 0) {
             int to = std::min(l.index(pointer, n), int(c.pins.size()) - 1);
             if (i > held && i <= to)
@@ -330,12 +342,14 @@ void Dock::tick(double now) {
             if (i < held && i >= to)
                 goal += l.step;
         }
-        moving |= t.center.step(goal, dt, anim, 20, 17);
-        float pos = t.center.value;
+        moving |= t.center.step(goal, dt, anim, 21, 15);
+        float pos = t.center.value + shift + (size - l.icon) * .5f;
+        shift += size - l.icon;
         double age = now - t.bounce;
         float bounce = 0;
-        if (anim && age >= 0 && age < .6) {
-            bounce = float(fabs(sin(age * 10.472)) * (1 - age / .6) * l.icon * .46);
+        if (anim && age >= 0 && age < .52) {
+            float t = age < .32 ? float(age / .32) : float((age - .32) / .20);
+            bounce = 4 * t * (1 - t) * l.icon * (age < .32 ? .32f : .075f);
             moving = true;
         }
         float b = cross + l.inward * ((size - l.icon) * .5f + bounce - (1 - t.entry.value) * l.icon * .18f);
@@ -346,14 +360,14 @@ void Dock::tick(double now) {
         float factor = std::clamp(t.entry.value, 0.f, 1.f) * shown;
         sprites.push_back({t.icon ? t.icon->image : nullptr, l.vertical ? b : pos, l.vertical ? pos : b,
                            size * (.68f + .32f * t.entry.value),
-                           i < int(model.running.size()) && !model.running[i].empty(), factor});
+                           i < int(model.running.size()) && !model.running[i].empty(), factor, t.icon});
     }
     if (insertion == n)
-        ghost = offset + space * .5f - (l.step - l.icon) * .5f;
+        ghost = offset + shift + space * .5f - (l.step - l.icon) * .5f;
     if (dragIcon && ghost > 0 && space > .1f) {
         float side = l.icon * .86f * opening.value;
         sprites.push_back({dragIcon->image, l.vertical ? cross : ghost, l.vertical ? ghost : cross, side,
-                           false, .88f * opening.value});
+                           false, .88f * opening.value, dragIcon});
     }
     if (label && inside && over >= 0 && over < n && IsWindowVisible(label) && labelAxis != int(a)) {
         labelAxis = int(a);
@@ -376,7 +390,7 @@ void Dock::tick(double now) {
     if (!EqualRect(&lastRegion, &hit)) {
         auto region =
             CreateRoundRectRgn(hit.left, hit.top, hit.right + 1, hit.bottom + 1, int(radius), int(radius));
-        if (!SetWindowRgn(h, region, TRUE))
+        if (!SetWindowRgn(h, region, !glass))
             DeleteObject(region);
         lastRegion = hit;
     }
@@ -410,9 +424,7 @@ void Dock::tick(double now) {
         }
     } else
         InvalidateRect(h, nullptr, FALSE);
-    if (removing >= 0 && tiles[removing].entry.value == 0 && !moving)
-        removing = -1;
-    double frame = 1. / (c.eco ? 30 : l.hz);
+    double frame = 1. / (c.eco && !moving && !inside ? std::min(30, l.hz) : l.hz);
     next = (next > 0 && now - next < frame * .25 ? next : now) + frame;
     if (moving)
         refresh = true;
@@ -433,6 +445,8 @@ void Dock::paint() {
 }
 void Dock::hover(POINT p) {
     pointer = p;
+    if (!inside)
+        next = std::min(next, previous + 1. / l.hz);
     inside = true;
     if (!tracking) {
         TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, h, 0};
@@ -454,7 +468,7 @@ void Dock::hover(POINT p) {
             ShowWindow(label, SW_HIDE);
         SetTimer(h, 6, last < 0 ? 300 : 125, nullptr);
     }
-    if (held >= 0 &&
+    if (held >= 0 && !model.modal &&
         (abs(p.x - down.x) > GetSystemMetrics(SM_CXDRAG) || abs(p.y - down.y) > GetSystemMetrics(SM_CYDRAG)))
         drag = true;
     schedule();
@@ -596,9 +610,16 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
         }
         return 0;
     case LOST:
-        logEvent(L"device lost " + std::to_wstring((long)w));
-        d->glass.reset();
-        d->material = Material::Cold;
+        if (HRESULT(w) == DXGI_ERROR_ACCESS_LOST && d->glass) {
+            // Only the desktop duplication interface is invalid. Keep the swap chain and icon cache.
+            logEvent(L"capture lost");
+            d->glass->discardCapture();
+            d->material = Material::Flat;
+        } else {
+            logEvent(L"device lost " + std::to_wstring((long)w));
+            d->glass.reset();
+            d->material = Material::Cold;
+        }
         if (d->wanted) {
             SetTimer(h, 2, 1500, nullptr);
             d->schedule();

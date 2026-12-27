@@ -3,6 +3,8 @@
 #include <d3d11.h>
 #include <dxgi1_5.h>
 #include <dcomp.h>
+#include <wincodec.h>
+#include <condition_variable>
 
 struct Params {
     float w, h, x, y, rx, ry, r, a, mx, my, bend, blur, dark, tint, live, dpi;
@@ -13,6 +15,7 @@ struct Sprite {
     float x, y, size;
     bool running;
     float opacity = 1;
+    std::weak_ptr<void> owner;
 };
 class Glass {
     friend struct OpticalTest;
@@ -39,7 +42,17 @@ class Glass {
     ComPtr<ID3D11Texture2D> linear;
     ComPtr<ID3D11ShaderResourceView> linearView;
     float white = 1.f;
-    vector<std::pair<HICON, ComPtr<ID3D11ShaderResourceView>>> cache;
+    ComPtr<IWICImagingFactory> imaging;
+    struct Bitmap {
+        HICON icon;
+        std::weak_ptr<void> owner;
+        ComPtr<ID3D11ShaderResourceView> view;
+    };
+    vector<Bitmap> cache;
+    RECT samples{}, pending{};
+    bool limitCapture = false;
+    std::condition_variable resume;
+    std::mutex clockLock;
     RECT region{};
     std::thread capture;
     std::atomic<bool> stopping{}, posted{};
@@ -49,17 +62,24 @@ class Glass {
     std::atomic<bool> live = false;
     int width{}, height{};
     void worker(ComPtr<IDXGIOutputDuplication>, ComPtr<ID3D11DeviceContext>, ComPtr<ID3D11Texture2D>);
-    ID3D11ShaderResourceView* bitmap(HICON);
+    ID3D11ShaderResourceView* bitmap(const Sprite&);
     void upload(const Params&);
     void save(ID3D11Texture2D*, const wchar_t*);
 
   public:
     ~Glass() { stop(); }
     void init(HWND, HMONITOR, RECT);
-    bool start();
+    bool start(RECT area = {}, bool eco = false);
     bool ready() const { return live.load(); }
-    void pause(){stopping=true;}
+    void pause() {
+        stopping = true;
+        resume.notify_one();
+    }
     void stop();
-    void invalidate() { cache.clear(); }
+    void discardCapture() {
+        stop();
+        live = false;
+        posted = false;
+    }
     void draw(Params, const vector<Sprite>&, bool dump = false, bool debug = false);
 };

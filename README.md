@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://github.com/Qrzzzz/PrismDock/releases/latest"><strong>下载最新版</strong></a> ·
-  <a href="./docs/releases/v1.0.0.md">发布说明</a> ·
+  <a href="./docs/releases/v1.1.0.md">发布说明</a> ·
   <a href="#features">主要功能</a> ·
   <a href="./docs/BUILD.md">本地开发</a> ·
   <a href="https://github.com/Qrzzzz/PrismDock/issues">反馈问题</a>
@@ -26,17 +26,19 @@ PrismDock 是一款独立的 Windows 悬浮程序坞。你可以把常用软件�
 
 ![PrismDock 在格纹测试窗口上的实机 GPU 输出](docs/live-surface.png)
 
+*1.0.0 实机格纹演示。下方的[设置窗口](#settings-preview)和[折射对照](#glass)来自 1.1.0。*
+
 ## 📦 下载与安装
 
-**[下载 PrismDock 1.0.0 · Windows x64 便携版](https://github.com/Qrzzzz/PrismDock/releases/download/v1.0.0/PrismDock-1.0.0-win-x64.zip)**
+**[下载 PrismDock 1.1.0 · Windows x64 便携版](https://github.com/Qrzzzz/PrismDock/releases/download/v1.1.0/PrismDock-1.1.0-win-x64.zip)**
 
 1. 解压到当前用户可写的文件夹，双击 `PrismDock.exe`。无需管理员权限，开机启动默认关闭。
 2. 按 **Win + D** 返回桌面。默认模式下，当你切换到应用窗口时，程序坞会自动收起。
 3. 单击系统托盘中的四色图标进入设置。也可以再次运行 `PrismDock.exe`。右键托盘图标可添加项目、切换模式或退出。
 
-**从预览版升级**　如果启用了开机启动，先在旧版关闭。退出旧版，将同目录的 `PrismDock.ini` 复制到新版目录，再启动新版并按需恢复开机启动。固定项和显示设置都保存在这个文件里。
+**从旧版升级**　右键托盘图标退出旧版，备份同目录的 `PrismDock.ini`，再把新版解压到原目录。保留这个文件和原来的程序路径，即可沿用固定项、黑名单、显示参数和开机启动设置。若要换目录，先在旧版关闭开机启动，迁移配置后在新版重新开启。
 
-**系统兼容性**　面向 Windows 10 22H2 和 Windows 11 x64。当前主要在 Windows 11 单屏环境实测。Windows 10、混合 DPI 多屏和高刷新率仍需更多设备验证。详见[验收记录](docs/VALIDATION.md)。
+**系统兼容性**　面向 Windows 10 22H2 和 Windows 11 x64。设置窗口的原生亚克力需要 Windows 11 22H2 或更新版本及系统透明效果。当前主要在 Windows 11 单屏环境实测。Windows 10、混合 DPI 多屏和高刷新率仍需更多设备验证。详见[验收记录](docs/VALIDATION.md)。
 
 <a id="features"></a>
 
@@ -59,20 +61,32 @@ PrismDock 是一款独立的 Windows 悬浮程序坞。你可以把常用软件�
 
 ### 操作窗口
 
-单击运行中的应用切回已有窗口，匹配多个窗口时按需显示缩略图。右键可以新建、最小化、还原或关闭窗口，也可修改固定项名称和图标。
+单击运行中的应用切回已有窗口，匹配多个窗口时按需显示缩略图。可单击选择，也可用方向键或 Tab 切换、Enter 确认、Esc 关闭。右键可以新建、最小化、还原或关闭窗口，也可修改固定项名称和图标。
 
 QQ 和微信收至托盘后，PrismDock 会尝试通过托盘唤起已有窗口。系统隐藏图标面板可能短暂展开。客户端更新或托盘图标缺失时，可手动从系统托盘打开。
 
-### 调整外观与动画
+<a id="settings-preview"></a>
 
-选择显示器和上、下、左、右停靠位置。图标大小可按工作区、DPI 和项目数量自动适配，也能用滑块和方向键微调。显示参数与固定项可以分别重置。
+### 设置与检查更新
 
-悬停时图标放大，相邻项目平滑移位。名称标签可换行，尖角跟随指针。支持关闭动画或启用 30 Hz 节能模式。
+单击托盘图标，打开 **外观与材质**。设置窗口提供浅色实色、深色实色、浅色亚克力、深色亚克力四种外观，点击即可预览。点「保存」保留选择，点「取消」放弃本次调整。程序坞主题单独设置，仍可跟随系统。
+
+![Windows 11 上的深色亚克力设置窗口](docs/settings-acrylic.png)
+
+打开 **关于与更新 → 检查更新**，查看 GitHub 最新正式版。仅点击时联网检查，发现新版本后可前往发布页下载。应用不会自行替换程序或改写配置。
+
+### 调整布局与动画
+
+选择显示器和上、下、左、右停靠位置。图标大小可按工作区、DPI 和项目数量自动适配，也能拖动滑块、点击轨道或用方向键微调。双击轨道可恢复该项的默认值。显示参数与固定项可以分别重置。
+
+悬停时图标放大，相邻项目平滑移位。名称标签可换行，尖角跟随指针。可以关闭动画，也可以开启节能模式，将背景采样限制在每秒约 30 次。悬停和进出动画仍按显示器刷新率调度。
 
 <p align="center">
   <img src="docs/label-day.png" width="300" alt="浅色名称标签">
   <img src="docs/label-night.png" width="300" alt="深色名称标签">
 </p>
+
+<a id="glass"></a>
 
 ## 💧 玻璃材质与截图
 
@@ -82,7 +96,7 @@ PrismDock 通过 DXGI 桌面复制接口采样程序坞下方的背景，用 Dir
 | --- | --- |
 | ![无折射](docs/control.png) | ![启用折射](docs/glass.png) |
 
-[实机采样区域](docs/live-source.png) · [合成图标前的材质输出](docs/live-glass.png)
+[1.1.0 测试纹理](docs/source.png) · [1.0.0 实机采样区域](docs/live-source.png) · [1.0.0 合成图标前的材质输出](docs/live-glass.png)
 
 - 实时采样时会排除自身，部分截图工具也会因此看不到程序坞。右键开启“截图模式”可临时冻结背景，30 秒后自动恢复，也可手动结束。截图前请检查冻结画面的内容。
 - 捕获被拒绝或显示输出旋转时改用无折射背景。图形初始化失败时使用 GDI 纯色背景。当前状态可在设置中查看。

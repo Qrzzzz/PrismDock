@@ -1,4 +1,5 @@
 #include "dock/dock.h"
+#include "shell/icon_batch.h"
 #include "settings/dialogs.h"
 #include <commctrl.h>
 #include <wtsapi32.h>
@@ -56,6 +57,7 @@ class App {
         }
     }
     Model model;
+    std::unique_ptr<settings::Dialog> preferences;
     Config& c = model.config;
     vector<std::unique_ptr<Dock>> docks;
     vector<HMONITOR> monitors;
@@ -65,7 +67,7 @@ class App {
     UINT restart = RegisterWindowMessageW(L"TaskbarCreated");
     ULONG binWatch = 0;
     int removing = -1;
-    bool locked = false, pendingReset = false, queued = false;
+    bool locked = false, pendingReset = false, queued = false, waitingIcons = false;
     bool active() const {
         return std::any_of(docks.begin(), docks.end(), [](auto& d) { return d->displayed(); });
     }
@@ -86,6 +88,9 @@ class App {
         RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                      L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &len);
         model.dark = c.theme == 2 || (!c.theme && !light);
+        BOOL enabled = TRUE;
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0);
+        model.systemMotion = enabled != FALSE;
     }
     void save() {
         if (!c.save())
@@ -93,16 +98,25 @@ class App {
     }
     void rebuild() {
         logEvent(L"rebuild");
-        if (model.modal) {
+        // Settings are modeless. A session change must still release or restore the surfaces.
+        if (model.modal && !(preferences && (locked || docks.empty()))) {
             pendingReset = true;
             return;
         }
         pendingReset = false;
         model.preview.close();
+        // First show starts with icons in place, after the short-lived Shell batch.
+        waitingIcons = docks.empty() && !locked;
+        if (waitingIcons)
+            SetTimer(h, 11, 400, nullptr);
         docks.clear();
         model.items = c.pins;
         model.running.clear();
         model.icons.clear();
+        if (locked) {
+            monitorEdge(false);
+            return;
+        }
         refreshRecent(true);
         monitors.clear();
         theme();
@@ -113,10 +127,6 @@ class App {
                 return TRUE;
             },
             LPARAM(&monitors));
-        if (locked) {
-            monitorEdge(false);
-            return;
-        }
         auto primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
         for (auto m : monitors) {
             MONITORINFOEXW mi{};
@@ -131,6 +141,8 @@ class App {
         scan();
     }
     void refreshRecent(bool force = false, const vector<Window>* tasks = nullptr) {
+        if (locked)
+            return;
         if (!force && (!c.recent || removing >= 0 || model.modal || model.preview.shown() ||
                        std::any_of(docks.begin(), docks.end(), [](auto& d) { return d->interacting(); })))
             return;
@@ -160,6 +172,8 @@ class App {
                     d->schedule();
     }
     void evaluate() {
+        if (waitingIcons)
+            return;
         bool was = active();
         for (auto& d : docks)
             d->evaluate();
@@ -187,7 +201,7 @@ class App {
         } else {
             refreshRecent(true);
             for (auto& d : docks)
-                d->invalidate();
+                d->schedule();
         }
     }
     void add(vector<Pin> pins, int position = -1) {
@@ -215,7 +229,7 @@ class App {
         if (j < 0) {
             if (c.pins.size() == 1)
                 return;
-            if (c.motion && active()) {
+            if (model.animate() && active()) {
                 removing = i;
                 for (auto& d : docks)
                     d->unpin(i);
@@ -241,8 +255,9 @@ class App {
         update(false);
     }
     void command(int id, int index = -1) {
-        settings::Dialog dialog{c};
         if (id == Settings) {
+            preferences.reset(new settings::Dialog{c});
+            auto& dialog = *preferences;
             for (auto m : monitors) {
                 MONITORINFOEXW mi{};
                 mi.cbSize = sizeof mi;
@@ -251,11 +266,13 @@ class App {
             }
             if (!docks.empty())
                 dialog.status = docks.front()->status();
-            if (dialog.open(h, 101)) {
-                save();
-                pendingReset = true;
-            }
+            logEvent(L"settings open");
+            if (!dialog.show(h))
+                preferences.reset();
+            logEvent(preferences ? L"settings shown" : L"settings failed");
+            return;
         }
+        settings::Dialog dialog{c};
         if (id == ExcludeRecent && index >= int(c.pins.size()) && index < int(model.items.size())) {
             c.excluded.push_back(model.items[index].path);
             save();
@@ -333,6 +350,8 @@ class App {
         }
     }
     void done() {
+        if (preferences)
+            return;
         model.modal = false;
         PostMessageW(h, pendingReset ? RESETDOCK : RECHECK, 0, 0);
     }
@@ -405,8 +424,23 @@ class App {
             if (w)
                 PostQuitMessage(0);
             return 0;
+        case settings::Dialog::closed:
+            if (w == IDOK) {
+                save();
+                pendingReset |= preferences->layoutChanged;
+                if (!pendingReset) {
+                    theme();
+                    for (auto& d : docks)
+                        d->schedule();
+                }
+            }
+            preferences.reset();
+            done();
+            return 0;
         case SETTINGS:
-            if (!model.modal) {
+            if (preferences && preferences->window) {
+                SetForegroundWindow(GetLastActivePopup(preferences->window));
+            } else if (!model.modal && removing < 0) {
                 model.modal = true;
                 command(Settings);
                 done();
@@ -456,6 +490,11 @@ class App {
             return 0;
         case WM_TIMER:
             KillTimer(h, w);
+            if (w == 11 && waitingIcons) {
+                waitingIcons = false;
+                evaluate();
+                scan();
+            }
             if (w == 7 && removing >= 0) {
                 int i = std::exchange(removing, -1);
                 if (i < int(c.pins.size())) {
@@ -497,9 +536,14 @@ class App {
                 return 0;
             }
             if (loader.take(model.icons)) {
+                if (waitingIcons) {
+                    waitingIcons = false;
+                    KillTimer(h, 11);
+                    evaluate();
+                }
                 logEvent(L"icons " + std::to_wstring(model.icons.size()));
                 for (auto& d : docks)
-                    d->invalidate();
+                    d->schedule();
                 scan();
             }
             return 0;
@@ -507,6 +551,10 @@ class App {
             SetTimer(h, 6, 300, nullptr);
             return 0;
         case TRAY: {
+            if (l == WM_RBUTTONUP && preferences) {
+                PostMessageW(h, SETTINGS, 0, 0);
+                return 0;
+            }
             if (l == WM_RBUTTONUP) {
                 POINT p;
                 GetCursorPos(&p);
@@ -558,8 +606,13 @@ class App {
                                     nullptr, nullptr, instance, this);
         if (!model.hub)
             return 1;
-        model.move = [this](int i, int j) { move(i, j); };
+        model.move = [this](int i, int j) {
+            if (!preferences)
+                move(i, j);
+        };
         model.drop = [this](vector<wstring> paths, bool trash, int position) {
+            if (preferences)
+                return;
             if (trash) {
                 model.modal = true;
                 recycle(h, paths);
@@ -572,7 +625,17 @@ class App {
             }
         };
         model.menu = [this](int i, POINT p) { menu(i, p); };
-        WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
+        // A start during an existing lock does not produce a new WTS_SESSION_LOCK event.
+        if (WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION)) {
+            WTSINFOEXW* session = nullptr;
+            DWORD bytes = 0;
+            if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx,
+                                            reinterpret_cast<LPWSTR*>(&session), &bytes)) {
+                locked = session->Level == 1 &&
+                         session->Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK;
+                WTSFreeMemory(session);
+            }
+        }
         addTray();
         watch::start(h);
         PIDLIST_ABSOLUTE pidl = nullptr;
@@ -599,6 +662,8 @@ class App {
                     CloseHandle(timer);
                     return int(msg.wParam);
                 }
+                if (preferences && preferences->window && IsDialogMessageW(preferences->window, &msg))
+                    continue;
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -620,6 +685,8 @@ class App {
         }
     }
     ~App() {
+        if (preferences && preferences->window)
+            DestroyWindow(preferences->window);
         monitorEdge(false);
         model.preview.close();
         docks.clear();
@@ -635,6 +702,13 @@ class App {
 };
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR args, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if (std::wstring_view(args).starts_with(L"--resolve-icons ")) {
+        if (FAILED(OleInitialize(nullptr)))
+            return 1;
+        int result = IconBatch::run(args);
+        OleUninitialize();
+        return result;
+    }
     HANDLE guard = CreateMutexW(nullptr, TRUE, L"Local\\PrismDock.Instance");
     if (!guard)
         return 1;
@@ -649,6 +723,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR args, int) {
         CloseHandle(guard);
         return 0;
     }
+    IconBatch::enabled = true;
     trace = wcsstr(args, L"--trace") != nullptr;
 
     snapshot = wcsstr(args, L"--snapshot") != nullptr;

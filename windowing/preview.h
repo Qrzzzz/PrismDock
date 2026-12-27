@@ -1,12 +1,68 @@
 #pragma once
 #include "windowing/watch.h"
 #include "shell/integration.h"
-#include <uxtheme.h>
+#include "windowing/surface.h"
 class Preview {
     HWND h = nullptr;
     vector<HWND> items;
     vector<HTHUMBNAIL> thumbs;
-    bool glass = false, dark = false;
+    surface::Palette colors{};
+    HTHEME theme{};
+    void select(int index) {
+        if (index == hover)
+            return;
+        for (auto i : {hover, index})
+            if (i >= 0) {
+                int x = i % cols * cell, y = i / cols * height;
+                RECT r{x, y, x + cell, y + height};
+                InvalidateRect(h, &r, FALSE);
+            }
+        hover = index;
+    }
+    void choose(int i) {
+        if (i < 0 || i >= int(items.size()))
+            return;
+        auto target = items[i];
+        close();
+        if (IsWindow(target))
+            integration::activate(target);
+    }
+    void paint(HWND window) {
+        PAINTSTRUCT ps{};
+        HDC target = BeginPaint(window, &ps);
+        RECT r = ps.rcPaint;
+        HDC dc{};
+        auto buffer = BeginBufferedPaint(target, &r, BPBF_TOPDOWNDIB, nullptr, &dc);
+        if (!buffer)
+            dc = target;
+        surface::Paint p{dc, theme, colors, r};
+        if (buffer)
+            GetBufferedPaintBits(buffer, &p.bits, &p.pitch);
+        p.fill(r, colors.canvas);
+        int u = unit;
+        for (int i = 0; i < int(items.size()); i++) {
+            int x = i % cols * cell, y = i / cols * height;
+            RECT tile{x + u / 2, y + u / 2, x + cell - u / 2, y + height - u / 2};
+            RECT part;
+            if (!IntersectRect(&part, &tile, &r))
+                continue;
+            bool on = i == hover;
+            p.fill(tile, on ? colors.accent : colors.border, u);
+            int line = on ? std::max(1, u / 7) : 1;
+            InflateRect(&tile, -line, -line);
+            p.fill(tile, on ? colors.highlight : colors.paper, u - line);
+            RECT title{tile.left + u, tile.bottom - 3 * u, tile.right - u, tile.bottom - u / 2};
+            wchar_t name[256]{};
+            GetWindowTextW(items[i], name, 256);
+            p.text(title, name, font, on ? colors.accent : colors.text, DT_CENTER);
+        }
+        if (buffer) {
+            if (!colors.acrylic)
+                BufferedPaintSetAlpha(buffer, nullptr, 255);
+            EndBufferedPaint(buffer, TRUE);
+        }
+        EndPaint(window, &ps);
+    }
     int unit = 10;
     HFONT font{};
     int cell = 220, height = 155, cols = 1, hover = -1;
@@ -16,71 +72,45 @@ class Preview {
         auto s = (Preview*)GetWindowLongPtrW(h, GWLP_USERDATA);
         if (!s)
             return DefWindowProcW(h, m, w, l);
+        if (m == WM_ERASEBKGND)
+            return 1;
         if (m == WM_PAINT) {
-            PAINTSTRUCT paint;
-            auto target = BeginPaint(h, &paint);
-            RECT client{};
-            GetClientRect(h, &client);
-            HDC dc{};
-            auto buffer = BeginBufferedPaint(target, &client, BPBF_TOPDOWNDIB, nullptr, &dc);
-            if (!buffer)
-                dc = target;
-            int u = s->unit;
-            auto panel = s->dark ? RGB(36, 37, 40) : RGB(247, 248, 250);
-            SetDCBrushColor(dc, s->glass ? RGB(0, 0, 0) : panel);
-            FillRect(dc, &client, HBRUSH(GetStockObject(DC_BRUSH)));
-            SetBkMode(dc, TRANSPARENT);
-            SelectObject(dc, s->font);
-            SelectObject(dc, GetStockObject(NULL_PEN));
-            SelectObject(dc, GetStockObject(DC_BRUSH));
-            for (int i = 0; i < int(s->items.size()); i++) {
-                bool on = s->hover == i;
-                int x = i % s->cols * s->cell, y = i / s->cols * s->height;
-                RECT tile{x + u / 2, y + u / 2, x + s->cell - u / 2, y + s->height - u / 2};
-                SetDCBrushColor(dc, on ? (s->dark ? RGB(41, 75, 107) : RGB(214, 233, 254)) : panel);
-                RoundRect(dc, tile.left, tile.top, tile.right, tile.bottom, 2 * u, 2 * u);
-                RECT r{tile.left + u, tile.bottom - 3 * u, tile.right - u, tile.bottom - u / 2};
-                SetTextColor(dc, s->dark ? RGB(250, 250, 252) : RGB(31, 38, 51));
-                wchar_t title[256]{};
-                GetWindowTextW(s->items[i], title, 256);
-                DrawTextW(dc, title, -1, &r,
-                          DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-            }
-            if (buffer) {
-                // GDI writes unassociated RGB. Preserve clear corners and premultiply the card fill.
-                RGBQUAD* pixels = nullptr;
-                int pitch = 0;
-                if (s->glass && SUCCEEDED(GetBufferedPaintBits(buffer, &pixels, &pitch))) {
-                    for (int y = 0; y < client.bottom; y++)
-                        for (int x = 0; x < client.right; x++) {
-                            auto& p = pixels[y * pitch + x];
-                            if (!p.rgbRed && !p.rgbGreen && !p.rgbBlue)
-                                continue;
-                            if (RGB(p.rgbRed, p.rgbGreen, p.rgbBlue) == panel) {
-                                p.rgbRed = p.rgbRed * 3 / 5;
-                                p.rgbGreen = p.rgbGreen * 3 / 5;
-                                p.rgbBlue = p.rgbBlue * 3 / 5;
-                                p.rgbReserved = 153;
-                            } else
-                                p.rgbReserved = 255;
-                        }
-                }
-                EndBufferedPaint(buffer, TRUE);
-            }
-            EndPaint(h, &paint);
+            s->paint(h);
             return 0;
         }
         if (m == WM_MOUSEMOVE || m == WM_LBUTTONUP) {
             int i = GET_X_LPARAM(l) / s->cell + GET_Y_LPARAM(l) / s->height * s->cols;
-            if (m == WM_LBUTTONUP && i >= 0 && i < int(s->items.size())) {
-                auto target = s->items[i];
-                s->close();
-                integration::activate(target);
-            } else if (i != s->hover) {
-                s->hover = i;
-                InvalidateRect(h, nullptr, FALSE);
+            if (m == WM_LBUTTONUP)
+                s->choose(i);
+            else {
+                if (s->hover < 0) {
+                    TRACKMOUSEEVENT e{sizeof e, TME_LEAVE, h, 0};
+                    TrackMouseEvent(&e);
+                }
+                s->select(i < int(s->items.size()) ? i : -1);
             }
             return 0;
+        }
+        if (m == WM_MOUSELEAVE) {
+            s->select(-1);
+            return 0;
+        }
+        if (m == WM_KEYDOWN) {
+            if (w == VK_RETURN || w == VK_SPACE) {
+                s->choose(std::max(0, s->hover));
+                return 0;
+            }
+            int step = w == VK_LEFT    ? -1
+                       : w == VK_RIGHT ? 1
+                       : w == VK_UP    ? -s->cols
+                       : w == VK_DOWN  ? s->cols
+                       : w == VK_TAB   ? (GetKeyState(VK_SHIFT) < 0 ? -1 : 1)
+                                       : 0;
+            if (step) {
+                int n = int(s->items.size());
+                s->select(s->hover < 0 ? (step < 0 ? n - 1 : 0) : (s->hover + step + n) % n);
+                return 0;
+            }
         }
         if (m == WM_CLOSE || (m == WM_KEYDOWN && w == VK_ESCAPE) ||
             (m == WM_ACTIVATE && LOWORD(w) == WA_INACTIVE)) {
@@ -100,6 +130,9 @@ class Preview {
             DwmUnregisterThumbnail(t);
         thumbs.clear();
         DestroyWindow(old);
+        if (theme)
+            CloseThemeData(theme);
+        theme = nullptr;
         DeleteObject(font);
         BufferedPaintUnInit();
         PostMessageW(watch::hub, RECHECK, 0, 0);
@@ -117,7 +150,7 @@ class Preview {
         wc.hCursor = LoadCursorW(nullptr, IDC_HAND);
         RegisterClassW(&wc);
         int n = int(items.size());
-        cell = int(212 * dpi);
+        cell = std::min(int(212 * dpi), int(work.right - work.left));
         height = int(150 * dpi);
         int width = work.right - work.left, limit = work.bottom - work.top;
         cols = std::min(n, std::max(1, width / cell));
@@ -135,17 +168,13 @@ class Preview {
         if (!h)
             return;
         hover = -1;
-        dark = night;
         unit = std::max(6, int(10 * dpi));
         font = CreateFontW(-int(13 * dpi), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
                            CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
         BufferedPaintInit();
-        BOOL useDark = dark;
-        DwmSetWindowAttribute(h, 20, &useDark, sizeof useDark);
-        int type = 3; // DWMSBT_TRANSIENTWINDOW
-        MARGINS frame{-1, -1, -1, -1};
-        glass = SUCCEEDED(DwmSetWindowAttribute(h, 38, &type, sizeof type)) &&
-                SUCCEEDED(DwmExtendFrameIntoClientArea(h, &frame));
+        int choice = night ? 3 : 2;
+        colors = surface::palette(choice, surface::setBackdrop(h, choice));
+        theme = OpenThemeData(h, L"Window");
         int round = 2;
         DwmSetWindowAttribute(h, 33, &round, sizeof round);
         for (int i = 0; i < n; i++) {

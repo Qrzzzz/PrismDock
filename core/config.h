@@ -10,7 +10,7 @@ inline const wstring bin = L"shell:RecycleBinFolder", apps = L"shell:AppsFolder\
 struct Config {
     Mode mode = Mode::Desktop;
     int side = 0, size = 50, gap = 9, radius = 24, margin = 10, opacity = 96, bend = 18, blur = 4, tint = 22,
-        theme = 0;
+        theme = 0, appearance = -1;
     bool edge = true, motion = true, eco = false, names = true, adaptive = false;
     bool trashHint = true;
     int recent = 0;
@@ -42,6 +42,7 @@ struct Config {
         blur = n(L"blur", 4, 0, 24);
         tint = n(L"tint", 22, 0, 95);
         theme = n(L"theme", 0, 0, 2);
+        appearance = n(L"appearance", -1, -1, 3);
         edge = n(L"edge", 1, 0, 1);
         trashHint = n(L"trashHint", 1, 0, 1);
         names = n(L"names", 1, 0, 1);
@@ -104,6 +105,8 @@ struct Config {
         num(L"blur", blur);
         num(L"tint", tint);
         num(L"theme", theme);
+        if (appearance >= 0)
+            num(L"appearance", appearance);
         num(L"edge", edge);
         num(L"names", names);
         num(L"trashHint", trashHint);

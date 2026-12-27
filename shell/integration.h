@@ -53,6 +53,7 @@ class DropTarget final : public IDropTarget {
     bool accepted = false;
 
   public:
+    std::function<bool()> allow;
     std::function<bool(POINT, bool)> hover;
     std::function<void(wstring)> preview;
     std::function<void(vector<wstring>, bool)> add;

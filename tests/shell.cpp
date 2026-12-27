@@ -11,6 +11,9 @@ static void CALLBACK chooseApp(HWND, UINT, UINT_PTR id, DWORD) {
             if (!list)
                 return TRUE;
             count = int(SendMessageW(list, LB_GETCOUNT, 0, 0));
+            if (!count &&
+                reinterpret_cast<settings::Dialog*>(GetWindowLongPtrW(dialog, DWLP_USER))->catalog.task)
+                return FALSE;
             if (count)
                 SendMessageW(list, LB_SETSEL, TRUE, 0);
             PostMessageW(dialog, WM_COMMAND, count > 0 ? IDOK : IDCANCEL, 0);

@@ -100,11 +100,16 @@ void Glass::init(HWND h, HMONITOR monitor, RECT rect) {
     if (desc.Rotation != DXGI_MODE_ROTATION_IDENTITY)
         output.Reset();
 }
-bool Glass::start() {
+bool Glass::start(RECT area, bool eco) {
     if(stopping&&capture.joinable())stop();
     if (capture.joinable())
         return true;
     live = false;
+    limitCapture = eco;
+    pending = {};
+    OffsetRect(&area, region.left, region.top);
+    if (!IntersectRect(&samples, &area, &region))
+        samples = region;
     ComPtr<IDXGIOutputDuplication> dup;
     if (!output || !SetWindowDisplayAffinity(window, 0x11)) {
         logEvent(L"affinity/rotation fallback " + std::to_wstring(GetLastError()));
@@ -132,7 +137,11 @@ bool Glass::start() {
         }else if(hr!=E_ACCESSDENIED){
             hr=output->DuplicateOutput(sourceDevice.Get(),&dup);
         }
+        desc.Width = samples.right - samples.left;
+        desc.Height = samples.bottom - samples.top;
         if(SUCCEEDED(hr))hr=sourceDevice->CreateTexture2D(&desc,nullptr,&staging);
+        desc.Width = width;
+        desc.Height = height;
         if(SUCCEEDED(hr)&&desc.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&!linearView){
             desc.Usage=D3D11_USAGE_DEFAULT;desc.CPUAccessFlags=0;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
             hr=dev->CreateTexture2D(&desc,nullptr,linear.ReleaseAndGetAddressOf());
@@ -152,7 +161,7 @@ bool Glass::start() {
     return true;
 }
 void Glass::stop() {
-    stopping = true;
+    pause();
     if (capture.joinable())
         capture.join();
     if (window)
@@ -161,9 +170,10 @@ void Glass::stop() {
 void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContext> copy,
                    ComPtr<ID3D11Texture2D> staging) {
     D3D11_TEXTURE2D_DESC fmt{};staging->GetDesc(&fmt);
-    size_t pitch=size_t(width)*(fmt.Format==DXGI_FORMAT_R16G16B16A16_FLOAT?8:4);
+    size_t pitch = size_t(fmt.Width) * (fmt.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8 : 4);
     // Fingerprint complete native rows, including FP16 samples. Keep the image itself on the GPU.
-    vector<size_t> rows(height);
+    vector<size_t> rows(fmt.Height);
+    double nextSample = 0;
     vector<RECT> dirty;
     vector<DXGI_OUTDUPL_MOVE_RECT> moves;
     bool first = true;
@@ -181,18 +191,24 @@ void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContex
                 since=seconds();copied=received=0;
             }
             ++received;
+            // A new duplication session can first report a pointer-only frame.
+            // It has no desktop pixels and must not seed the scene or row cache.
+            if (!info.LastPresentTime.QuadPart) {
+                dup->ReleaseFrame();
+                continue;
+            }
             // Keep the original full-row fingerprint. Only copy/map the affected scanlines.
-            LONG top = region.bottom, bottom = region.top;
+            LONG top = samples.bottom, bottom = samples.top;
             auto include = [&](RECT r) {
                 RECT part{};
-                if (IntersectRect(&part, &r, &region)) {
+                if (IntersectRect(&part, &r, &samples)) {
                     top = std::min(top, part.top);
                     bottom = std::max(bottom, part.bottom);
                 }
             };
             if (first)
                 include(region);
-            else if (info.LastPresentTime.QuadPart) {
+            else {
                 UINT bytes = 0;
                 dirty.resize(info.TotalMetadataBufferSize / sizeof(RECT) + 1);
                 moves.resize(info.TotalMetadataBufferSize / sizeof(moves[0]) + 1);
@@ -202,7 +218,7 @@ void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContex
                 else
                     for (size_t i = 0; i < bytes / sizeof(RECT); ++i)
                         include(dirty[i]);
-                if (top != region.top || bottom != region.bottom) {
+                if (top != samples.top || bottom != samples.bottom) {
                     if (FAILED(dup->GetFrameMoveRects(UINT(moves.size() * sizeof(moves[0])), moves.data(),
                                                       &bytes)))
                         include(region);
@@ -216,7 +232,7 @@ void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContex
                 ComPtr<ID3D11Texture2D> src;
                 check(frame.As(&src));
 
-                D3D11_BOX box{UINT(region.left), UINT(top), 0, UINT(region.right), UINT(bottom), 1};
+                D3D11_BOX box{UINT(samples.left), UINT(top), 0, UINT(samples.right), UINT(bottom), 1};
                 copy->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, src.Get(), 0, &box);
                 D3D11_MAPPED_SUBRESOURCE map{};
                 check(copy->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map));
@@ -224,18 +240,33 @@ void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContex
                 for (int j = 0; j < bottom - top; j++) {
                     auto row = static_cast<const char*>(map.pData) + size_t(j) * map.RowPitch;
                     auto key = std::hash<std::string_view>{}({row, pitch});
-                    changed |= std::exchange(rows[top - region.top + j], key) != key;
+                    changed |= std::exchange(rows[top - samples.top + j], key) != key;
                 }
                 copy->Unmap(staging.Get(), 0);
                 if (changed) {
                     std::lock_guard lock(pixels);
-                    copy->CopySubresourceRegion(fp16 ? linear.Get() : scene.Get(), 0, 0,
-                                                UINT(top - region.top), 0, src.Get(), 0, &box);
+                    if (first)
+                        box = {UINT(region.left),  UINT(region.top),    0,
+                               UINT(region.right), UINT(region.bottom), 1};
+                    copy->CopySubresourceRegion(fp16 ? linear.Get() : scene.Get(), 0, box.left - region.left,
+                                                box.top - region.top, 0, src.Get(), 0, &box);
+                    RECT copyRect{LONG(box.left) - region.left, LONG(box.top) - region.top,
+                                  LONG(box.right) - region.left, LONG(box.bottom) - region.top};
+                    if (fp16)
+                        UnionRect(&pending, &pending, &copyRect);
                     live = true;
                     first = false;
                     if (!posted.exchange(true))
                         PostMessageW(window, FRAME, 0, 0);
                 }
+            }
+            if (limitCapture && top < bottom) {
+                // Hold the current frame while DXGI accumulates the next set of dirty rectangles.
+                double now = seconds();
+                nextSample = std::max(nextSample + 1. / 30, now);
+                std::unique_lock lock(clockLock);
+                resume.wait_for(lock, std::chrono::duration<double>(nextSample - now),
+                                [this] { return stopping.load(); });
             }
             dup->ReleaseFrame();
         }
@@ -244,11 +275,18 @@ void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContex
             PostMessageW(window, LOST, WPARAM(hr), 0);
     }
 }
-ID3D11ShaderResourceView* Glass::bitmap(HICON icon){
-    for(auto& item:cache)if(item.first==icon)return item.second.Get();
-    ComPtr<IWICImagingFactory> factory; ComPtr<IWICBitmap> b;ComPtr<IWICFormatConverter> c;
-    if(FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)))||
-       FAILED(factory->CreateBitmapFromHICON(icon,&b))||FAILED(factory->CreateFormatConverter(&c)))return nullptr;
+ID3D11ShaderResourceView* Glass::bitmap(const Sprite& sprite) {
+    HICON icon = sprite.icon;
+    for (auto& item : cache)
+        if (item.icon == icon)
+            return item.view.Get();
+    ComPtr<IWICBitmap> b;
+    ComPtr<IWICFormatConverter> c;
+    if (!imaging && FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                            IID_PPV_ARGS(&imaging))))
+        return nullptr;
+    if (FAILED(imaging->CreateBitmapFromHICON(icon, &b)) || FAILED(imaging->CreateFormatConverter(&c)))
+        return nullptr;
     if(FAILED(c->Initialize(b.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom)))return nullptr;
     D3D11_TEXTURE2D_DESC d{};
     if(FAILED(c->GetSize(&d.Width,&d.Height)))return nullptr;
@@ -259,7 +297,7 @@ ID3D11ShaderResourceView* Glass::bitmap(HICON icon){
     ComPtr<ID3D11Texture2D> tex;ComPtr<ID3D11ShaderResourceView> view;
     D3D11_SUBRESOURCE_DATA data{buf.data(),d.Width*4,0};
     check(dev->CreateTexture2D(&d,&data,&tex));check(dev->CreateShaderResourceView(tex.Get(),nullptr,&view));
-    cache.emplace_back(icon,view);
+    cache.push_back({icon, sprite.owner, view});
     return view.Get();
 }
 void Glass::save(ID3D11Texture2D* src, const wchar_t* path) {
@@ -280,6 +318,10 @@ void Glass::save(ID3D11Texture2D* src, const wchar_t* path) {
 }
 void Glass::upload(const Params& u){
     if(!posted.exchange(false)||!fp16)return;
+    auto r = std::exchange(pending, RECT{});
+    D3D11_VIEWPORT cropped{
+        float(r.left), float(r.top), float(r.right - r.left), float(r.bottom - r.top), 0, 1};
+    ctx->RSSetViewports(1, &cropped);
     Params p=u;p.live=white;
     ctx->UpdateSubresource(constants.Get(),0,nullptr,&p,0,0);
     ctx->OMSetRenderTargets(1,converted.GetAddressOf(),nullptr);
@@ -287,13 +329,14 @@ void Glass::upload(const Params& u){
     ctx->Draw(3,0);
 }
 void Glass::draw(Params u,const vector<Sprite>& icons,bool dump,bool debug){
-    std::lock_guard lock(pixels);
+    std::unique_lock lock(pixels);
     D3D11_VIEWPORT viewport{0,0,float(width),float(height),0,1};
-    ctx->RSSetViewports(1,&viewport);ctx->OMSetBlendState(nullptr,nullptr,~0u);
+    ctx->OMSetBlendState(nullptr, nullptr, ~0u);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->VSSetShader(vs.Get(),nullptr,0);
     ctx->PSSetConstantBuffers(0,1,constants.GetAddressOf());ctx->PSSetSamplers(0,1,sampler.GetAddressOf());
     u.live=live?1.f:0.f;upload(u);
+    ctx->RSSetViewports(1, &viewport);
     ctx->UpdateSubresource(constants.Get(),0,nullptr,&u,0,0);
     ctx->OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);
     ctx->PSSetShader(ps.Get(),nullptr,0);ctx->PSSetShaderResources(0,1,srv.GetAddressOf());ctx->Draw(3,0);
@@ -302,6 +345,8 @@ void Glass::draw(Params u,const vector<Sprite>& icons,bool dump,bool debug){
         save(scene.Get(), L"source.bmp");
         save(back.Get(), L"glass.bmp");
     }
+    lock.unlock();
+    std::erase_if(cache, [](auto& item) { return item.owner.expired(); });
     ctx->OMSetBlendState(blend.Get(),nullptr,~0u);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     ctx->VSSetShader(iconVS.Get(),nullptr,0);ctx->PSSetShader(iconPS.Get(),nullptr,0);
@@ -309,11 +354,13 @@ void Glass::draw(Params u,const vector<Sprite>& icons,bool dump,bool debug){
     ctx->VSSetConstantBuffers(1,1,spriteConstants.GetAddressOf());
     ctx->PSSetConstantBuffers(1,1,spriteConstants.GetAddressOf());
     for(auto& i:icons){
-        if(i.icon)if(auto view=bitmap(i.icon)){
-            float params[8]{i.x-i.size*.5f,i.y-i.size*.5f,i.size,i.opacity};
-            ctx->UpdateSubresource(spriteConstants.Get(),0,nullptr,params,0,0);
-            ctx->PSSetShaderResources(0,1,&view);ctx->Draw(4,0);
-        }
+        if (i.icon)
+            if (auto view = bitmap(i)) {
+                float params[8]{i.x - i.size * .5f, i.y - i.size * .5f, i.size, i.opacity};
+                ctx->UpdateSubresource(spriteConstants.Get(), 0, nullptr, params, 0, 0);
+                ctx->PSSetShaderResources(0, 1, &view);
+                ctx->Draw(4, 0);
+            }
         if(i.running){
             float params[8]{i.x-2*u.dpi,i.y+i.size*.5f+2*u.dpi,4*u.dpi,1,
                 u.dark?1.f:.08f,u.dark?1.f:.13f,u.dark?1.f:.2f,u.a};

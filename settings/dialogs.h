@@ -1,5 +1,6 @@
 #pragma once
 #include "catalog.h"
+#include "panel.h"
 #include <commdlg.h>
 #include <knownfolders.h>
 namespace settings {
@@ -30,10 +31,29 @@ struct Dialog {
     Catalog catalog;
     vector<Pin> selectedPins, draft;
     vector<wstring> excluded;
-    HFONT heading{};
-    ~Dialog() {
-        if (heading)
-            DeleteObject(heading);
+    Panel panel;
+    int id{}, parentStyle = -1;
+    bool layoutChanged = false;
+    HWND window{};
+    static constexpr UINT closed = WM_APP + 64;
+    void finish(HWND h, int result) {
+        if (window) {
+            auto owner = GetWindow(h, GW_OWNER);
+            DestroyWindow(h);
+            window = nullptr;
+            PostMessageW(owner, closed, result, 0);
+        } else
+            EndDialog(h, result);
+    }
+    bool show(HWND owner) {
+        id = 101;
+        window =
+            CreateDialogParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(id), owner, proc, LPARAM(this));
+        if (!window)
+            return false;
+        SetWindowPos(window, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW);
+        SetForegroundWindow(window);
+        return true;
     }
     static bool desktopBin(bool write = false, bool hidden = false) {
         const auto key =
@@ -64,10 +84,22 @@ struct Dialog {
         return self ? self->handle(h, m, w, l) : FALSE;
     }
     bool open(HWND owner, int id) {
+        this->id = id;
         return DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(id), owner, proc, LPARAM(this)) ==
                IDOK;
     }
     INT_PTR handle(HWND h, UINT m, WPARAM w, LPARAM l) {
+        if (id == 101) {
+            if (m == WM_INITDIALOG)
+                panel.create(h, cfg.appearance);
+            if (m == WM_CLOSE) {
+                finish(h, IDCANCEL);
+                return TRUE;
+            }
+        } else if (m == WM_INITDIALOG)
+            panel.decorate(h, parentStyle < 0 ? cfg.appearance : parentStyle);
+        if (panel.handle(m, w, l))
+            return TRUE;
         auto send = [&](int k, UINT msg, WPARAM a = 0, LPARAM b = 0) {
             return SendDlgItemMessageW(h, k, msg, a, b);
         };
@@ -84,6 +116,8 @@ struct Dialog {
             auto text = std::to_wstring(v);
             if (i == 4 || i == 7)
                 text += L"%";
+            else if (i < 4)
+                text += L" px";
             if (i == 0 && IsDlgButtonChecked(h, 35))
                 text = L"自动";
             SetDlgItemTextW(h, 60 + i, text.c_str());
@@ -111,14 +145,25 @@ struct Dialog {
             readout(i);
             return TRUE;
         }
-        if (m == WM_CTLCOLORSTATIC || m == WM_CTLCOLORDLG || m == WM_CTLCOLORBTN) {
-            int id = GetDlgCtrlID(HWND(l));
-            SetTextColor(HDC(w), id >= 70 && id <= 72 ? RGB(17, 92, 159) : RGB(38, 48, 63));
-            SetBkColor(HDC(w), RGB(255, 255, 255));
-            return INT_PTR(GetStockObject(WHITE_BRUSH));
+        if (m == WM_CTLCOLORLISTBOX || m == WM_CTLCOLOREDIT || m == WM_CTLCOLORSTATIC ||
+            m == WM_CTLCOLORBTN) {
+            auto& c = panel.theme();
+            auto color = m == WM_CTLCOLOREDIT ? c.control : c.paper;
+            SetTextColor(HDC(w), c.text);
+            SetBkColor(HDC(w), color);
+            SetDCBrushColor(HDC(w), color);
+            return INT_PTR(GetStockObject(DC_BRUSH));
+        }
+        if (id == 103 && m == Catalog::loaded) {
+            catalog.complete(h, w);
+            return TRUE;
+        }
+        if (id == 103 && m == WM_TIMER && w == Catalog::loadIcons) {
+            catalog.visible(h);
+            return TRUE;
         }
         if (m == WM_DRAWITEM && w == 50) {
-            catalog.draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
+            catalog.draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l), panel.theme());
             return TRUE;
         }
         if (m == WM_INITDIALOG) {
@@ -150,13 +195,7 @@ struct Dialog {
                 combo(12, monitor, list);
                 draft = cfg.pins;
                 excluded = cfg.excluded;
-                LOGFONTW f{};
-                GetObjectW((HFONT)SendMessageW(h, WM_GETFONT, 0, 0), sizeof f, &f);
-                f.lfWeight = FW_SEMIBOLD;
-                f.lfHeight = f.lfHeight * 5 / 4;
-                heading = CreateFontIndirectW(&f);
-                for (int id : {70, 71, 72})
-                    send(id, WM_SETFONT, WPARAM(heading), TRUE);
+                panel.setPins(draft.size());
                 sliders(false);
                 CheckDlgButton(h, 34, cfg.names);
                 CheckDlgButton(h, 58, cfg.trashHint);
@@ -166,7 +205,7 @@ struct Dialog {
                 CheckDlgButton(h, 30, cfg.motion);
                 CheckDlgButton(h, 31, cfg.eco);
                 CheckDlgButton(h, 32, startup());
-                SetDlgItemTextW(h, 33, status.c_str());
+                panel.note(status);
             }
             return TRUE;
         }
@@ -193,6 +232,7 @@ struct Dialog {
         }
         if (k == 54) {
             Dialog editor{cfg};
+            editor.parentStyle = panel.appearance();
             editor.excluded = excluded;
             if (editor.open(h, 104))
                 excluded = std::move(editor.excluded);
@@ -222,6 +262,7 @@ struct Dialog {
         }
         if (k == 37) {
             Dialog picker{cfg};
+            picker.parentStyle = panel.appearance();
             if (picker.open(h, 103)) {
                 for (auto& p : picker.selectedPins)
                     if (draft.size() < 256 && std::none_of(draft.begin(), draft.end(), [&](auto& x) {
@@ -229,14 +270,16 @@ struct Dialog {
                         }))
                         draft.push_back(p);
                 auto count = L"保存后固定 " + std::to_wstring(draft.size()) + L" 项";
-                SetDlgItemTextW(h, 33, count.c_str());
+                panel.setPins(draft.size());
+                panel.note(count);
             }
         }
         if (k == 38) {
             Config defaults;
             defaults.resetPins();
             draft = defaults.pins;
-            SetDlgItemTextW(h, 33, L"保存后恢复默认固定项");
+            panel.setPins(draft.size());
+            panel.note(L"保存后恢复默认固定项");
         }
         if (k == 10 || k == 39)
             EnableWindow(GetDlgItem(h, 11), selected(10) == 1);
@@ -250,7 +293,7 @@ struct Dialog {
             SetDlgItemTextW(h, 41, L"");
         }
         if (k == IDCANCEL)
-            EndDialog(h, k);
+            finish(h, k);
         if (k == IDOK) {
             if (GetDlgItem(h, 50)) {
                 catalog.sync(h);
@@ -268,14 +311,24 @@ struct Dialog {
             } else {
                 bool hide = IsDlgButtonChecked(h, 36);
                 if (hide != desktopBin() && !desktopBin(true, hide)) {
-                    SetDlgItemTextW(h, 33, L"无法更改桌面回收站");
+                    panel.note(L"无法更改桌面回收站");
                     return TRUE;
                 }
                 bool enable = IsDlgButtonChecked(h, 32);
                 if (enable != startup() && !startup(true, enable)) {
-                    SetDlgItemTextW(h, 33, L"无法更改开机启动设置");
+                    panel.note(L"无法更改开机启动设置");
                     return TRUE;
                 }
+                layoutChanged =
+                    cfg.side != selected(13) || cfg.monitor != monitors.at(selected(12)) ||
+                    cfg.adaptive != bool(IsDlgButtonChecked(h, 35)) ||
+                    cfg.eco != bool(IsDlgButtonChecked(h, 31)) || cfg.excluded != excluded ||
+                    !std::equal(draft.begin(), draft.end(), cfg.pins.begin(), cfg.pins.end(),
+                                [](auto& a, auto& b) {
+                                    return a.path == b.path && a.icon == b.icon && a.name == b.name;
+                                });
+                for (int i : {0, 1, 3, 6, 8})
+                    layoutChanged |= cfg.*fields[i] != int(send(20 + i, TBM_GETPOS));
                 for (int i = 0; i < 9; i++)
                     cfg.*fields[i] = int(send(20 + i, TBM_GETPOS));
                 cfg.names = IsDlgButtonChecked(h, 34);
@@ -287,11 +340,12 @@ struct Dialog {
                 cfg.monitor = monitors.at(selected(12));
                 cfg.side = selected(13);
                 cfg.theme = selected(14);
+                cfg.appearance = panel.appearance();
                 cfg.edge = IsDlgButtonChecked(h, 11);
                 cfg.motion = IsDlgButtonChecked(h, 30);
                 cfg.eco = IsDlgButtonChecked(h, 31);
             }
-            EndDialog(h, IDOK);
+            finish(h, IDOK);
         }
         return TRUE;
     }

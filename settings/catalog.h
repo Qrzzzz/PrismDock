@@ -1,5 +1,6 @@
 #pragma once
-#include "shell/integration.h"
+#include "shell/icon_batch.h"
+#include "panel.h"
 #include <commctrl.h>
 namespace settings {
 struct Catalog {
@@ -49,30 +50,81 @@ struct Catalog {
         list = GetDlgItem(h, 50);
         SendDlgItemMessageW(h, 51, EM_SETCUEBANNER, TRUE, LPARAM(L"搜索应用"));
         SendMessageW(list, LB_SETITEMHEIGHT, 0, MulDiv(44, GetDpiForWindow(h), 96));
-        ComPtr<IShellItem> root;
-        ComPtr<IEnumShellItems> it;
-        if (SUCCEEDED(
-                SHGetKnownFolderItem(FOLDERID_AppsFolder, KF_FLAG_DEFAULT, nullptr, IID_PPV_ARGS(&root))) &&
-            SUCCEEDED(root->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&it)))) {
-            ComPtr<IShellItem> item;
-            while (it->Next(1, item.ReleaseAndGetAddressOf(), nullptr) == S_OK) {
-                PWSTR name = nullptr, id = nullptr;
-                if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &name)) &&
-                    SUCCEEDED(item->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &id))) {
-                    entries.push_back({{apps + id, name}, auxiliary(wstring(name) + L" " + id)});
+        EnableWindow(GetDlgItem(h, IDOK), FALSE);
+        SetDlgItemTextW(h, 53, L"正在读取应用…");
+        start(h, {});
+    }
+    static constexpr UINT loaded = WM_APP + 65;
+    static constexpr UINT loadIcons = 82;
+    struct Work {
+        vector<Entry> rows;
+        vector<size_t> indices;
+        std::atomic<bool> done{};
+    };
+    std::shared_ptr<Work> task;
+    void start(HWND h, vector<size_t> indices) {
+        task = std::make_shared<Work>();
+        for (auto i : indices)
+            task->rows.push_back(entries[i]);
+        task->indices = std::move(indices);
+        std::thread([job = task, h] {
+            auto com = OleInitialize(nullptr);
+            integration::IconBatch batch;
+            auto& rows = job->rows;
+            if (job->indices.empty()) {
+                for (auto& p : batch.applications()) {
+                    bool extra = auxiliary(p.name + L" " + p.path);
+                    rows.push_back({std::move(p), extra});
                 }
-                CoTaskMemFree(name);
-                CoTaskMemFree(id);
-            }
+                std::sort(rows.begin(), rows.end(), [](auto& a, auto& b) {
+                    int order = lstrcmpiW(a.pin.name.c_str(), b.pin.name.c_str());
+                    return order ? order < 0 : a.extra < b.extra;
+                });
+                for (size_t i = 1; i < rows.size(); ++i)
+                    if (!lstrcmpiW(rows[i - 1].pin.name.c_str(), rows[i].pin.name.c_str()))
+                        rows[i].extra = true;
+            } else
+                for (auto& e : rows) {
+                    if (job.use_count() == 1)
+                        break;
+                    if (!(e.icon = batch.resolve(e.pin)))
+                        e.icon = integration::load(e.pin);
+                }
+            if (SUCCEEDED(com))
+                OleUninitialize();
+            job->done = true;
+            PostMessageW(h, loaded, WPARAM(job.get()), 0);
+        }).detach();
+    }
+    void visible(HWND h) {
+        KillTimer(h, loadIcons);
+        if (task)
+            return;
+        RECT r{};
+        GetClientRect(list, &r);
+        int first = int(SendMessageW(list, LB_GETTOPINDEX, 0, 0));
+        int count = int(SendMessageW(list, LB_GETCOUNT, 0, 0));
+        int end = std::min(count, first + int(r.bottom / SendMessageW(list, LB_GETITEMHEIGHT, 0, 0)) + 2);
+        vector<size_t> indices;
+        for (int i = first; i < end; i++)
+            if (!row(i).icon)
+                indices.push_back(size_t(&row(i) - entries.data()));
+        if (!indices.empty())
+            start(h, std::move(indices));
+    }
+    void complete(HWND h, WPARAM token) {
+        if (!task || WPARAM(task.get()) != token || !task->done)
+            return;
+        auto job = std::move(task);
+        if (job->indices.empty()) {
+            entries = std::move(job->rows);
+            filter(h);
+        } else {
+            for (size_t i = 0; i < job->indices.size(); i++)
+                entries[job->indices[i]].icon = std::move(job->rows[i].icon);
+            InvalidateRect(list, nullptr, FALSE);
         }
-        std::sort(entries.begin(), entries.end(), [](auto& a, auto& b) {
-            int order = lstrcmpiW(a.pin.name.c_str(), b.pin.name.c_str());
-            return order ? order < 0 : a.extra < b.extra;
-        });
-        for (size_t i = 1; i < entries.size(); i++)
-            if (!lstrcmpiW(entries[i - 1].pin.name.c_str(), entries[i].pin.name.c_str()))
-                entries[i].extra = true;
-        filter(h);
+        visible(h);
     }
     Entry& row(int i) { return entries[SendMessageW(list, LB_GETITEMDATA, i, 0)]; }
     void sync(HWND h) {
@@ -80,7 +132,9 @@ struct Catalog {
         for (int i = 0; i < n; i++)
             row(i).checked = SendMessageW(list, LB_GETSEL, i, 0) > 0;
         auto count = std::count_if(entries.begin(), entries.end(), [](auto& e) { return e.checked; });
-        auto label = L"已选 " + std::to_wstring(count) + L" 个应用";
+        wstring label = entries.empty() && task ? L"正在读取应用…"
+                        : n == 0 && !count      ? L"没有匹配的应用"
+                                                : L"已选 " + std::to_wstring(count) + L" 个应用";
         SetDlgItemTextW(h, 53, label.c_str());
         EnableWindow(GetDlgItem(h, IDOK), count > 0);
     }
@@ -106,30 +160,58 @@ struct Catalog {
         InvalidateRect(list, nullptr, TRUE);
         sync(h);
     }
-    void draw(DRAWITEMSTRUCT& d) {
+    void draw(DRAWITEMSTRUCT& d, const Palette& colors) {
         if (d.itemID == UINT(-1))
             return;
         auto& e = row(d.itemID);
-        if (!e.icon)
-            e.icon = integration::load(e.pin);
+        if (!e.icon && !task)
+            SetTimer(GetParent(list), loadIcons, 65, nullptr);
         auto r = d.rcItem;
         int unit = (r.bottom - r.top) / 4;
         bool on = d.itemState & ODS_SELECTED;
-        auto dc = d.hDC;
-        SetDCBrushColor(dc, on ? RGB(222, 239, 255) : RGB(255, 255, 255));
-        FillRect(dc, &r, HBRUSH(GetStockObject(DC_BRUSH)));
+        HDC dc{};
+        auto buffer = BeginBufferedPaint(d.hDC, &r, BPBF_TOPDOWNDIB, nullptr, &dc);
+        if (!buffer)
+            dc = d.hDC;
+        auto solid = colors;
+        solid.acrylic = false;
+        Paint p{dc, nullptr, solid, r};
+        if (buffer)
+            GetBufferedPaintBits(buffer, &p.bits, &p.pitch);
+        p.fill(r, colors.paper);
+        if (on) {
+            auto mark = r;
+            InflateRect(&mark, -unit / 3, -unit / 6);
+            p.fill(mark, colors.highlight, unit * 2 / 3);
+        }
         int side = unit * 3;
-        if (e.icon->image)
+        if (e.icon && e.icon->image)
             DrawIconEx(dc, r.left + unit, r.top + unit / 2, e.icon->image, side, side, 0, nullptr, DI_NORMAL);
         RECT check{r.right - 3 * unit, r.top + unit, r.right - unit, r.top + 3 * unit};
-        DrawFrameControl(dc, &check, DFC_BUTTON, DFCS_BUTTONCHECK | (on ? DFCS_CHECKED : 0));
+        InflateRect(&check, -unit / 5, -unit / 5);
+        p.fill(check, on ? colors.accent : colors.muted, unit / 3);
+        if (on) {
+            auto pen = CreatePen(PS_SOLID, std::max(1, unit / 6), colors.onAccent);
+            auto old = SelectObject(dc, pen);
+            MoveToEx(dc, check.left + unit / 3, check.top + unit * 4 / 5, nullptr);
+            LineTo(dc, check.left + unit * 2 / 3, check.bottom - unit / 2);
+            LineTo(dc, check.right - unit / 4, check.top + unit / 2);
+            SelectObject(dc, old);
+            DeleteObject(pen);
+        } else {
+            InflateRect(&check, -1, -1);
+            p.fill(check, colors.control, unit / 3 - 1);
+        }
         r.left += 5 * unit;
         r.right -= 4 * unit;
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(28, 40, 54));
-        DrawTextW(dc, e.pin.name.c_str(), -1, &r, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-        if (d.itemState & ODS_FOCUS)
+        auto font = (HFONT)SendMessageW(list, WM_GETFONT, 0, 0);
+        p.text(r, e.pin.name.c_str(), font, on ? colors.accent : colors.text);
+        if ((d.itemState & ODS_FOCUS) && !(d.itemState & ODS_NOFOCUSRECT))
             DrawFocusRect(dc, &d.rcItem);
+        if (buffer) {
+            BufferedPaintSetAlpha(buffer, nullptr, 255);
+            EndBufferedPaint(buffer, TRUE);
+        }
     }
 };
 } // namespace settings

@@ -96,9 +96,13 @@ inline State inspect(RECT dock, RECT screen, Mode mode, bool previous) {
     return s;
 }
 inline void CALLBACK notify(HWINEVENTHOOK, DWORD e, HWND h, LONG obj, LONG child, DWORD, DWORD) {
-    if (e >= EVENT_OBJECT_CREATE && (obj != OBJID_WINDOW || child != CHILDID_SELF ||
-                                     (e == EVENT_OBJECT_LOCATIONCHANGE && GetAncestor(h, GA_ROOT) != h)))
-        return;
+    if (e >= EVENT_OBJECT_CREATE) {
+        if (obj != OBJID_WINDOW || child != CHILDID_SELF)
+            return;
+        // A queued HIDE may arrive after the top-level window has already been destroyed.
+        if (auto root = GetAncestor(h, GA_ROOT); root && root != h)
+            return;
+    }
     PostMessageW(hub, RECHECK, e, 0);
 }
 inline void start(HWND h) {

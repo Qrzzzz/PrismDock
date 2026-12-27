@@ -1,0 +1,4 @@
+#pragma once
+namespace settings {
+inline constexpr wchar_t version[] = L"@PROJECT_VERSION@";
+}

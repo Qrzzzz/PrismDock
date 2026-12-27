@@ -16,8 +16,7 @@ float dist(float2 p) {
     float2 d = abs(p) - halfSize + radius;
     return length(max(d, 0)) + min(max(d.x, d.y), 0) - radius;
 }
-float3 sampleScene(float2 uv) {
-    float3 c = scene.SampleLevel(linearClamp, uv, 0).rgb;
+float3 sampleScene(float2 uv, float3 c) {
     [branch] if (frost > 0) {
         float2 r = frost * scale / size;
         c *= 0.16;
@@ -33,7 +32,13 @@ float4 ps(float4 pos : SV_POSITION) : SV_TARGET {
     float2 p = pos.xy - center;
     float d = dist(p);
     float mask = saturate(0.5 - d);
-    float shade = .24 * exp(-max(0., dist(p - float2(0, 3 * scale))) / (4 * scale));
+    if (d >= 6 * scale || alpha <= 0)
+        return 0;
+    float shade = 0;
+    if (mask < 1) {
+        float shift = dist(p - float2(0, 2.2 * scale));
+        shade = .20 * exp2(-max(0., shift) / (2.65 * scale)) * (1 - smoothstep(3 * scale, 6 * scale, d));
+    }
     if (mask == 0)
         return float4(0, 0, 0, shade * alpha);
     // Exact outward normal of the rounded rectangle, including its straight segments.
@@ -49,29 +54,30 @@ float4 ps(float4 pos : SV_POSITION) : SV_TARGET {
     float3 base = lerp(float3(.96, .96, .96), float3(.09, .09, .09), dark);
     float3 c = base;
     if (live > .5) {
-        c = sampleScene(uv);
-        c.r +=
-            .7 * (scene.SampleLevel(linearClamp, uv + spread, 0).r - scene.SampleLevel(linearClamp, uv, 0).r);
-        c.b +=
-            .7 * (scene.SampleLevel(linearClamp, uv - spread, 0).b - scene.SampleLevel(linearClamp, uv, 0).b);
+        float3 source = scene.SampleLevel(linearClamp, uv, 0).rgb;
+        c = sampleScene(uv, source);
+        [branch] if (edge > .001 && thickness > 0) {
+            c.r += .7 * (scene.SampleLevel(linearClamp, uv + spread, 0).r - source.r);
+            c.b += .7 * (scene.SampleLevel(linearClamp, uv - spread, 0).b - source.b);
+        }
         c = lerp(c, base, tint);
     }
-    // Narrow neutral reflection along horizontal facets. The walls reflect a darker environment.
+    // Keep the rim neutral. The long facets reflect a broad light source,
+    // while the key light follows the curvature around the upper left corner.
     float z = max(0., -d);
-    float horizontal = smoothstep(.08, .98, abs(n.y));
+    float facet = smoothstep(.06, .98, abs(vertical > .5 ? n.x : n.y));
+    float key = saturate(dot(n, float2(-.45, -.893)));
     float upper = saturate(-n.y);
     float2 delta = pointer - pos.xy;
-    float local = saturate(1 - dot(delta, delta) / (scale * scale * 17500));
-    float sparkle = local * local * smoothstep(-.3, .98, dot(-n, delta * rsqrt(max(1.,dot(delta,delta)))));
-    float band = 1 - smoothstep(.13, 1.28, abs(z - .52 * scale));
-    float core = exp2(-z / (2.5 * scale));
-    float glint = band * (.065 + horizontal * (.48 + .17 * upper) + .3 * sparkle);
-    float3 tintLight = lerp(.87,1.,upper);
-    float sky = lerp(.56,.89,upper);
-    c *= 1 - (.08 + .23 * (1-horizontal)) * core;
-    c += .017 * (1 - p.y / halfSize.y) + sky * core * (.1 * horizontal + .13 * sparkle);
-    c = lerp(c, max(c,tintLight), saturate(glint));
-    c += band * (.065 * horizontal + .14 * sparkle);
+    float dist2 = dot(delta, delta);
+    float local = all(pointer > 0) ? saturate(1 - dist2 / (scale * scale * 16000)) : 0;
+    float sparkle = local * local * smoothstep(-.4, .96, dot(-n, delta * rsqrt(max(1.,dist2))));
+    float rim = 1 - smoothstep(.10, 1.1 + .10 * scale, abs(z - .48 * scale));
+    float inner = exp2(-z / (2.45 * scale));
+    float glint = rim * (.055 + .40 * facet + .27 * key * key + .32 * sparkle);
+    c *= 1 - (.065 + .17 * (1 - facet) + .035 * (1 - upper)) * inner;
+    c += .014 * (1 - p.y / halfSize.y) + inner * (.07 * facet + .08 * key + .12 * sparkle);
+    c = lerp(c, 1., saturate(glint));
     if(separator>0){
         float2 localAxis=vertical>.5?pos.yx:pos.xy;
         float along=abs(localAxis.x-separator);

@@ -7,13 +7,16 @@ cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Rel
 cmake --build build --parallel 6
 ctest --test-dir build --output-on-failure
 ./tests/smoke.ps1 -Exe ./build/PrismDock.exe -Seconds 10
+./build/LiveTest.exe --optics
 ./build/LiveTest.exe
 ./build/FlowTest.exe --pointer
 ./tests/idle.ps1 -Exe ./build/PrismDock.exe -Grid -Seconds 30
 ./app/package.ps1 -Build build
 ```
 
-应用启动前先退出其他实例。LiveTest 和带 --pointer 的 FlowTest 会操作当前桌面，先阅读验收说明。交互测试在独立的临时目录内运行，保留测试结果。测试程序详细说明见 [验收记录](VALIDATION.md)。默认关闭 LOCAL_GPU_TEST 时，CTest 仅运行不需要桌面的状态策略测试。真实桌面验证程序必须单独运行。
+运行桌面测试前先退出其他 PrismDock 实例。`--optics` 单独运行真实桌面网格检查。LiveTest 和带 --pointer 的 FlowTest 会操作当前桌面，先阅读验收说明。交互测试在独立的临时目录内运行，保留测试结果。测试程序详细说明见 [验收记录](VALIDATION.md)。默认关闭 LOCAL_GPU_TEST 时，CTest 仅运行不需要桌面的状态策略测试。真实桌面验证程序必须单独运行。
+
+CMake 会将项目版本同时写入 EXE 版本资源和设置窗口。设置使用系统 Win32 控件、DWM、UxTheme 和 WinHTTP，无需额外运行时。编译和默认 CTest 不依赖 GitHub 更新服务。
 
 构建时 CompileGlass 调用系统 D3DCompiler，将 HLSL 编译为字节码并嵌入程序。修改着色器后重新构建。图标由 Liquid Composer 制作。用编辑器打开 app/PrismDock.icon.zip，导出 1024 像素 PNG 到 app/PrismDock.png，然后在安装 Pillow 的 Python 3 环境中运行 python app/icon.py。仓库已包含多尺寸 ICO，日常编译不需要 Python。
 
