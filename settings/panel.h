@@ -10,7 +10,7 @@ using surface::Paint;
 using surface::Palette;
 class Panel {
     enum Page { General, Layout, Appearance, Apps, About, Lab, All };
-    enum Kind { Nav, Action, Toggle, Choice, Selector, Slider, Label, Number };
+    enum Kind { Nav, Action, Toggle, Selector, Slider, Label, Number };
     struct Item {
         int page, id;
         Kind kind;
@@ -24,14 +24,14 @@ class Panel {
     Page page = General;
     int style{}, dpi{}, grabOffset{}, pageShift{};
     double transitionStart{};
-    int direction{};
+    int direction{}, navY{100}, navStart{100}, navGoal{100};
     double scale{}, lastTick{};
     Palette colors{};
     wstring status;
     bool reduceMotion{}, transparent{}, auxiliary{};
     HFONT body{}, small{}, strong{}, heading{}, symbols{};
     HICON logo{};
-    HANDLE iconFont{}, textTheme{};
+    HANDLE textTheme{};
     std::shared_ptr<UpdateCheck> update;
     vector<Item> items;
     int px(int n) const { return int(std::round(scale * n)); }

@@ -3,14 +3,15 @@
 #include "windowing/policy.h"
 
 struct Pin {
-    wstring path, name, icon;
+    wstring path, name, icon, arguments, directory;
     bool operator==(const Pin&) const = default;
 };
 inline const wstring bin = L"shell:RecycleBinFolder", apps = L"shell:AppsFolder\\";
 struct Config {
     Mode mode = Mode::Desktop;
+    // Appearance bits: dark, acrylic, follow system (overrides dark). Values 0–3 preserve legacy choices.
     int side = 0, size = 50, gap = 9, radius = 24, margin = 10, opacity = 96, bend = 18, blur = 4, tint = 22,
-        theme = 0, appearance = -1;
+        theme = 0, appearance = 6;
     bool edge = true, motion = true, eco = false, names = true, adaptive = false;
     bool trashHint = true, genie = false;
     int recent = 0, recentFiles = 8;
@@ -42,7 +43,7 @@ struct Config {
         blur = n(L"blur", 4, 0, 24);
         tint = n(L"tint", 22, 0, 95);
         theme = n(L"theme", 0, 0, 2);
-        appearance = n(L"appearance", -1, -1, 3);
+        appearance = n(L"appearance", 6, 0, 6);
         edge = n(L"edge", 1, 0, 1);
         genie = n(L"genie", 0, 0, 1);
         trashHint = n(L"trashHint", 1, 0, 1);
@@ -64,8 +65,13 @@ struct Config {
         for (int i = 0; i < n(L"count", 0, 0, 256); i++) {
             auto k = std::to_wstring(i);
             auto path = get(L"path" + k);
-            if (!path.empty())
-                pins.push_back({path, get(L"name" + k), get(L"icon" + k)});
+            if (!path.empty()) {
+                auto args = get(L"args" + k);
+                // The INI API strips surrounding quotes from values.
+                if (args.starts_with(L":"))
+                    args.erase(0, 1);
+                pins.push_back({path, get(L"name" + k), get(L"icon" + k), args, get(L"dir" + k)});
+            }
         }
         if (pins.empty())
             resetPins();
@@ -129,6 +135,10 @@ struct Config {
             write(L"path" + k, p.path);
             write(L"name" + k, p.name);
             write(L"icon" + k, p.icon);
+            if (!p.arguments.empty())
+                write(L"args" + k, L":" + p.arguments);
+            if (!p.directory.empty())
+                write(L"dir" + k, p.directory);
         }
         std::ofstream out(tmp, std::ios::binary);
         out.write(reinterpret_cast<const char*>(text.data()), text.size() * sizeof(wchar_t));

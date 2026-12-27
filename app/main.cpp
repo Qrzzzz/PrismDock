@@ -95,7 +95,7 @@ class App {
     NOTIFYICONDATAW tray{};
     UINT restart = RegisterWindowMessageW(L"TaskbarCreated");
     ULONG binWatch = 0;
-    int removing = -1;
+    int removing = -1, recentLimit{};
     bool locked = false, pendingReset = false, queued = false, waitingIcons = false;
     bool active() const {
         return std::any_of(docks.begin(), docks.end(), [](auto& d) { return d->displayed(); });
@@ -148,26 +148,12 @@ class App {
             monitorSnip(false);
             return;
         }
+        auto selected = Layout::displays(c, &monitors);
+        recentLimit = Layout::limits(c, selected).recent;
         refreshRecent(true);
-        monitors.clear();
         theme();
-        EnumDisplayMonitors(
-            nullptr, nullptr,
-            [](HMONITOR m, HDC, LPRECT, LPARAM data) -> BOOL {
-                reinterpret_cast<vector<HMONITOR>*>(data)->push_back(m);
-                return TRUE;
-            },
-            LPARAM(&monitors));
-        auto primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
-        for (auto m : monitors) {
-            MONITORINFOEXW mi{};
-            mi.cbSize = sizeof mi;
-            GetMonitorInfoW(m, &mi);
-            if (c.monitor == L"*" || c.monitor == mi.szDevice || (c.monitor.empty() && m == primary))
-                docks.push_back(std::make_unique<Dock>(model, m));
-        }
-        if (docks.empty() && primary)
-            docks.push_back(std::make_unique<Dock>(model, primary));
+        for (auto m : selected)
+            docks.push_back(std::make_unique<Dock>(model, m));
         evaluate();
         if (active() || c.recent)
             loader.requestScan(model.needIds());
@@ -179,6 +165,8 @@ class App {
                        std::any_of(docks.begin(), docks.end(), [](auto& d) { return d->interacting(); })))
             return;
         auto next = model.recent.collect(c, model.icons, model.lastTasks);
+        if (next.size() > c.pins.size() + recentLimit)
+            next.resize(c.pins.size() + recentLimit);
         bool changed = !std::equal(next.begin(), next.end(), model.items.begin(), model.items.end(),
                                    [](auto& a, auto& b) { return a.path == b.path; });
         model.items = std::move(next);
@@ -239,12 +227,16 @@ class App {
     void update(bool resize) {
         save();
         model.items = c.pins;
+        if (resize)
+            recentLimit = Layout::limits(c, Layout::displays(c)).recent;
         // Keep the current surface for drops that fit its animation margin.
         if (resize && std::any_of(docks.begin(), docks.end(), [&](auto& d) {
                 auto& l = d->layout();
-                float required = (c.pins.size() + c.recent - 1) * l.step + 2.15f * l.icon + 2 * l.pad +
-                                 (c.recent ? 18 * l.dpi : 0);
-                return required > l.span || l.span - required > 3 * l.step;
+                float required = (c.pins.size() + recentLimit - 1) * l.step + 2.15f * l.icon + 2 * l.pad +
+                                 (recentLimit ? 18 * l.dpi : 0);
+                auto fit = Layout::measure(l.monitor, l.mi.rcWork, c);
+                return fit.scale * fit.logical != l.icon || required > l.span ||
+                       l.span - required > 3 * l.step;
             })) {
             model.icons.clear();
             model.running.clear();
@@ -257,21 +249,43 @@ class App {
                 d->schedule();
         }
     }
-    void add(vector<Pin> pins, int position = -1) {
-        if (position < 0 || position > int(c.pins.size()))
-            position = int(c.pins.size());
-        bool change = false;
-        for (auto& pin : pins) {
-            if (pin.path.empty() || c.pins.size() >= 256)
-                continue;
-            if (std::none_of(c.pins.begin(), c.pins.end(),
-                             [&](auto& p) { return samePath(p.path, pin.path); })) {
-                c.pins.insert(c.pins.begin() + position++, std::move(pin));
-                change = true;
-            }
+    void replacePins(vector<Pin> pins) {
+        if (pins == c.pins)
+            return;
+        if (integration::desktopBinHidden() && !integration::ensureBin(pins)) {
+            MessageBoxW(h, L"请为已隐藏的桌面回收站保留一个固定位置。", L"无法保存固定项", MB_ICONWARNING);
+            return;
         }
-        if (change)
-            update(true);
+        if (pins.size() > c.pins.size()) {
+            Config next = c;
+            next.pins = pins;
+            if (!Layout::confirm(h, next))
+                return;
+        }
+        c.pins = std::move(pins);
+        update(true);
+    }
+    void add(vector<Pin> pins, int position = -1) {
+        auto next = c.pins;
+        if (position < 0 || position > int(next.size()))
+            position = int(next.size());
+        for (auto& pin : pins) {
+            if (pin.path.empty())
+                continue;
+            if (!resolveShortcut(pin)) {
+                MessageBoxW(h, L"无法读取快捷方式的原始目标。请直接拖入目标文件或应用。", L"未添加固定项",
+                            MB_ICONWARNING);
+                return;
+            }
+            if (std::any_of(next.begin(), next.end(), [&](auto& p) { return samePin(p, pin); }))
+                continue;
+            if (next.size() >= 256) {
+                MessageBoxW(h, L"最多可固定 256 项。请先取消固定部分项目。", L"未添加固定项", MB_ICONWARNING);
+                return;
+            }
+            next.insert(next.begin() + position++, std::move(pin));
+        }
+        replacePins(std::move(next));
     }
     void move(int i, int j) {
         if (removing >= 0)
@@ -360,7 +374,7 @@ class App {
         if (id == Add || id == AddFolder)
             add({Pin{settings::choose(h, id == AddFolder)}});
         if (id == Apps && dialog.open(h, 103))
-            add(dialog.selectedPins);
+            replacePins(std::move(dialog.selectedPins));
         if (id == Bin)
             add({Pin{bin, L"回收站"}});
         if (index >= 0 && index < int(model.items.size()) && id == Open) {
@@ -458,7 +472,7 @@ class App {
             row(ExcludeRecent, L"不在最近使用中显示");
             sep();
         }
-        row(Apps, L"固定应用…");
+        row(Apps, L"管理固定项…");
         row(Add, L"固定文件或快捷方式…");
         row(AddFolder, L"固定文件夹…");
         if (std::none_of(c.pins.begin(), c.pins.end(), [](auto& a) { return a.path == bin; }))
@@ -695,6 +709,8 @@ class App {
 
   public:
     int run(HINSTANCE instance, bool settings) {
+        bool firstRun = GetFileAttributesW(c.file.c_str()) == INVALID_FILE_ATTRIBUTES &&
+                        GetLastError() == ERROR_FILE_NOT_FOUND;
         c.load();
         if (integration::desktopBinHidden())
             integration::ensureBin(c.pins);
@@ -707,6 +723,18 @@ class App {
                                     nullptr, nullptr, instance, this);
         if (!model.hub)
             return 1;
+        if (firstRun && c.save() && !startup()) {
+            if (startup(true, true)) {
+                if (MessageBoxW(h,
+                                L"已开启登录时自动启动 PrismDock。以后可在「设置 → "
+                                L"常规」中更改。\n\n保留开机自启动吗？",
+                                L"欢迎使用 PrismDock", MB_YESNO | MB_ICONINFORMATION) == IDNO &&
+                    !startup(true, false))
+                    MessageBoxW(h, L"无法关闭自启动，请在「设置 → 常规」中重试。", L"PrismDock",
+                                MB_ICONWARNING);
+            } else
+                MessageBoxW(h, L"无法开启自启动，可在「设置 → 常规」中重试。", L"PrismDock", MB_ICONWARNING);
+        }
         model.move = [this](int i, int j) {
             if (!preferences)
                 move(i, j);
@@ -714,16 +742,16 @@ class App {
         model.drop = [this](vector<wstring> paths, bool trash, int position) {
             if (preferences)
                 return;
+            model.modal = true;
             if (trash) {
-                model.modal = true;
                 recycle(h, paths);
-                done();
             } else {
                 vector<Pin> pins;
                 for (auto& path : paths)
                     pins.push_back({path});
                 add(std::move(pins), position);
             }
+            done();
         };
         model.menu = [this](int i, POINT p) { menu(i, p); };
         // A start during an existing lock does not produce a new WTS_SESSION_LOCK event.
@@ -768,7 +796,7 @@ class App {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            double next = 1e30;
+            double next = model.preview.advance(seconds());
             for (auto& d : docks) {
                 d->tick(seconds());
                 next = std::min(next, d->deadline());

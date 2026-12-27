@@ -10,6 +10,82 @@ struct Layout {
     bool vertical{};
     float dpi = 1, icon = 0, step = 0, pad = 0, cross = 0, length = 0, span = 0, depth = 0, inward = 1;
     int hz = 60;
+    struct Fit {
+        int recent;
+        float dpi, logical, scale;
+    };
+    static Fit measure(HMONITOR mon, RECT work, const Config& c, float overrideScale = 0) {
+        UINT x = 96, y = 96;
+        GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &x, &y);
+        float dpi = overrideScale ? overrideScale : x / 96.f;
+        float along = work.right - work.left, across = work.bottom - work.top;
+        if (c.side >= 2)
+            std::swap(along, across);
+        float logical = c.adaptive
+                            ? std::clamp(roundf(std::min(along, across) / dpi / 19.f / 2) * 2, 36.f, 72.f)
+                            : float(c.size);
+        // Reserve the same hover and drag expansion as the drawing surface.
+        auto width = [&](int recent) { return (int(c.pins.size()) + recent + 3) * (logical + c.gap) + 48; };
+        int recent = c.recent;
+        while (recent && width(recent) * dpi > along)
+            --recent;
+        return {recent, dpi, logical,
+                std::min({dpi, along / width(recent), across / (logical * 2.15f + 42 + c.margin)})};
+    }
+    struct Limits {
+        int recent;
+        float ratio;
+    };
+    static vector<HMONITOR> displays(const Config& c, vector<HMONITOR>* all = nullptr) {
+        vector<HMONITOR> monitors, selected;
+        EnumDisplayMonitors(
+            nullptr, nullptr,
+            [](HMONITOR m, HDC, LPRECT, LPARAM data) -> BOOL {
+                reinterpret_cast<vector<HMONITOR>*>(data)->push_back(m);
+                return TRUE;
+            },
+            LPARAM(&monitors));
+        auto primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+        for (auto m : monitors) {
+            MONITORINFOEXW info{};
+            info.cbSize = sizeof info;
+            if (GetMonitorInfoW(m, &info) &&
+                (c.monitor == L"*" || c.monitor == info.szDevice || (c.monitor.empty() && m == primary)))
+                selected.push_back(m);
+        }
+        if (all)
+            *all = std::move(monitors);
+        if (selected.empty() && primary)
+            selected.push_back(primary);
+        return selected;
+    }
+    static Limits limits(const Config& c, const vector<HMONITOR>& selected) {
+        Limits result{c.recent, 1};
+        for (auto m : selected) {
+            MONITORINFO info{sizeof info};
+            if (!GetMonitorInfoW(m, &info))
+                continue;
+            auto fit = measure(m, info.rcWork, c);
+            result.recent = std::min(result.recent, fit.recent);
+            result.ratio = std::min(result.ratio, fit.scale / fit.dpi);
+        }
+        return result;
+    }
+    static bool confirm(HWND owner, const Config& c) {
+        auto fit = limits(c, displays(c));
+        if (fit.recent == c.recent && fit.ratio >= 1)
+            return true;
+        wstring text = L"固定 " + std::to_wstring(c.pins.size()) + L" 项，加上最近使用 " +
+                       std::to_wstring(c.recent) +
+                       L" 项后，程序坞将超出屏幕可用范围。继续后会降级显示。\n\n先减少最近使用槽位，仍放不下"
+                       L"时再等比缩小整栏。\n";
+        text += L"最近使用将显示最多 " + std::to_wstring(fit.recent) + L" 项";
+        if (fit.ratio < 1)
+            text += L"，程序坞最小将缩至原来的 " + std::to_wstring(int(std::round(100 * fit.ratio))) + L"%";
+        text += L"。固定项会全部保留，空间恢复后自动还原。\n\n是否继续？";
+        return MessageBoxW(owner, text.c_str(), L"程序坞过长", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) ==
+               IDYES;
+    }
     void init(HMONITOR mon, const Config& c, float overrideScale = 0) {
         monitor = mon;
         mi.cbSize = sizeof mi;
@@ -18,20 +94,15 @@ struct Layout {
         dm.dmSize = sizeof dm;
         if (EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
             hz = dm.dmDisplayFrequency;
-        UINT x = 96, y = 96;
-        GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &x, &y);
-        dpi = overrideScale ? overrideScale : x / 96.f;
+        auto fit = measure(mon, mi.rcWork, c, overrideScale);
+        dpi = fit.dpi;
+        float scale = fit.scale, logical = fit.logical;
+        int capacity = int(c.pins.size()) + fit.recent;
         vertical = c.side >= 2;
         inward = c.side == 0 || c.side == 3 ? -1.f : 1.f;
         auto r = mi.rcWork;
         float along = vertical ? r.bottom - r.top : r.right - r.left,
               across = vertical ? r.right - r.left : r.bottom - r.top;
-        float logical = c.adaptive
-                            ? std::clamp(roundf(std::min(along, across) / dpi / 19.f / 2) * 2, 36.f, 72.f)
-                            : float(c.size);
-        int capacity = int(c.pins.size()) + c.recent;
-        float scale = std::min({dpi, along / ((capacity + 3) * (logical + c.gap) + 48),
-                                across / (logical * 2.15f + 42 + c.margin)});
         icon = scale * logical;
         step = icon + scale * c.gap;
         pad = scale * 12;

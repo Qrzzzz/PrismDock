@@ -307,7 +307,7 @@ void Dock::tick(double now) {
                   (i + .5f - n * .5f);
         float z = external ? (trashHover && over == i ? .32f : 0.f)
                            : (inside && !drag ? .48f * expf(-.65f * d * d) : 0);
-        moving |= t.zoom.step(z, dt, anim, inside ? 35.f : 26.f);
+        moving |= t.zoom.step(z, dt, anim, inside ? 48.f : 26.f);
         if (i < int(model.icons.size()) && model.icons[i] && model.icons[i]->path == t.path)
             t.icon = model.icons[i];
         if (t.icon || i == removing)
@@ -426,7 +426,8 @@ void Dock::tick(double now) {
         }
     } else
         InvalidateRect(h, nullptr, FALSE);
-    double frame = 1. / (c.eco && !moving && !inside ? std::min(30, l.hz) : l.hz);
+    // Eco throttles desktop capture, independently of pointer and animation frames.
+    double frame = 1. / l.hz;
     next = (next > 0 && now - next < frame * .25 ? next : now) + frame;
     if (moving)
         refresh = true;
@@ -447,8 +448,6 @@ void Dock::paint() {
 }
 void Dock::hover(POINT p) {
     pointer = p;
-    if (!inside)
-        next = std::min(next, previous + 1. / l.hz);
     inside = true;
     if (!tracking) {
         TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, h, 0};
@@ -520,7 +519,8 @@ void Dock::previewWindows(int i, const vector<integration::Window>& handles, boo
             anchor.bottom = std::max<LONG>(anchor.bottom, y + r);
         }
     }
-    model.preview.open(handles, l.mi.rcWork, anchor, c.side, l.dpi, h, passive ? i : -1, model.animate());
+    model.preview.open(handles, l.mi.rcWork, anchor, c.side, l.dpi, h, passive ? i : -1, model.animate(),
+                       l.hz);
 }
 void Dock::invoke(int i) {
     KillTimer(h, Genie::timer);

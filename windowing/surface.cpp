@@ -1,16 +1,28 @@
 #include "surface.h"
 namespace surface {
+HFONT symbols(int size) {
+    // Register the embedded subset once for the lifetime of this process.
+    static const auto resource = [] {
+        auto data = FindResourceW(nullptr, MAKEINTRESOURCEW(201), RT_RCDATA);
+        DWORD count{};
+        return data ? AddFontMemResourceEx(LockResource(LoadResource(nullptr, data)),
+                                           SizeofResource(nullptr, data), nullptr, &count)
+                    : nullptr;
+    }();
+    return CreateFontW(-size, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY,
+                       DEFAULT_PITCH, resource ? L"PrismLucide" : L"Segoe UI");
+}
 static bool highContrast() {
     HIGHCONTRASTW hc{sizeof hc};
     return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON);
 }
 int initialAppearance(int saved) {
-    if (saved >= 0)
+    if (saved >= 0 && saved < 4)
         return saved;
     DWORD light = 1, bytes = sizeof light;
     RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                  L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &bytes);
-    return light ? 2 : 3;
+    return (saved & 2) | (light ? 0 : 1);
 }
 bool setBackdrop(HWND h, int choice) {
     BOOL dark = (choice & 1) != 0;

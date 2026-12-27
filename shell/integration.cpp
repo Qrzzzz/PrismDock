@@ -1,4 +1,5 @@
 #include "integration.h"
+#include "steam.h"
 #include "icon_batch.h"
 #include "tray.h"
 #include <propsys.h>
@@ -213,6 +214,66 @@ static wstring appid(IPropertyStore* store) {
     PropVariantClear(&v);
     return id;
 }
+bool resolveShortcut(Pin& pin) {
+    auto original = fs::path(pin.path);
+    auto ext = original.extension();
+    if (_wcsicmp(ext.c_str(), L".lnk") && _wcsicmp(ext.c_str(), L".url"))
+        return true;
+    if (!original.is_absolute())
+        return true;
+    Pin result{L"", original.stem().wstring()};
+    wchar_t value[8192]{};
+    if (!_wcsicmp(ext.c_str(), L".url")) {
+        auto read = [&](LPCWSTR key) {
+            GetPrivateProfileStringW(L"InternetShortcut", key, L"", value, 8192, original.c_str());
+            return wstring(value);
+        };
+        result.path = read(L"URL");
+        if (result.path.empty())
+            return false;
+        result.icon = read(L"IconFile");
+        if (result.path.starts_with(L"steam://rungameid/"))
+            for (const auto& game : steamApps())
+                if (samePath(game.path, result.path)) {
+                    result.directory = game.directory;
+                    if (result.icon.empty())
+                        result.icon = game.icon;
+                    break;
+                }
+    } else {
+        ComPtr<IShellLinkW> link;
+        ComPtr<IPersistFile> file;
+        if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) ||
+            FAILED(link.As(&file)) || FAILED(file->Load(original.c_str(), STGM_READ)))
+            return false;
+        if (SUCCEEDED(link->GetPath(value, 8192, nullptr, 0)))
+            result.path = value;
+        if (result.path.empty()) {
+            PIDLIST_ABSOLUTE pidl{};
+            PWSTR target{};
+            if (SUCCEEDED(link->GetIDList(&pidl)) && pidl &&
+                SUCCEEDED(SHGetNameFromIDList(pidl, SIGDN_DESKTOPABSOLUTEPARSING, &target))) {
+                result.path = target;
+                CoTaskMemFree(target);
+            }
+            CoTaskMemFree(pidl);
+        }
+        if (result.path.empty() || samePath(result.path, pin.path))
+            return false;
+        if (link->GetArguments(value, 8192) == S_OK)
+            result.arguments = value;
+        if (link->GetWorkingDirectory(value, 8192) == S_OK)
+            result.directory = value;
+        int index{};
+        if (link->GetIconLocation(value, 8192, &index) == S_OK && *value && index == 0 &&
+            !samePath(value, pin.path))
+            result.icon = value;
+    }
+    if (result.arguments.size() >= 8190 || result.path.size() >= 8191)
+        return false;
+    pin = std::move(result);
+    return true;
+}
 wstring title(const Pin& p, bool menu) {
     if (p.path == bin)
         return p.name.empty() ? L"回收站" : p.name;
@@ -270,6 +331,8 @@ Icon load(const Pin& p, int binState) {
         SHDefExtractIconW(path.c_str(), binState ? 32 : 31, 0, &a->image, nullptr, MAKELONG(96, 32));
     }
     auto path = p.icon.empty() ? fileTarget(p.path) : p.icon;
+    if (p.path.starts_with(L"steam://") && fs::path(path).extension() == L".jpg")
+        a->image = steamIcon(path);
     // Prefer the embedded, high-resolution application icon without opening Shell image lists.
     if (!a->image && !_wcsicmp(fs::path(path).extension().c_str(), L".exe"))
         SHDefExtractIconW(path.c_str(), 0, 0, &a->image, nullptr, MAKELONG(96, 32));
@@ -494,6 +557,10 @@ vector<Window> windows(bool needIds, bool folders) {
 }
 bool matches(const Window& v, const Pin& p, const Icon& a) {
     auto& target = a ? a->target : p.path;
+    if (p.path.starts_with(L"steam://rungameid/") && !p.directory.empty() &&
+        v.exe.size() > p.directory.size() && v.exe[p.directory.size()] == L'\\' &&
+        !_wcsnicmp(p.directory.c_str(), v.exe.c_str(), p.directory.size()))
+        return true;
     if (!v.folder.empty() && samePath(v.folder, target))
         return true;
     if (p.path.starts_with(apps) && !v.id.empty() && !_wcsicmp(p.path.c_str() + apps.size(), v.id.c_str()))
@@ -588,11 +655,15 @@ void activate(HWND h) {
     auto popup = GetLastActivePopup(h);
     SetForegroundWindow(IsWindowVisible(popup) && !IsWindowEnabled(h) ? popup : h);
 }
-bool launch(HWND owner, const wstring& original) {
-    auto path = fileTarget(original);
+bool launch(HWND owner, const Pin& pin) {
+    auto path = fileTarget(pin.path);
     SHELLEXECUTEINFOW s{sizeof s};
     s.hwnd = owner;
     s.lpFile = path.c_str();
+    if (!pin.arguments.empty())
+        s.lpParameters = pin.arguments.c_str();
+    if (!pin.directory.empty() && fs::path(path).is_absolute())
+        s.lpDirectory = pin.directory.c_str();
     s.nShow = SW_SHOWNORMAL;
     if (path.starts_with(apps)) {
         ComPtr<IApplicationActivationManager> a;
@@ -602,7 +673,7 @@ bool launch(HWND owner, const wstring& original) {
             SUCCEEDED(a->ActivateApplication(path.substr(apps.size()).c_str(), nullptr, AO_NONE, &pid)))
             return true;
     }
-    if (fs::path(path).is_absolute()) {
+    if (fs::path(path).is_absolute() && pin.arguments.empty()) {
         PIDLIST_ABSOLUTE target = nullptr;
         if (SUCCEEDED(SHParseDisplayName(path.c_str(), nullptr, &target, 0, nullptr))) {
             s.fMask = SEE_MASK_IDLIST;

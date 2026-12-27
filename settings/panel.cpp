@@ -7,11 +7,6 @@ static constexpr int width = 800, height = 552;
 
 void Panel::create(HWND h, int choice) {
     window = h;
-    auto resource = FindResourceW(nullptr, MAKEINTRESOURCEW(201), RT_RCDATA);
-    DWORD count{};
-    if (resource)
-        iconFont = AddFontMemResourceEx(LockResource(LoadResource(nullptr, resource)),
-                                        SizeofResource(nullptr, resource), nullptr, &count);
     BufferedPaintInit();
     textTheme = OpenThemeData(h, L"Window");
     items = {{All, 80, Nav, 14, 100, 168, 42, L"常规"},
@@ -22,33 +17,31 @@ void Panel::create(HWND h, int choice) {
              {Lab, 59, Toggle, 228, 78, 538, 36, L"窗口收放动画（Genie Beta）"},
              {All, 84, Nav, 14, 488, 168, 42, L"关于与更新"},
              {General, 110, Label, 228, 78, 190, 34, L"显示模式"},
-             {General, 10, Selector, 510, 78, 256, 34, L"显示模式"},
-             {General, 11, Toggle, 228, 125, 538, 36, L"鼠标移到停靠边中央时唤出"},
+             {General, 10, Selector, 540, 78, 226, 34, L"显示模式"},
+             {General, 11, Toggle, 228, 125, 538, 36, L"触边唤出程序坞"},
              {General, 111, Label, 228, 177, 190, 34, L"显示器"},
-             {General, 12, Selector, 510, 177, 256, 34, L"显示器"},
+             {General, 12, Selector, 540, 177, 226, 34, L"显示器"},
              {General, 30, Toggle, 228, 246, 538, 36, L"交互动画"},
              {General, 31, Toggle, 228, 297, 538, 36, L"节能模式"},
-             {General, 34, Toggle, 228, 348, 538, 36, L"悬停时显示项目名称"},
-             {General, 32, Toggle, 228, 420, 538, 36, L"开机时启动 PrismDock"},
+             {General, 34, Toggle, 228, 348, 538, 36, L"悬停显示项目名称"},
+             {General, 32, Toggle, 228, 420, 538, 36, L"开机自启动"},
 
              {Layout, 112, Label, 228, 81, 190, 34, L"停靠位置"},
              {Layout, 13, Selector, 540, 81, 226, 34, L"停靠位置"},
              {Layout, 35, Toggle, 228, 137, 538, 36, L"自动适配图标大小"},
 
-             {Appearance, 113, Label, 228, 72, 180, 25, L"设置窗口"},
-             {Appearance, 90, Choice, 228, 105, 127, 51, L"浅色实色"},
-             {Appearance, 91, Choice, 365, 105, 127, 51, L"深色实色"},
-             {Appearance, 92, Choice, 502, 105, 127, 51, L"浅色亚克力"},
-             {Appearance, 93, Choice, 639, 105, 127, 51, L"深色亚克力"},
+             {Appearance, 113, Label, 228, 75, 180, 34, L"设置窗口主题"},
+             {Appearance, 15, Selector, 540, 75, 226, 34, L"设置窗口主题"},
+             {Appearance, 16, Toggle, 228, 130, 538, 36, L"亚克力背景"},
              {Appearance, 114, Label, 228, 199, 186, 34, L"程序坞主题"},
              {Appearance, 14, Selector, 540, 199, 226, 34, L"程序坞主题"},
 
-             {Apps, 115, Label, 228, 76, 254, 36, L"固定项目"},
+             {Apps, 115, Label, 228, 76, 254, 36, L"固定项"},
              {Apps, 38, Action, 524, 76, 112, 36, L"重置固定项"},
-             {Apps, 37, Action, 646, 76, 120, 36, L"添加应用…"},
+             {Apps, 37, Action, 646, 76, 120, 36, L"管理固定项…"},
              {Apps, 116, Label, 228, 242, 230, 36, L"最近使用黑名单"},
              {Apps, 54, Action, 646, 242, 120, 36, L"管理黑名单…"},
-             {Apps, 58, Toggle, 228, 311, 538, 36, L"拖到回收站时显示提示"},
+             {Apps, 58, Toggle, 228, 311, 538, 36, L"拖入回收站前显示提示"},
              {Apps, 36, Toggle, 228, 370, 538, 36, L"隐藏桌面上的回收站"},
 
              {About, 117, Label, 228, 195, 390, 38, L"当前版本"},
@@ -61,14 +54,15 @@ void Panel::create(HWND h, int choice) {
              {All, 39, Action, 228, 492, 134, 38, L"重置显示参数"},
              {All, IDCANCEL, Action, 562, 492, 96, 38, L"取消"},
              {All, IDOK, Action, 670, 492, 96, 38, L"保存"}};
-    static const wchar_t* names[] = {L"图标大小", L"图标间距", L"圆角半径", L"屏幕边距",   L"不透明度",
-                                     L"折射厚度", L"磨砂半径", L"着色强度", L"最近项目数", L"文件和文件夹"};
+    static const wchar_t* names[] = {L"图标大小",     L"图标间距",        L"圆角半径", L"屏幕边距",
+                                     L"不透明度",     L"折射厚度",        L"磨砂半径", L"着色强度",
+                                     L"最近使用上限", L"文件与文件夹上限"};
     for (int i = 0; i < 10; i++) {
         int y = i < 4 ? 210 + 66 * i : i < 8 ? 252 + 54 * (i - 4) : 139 + 48 * (i - 8);
         int pageId = i < 4 ? Layout : i < 8 ? Appearance : Apps;
         items.push_back({pageId, 120 + i, Label, 228, y, 122, 36, names[i]});
         items.push_back({pageId, 20 + i, Slider, 355, y, 340, 36, names[i]});
-        items.push_back({pageId, 60 + i, Number, 700, y, 66, 36, L""});
+        items.push_back({pageId, 60 + i, Number, 700, y + 8, 66, 21, L""});
     }
     std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
         auto order = [](const Item& i) { return i.kind == Nav ? -1 : i.page; };
@@ -89,13 +83,11 @@ void Panel::create(HWND h, int choice) {
         case Toggle:
             flags |= BS_AUTOCHECKBOX;
             break;
-        case Choice:
-            flags |= BS_AUTORADIOBUTTON;
-            if (it.id == 90)
-                flags |= WS_GROUP;
+        case Number:
+            cls = L"EDIT";
+            flags |= ES_NUMBER | ES_CENTER | ES_AUTOHSCROLL;
             break;
         case Label:
-        case Number:
             cls = L"STATIC";
             flags = WS_CHILD | SS_NOPREFIX;
             break;
@@ -103,15 +95,13 @@ void Panel::create(HWND h, int choice) {
             flags |= it.id == IDOK ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON;
             break;
         }
-        if (it.id == 114)
-            flags |= WS_GROUP;
         it.handle = CreateWindowExW(0, cls, it.text, flags, 0, 0, 1, 1, h, HMENU(INT_PTR(it.id)),
                                     GetModuleHandleW(nullptr), nullptr);
         SetWindowSubclass(it.handle, controlProc, it.id, DWORD_PTR(this));
     }
     SendMessageW(h, DM_SETDEFID, IDOK, 0);
     layout();
-    applyStyle(initialAppearance(choice));
+    applyStyle(choice);
     switchPage(General);
     SetDlgItemTextW(h, 117, (wstring(L"当前版本  ") + version).c_str());
     SetDlgItemTextW(h, 118, L"手动检查 GitHub 正式版，不会自动下载或安装。");
@@ -142,7 +132,7 @@ void Panel::decorate(HWND h, int choice) {
         items.push_back({All, id, kind, 0, 0, 0, 0, nullptr, child});
         SetWindowSubclass(child, controlProc, id, DWORD_PTR(this));
     }
-    applyStyle(initialAppearance(choice));
+    applyStyle(choice);
 }
 void Panel::freeFonts() {
     for (HFONT f : {body, small, strong, heading, symbols})
@@ -156,8 +146,6 @@ Panel::~Panel() {
         CloseThemeData(textTheme);
     if (window) {
         freeFonts();
-        if (iconFont)
-            RemoveFontMemResourceEx(iconFont);
         BufferedPaintUnInit();
     }
 }
@@ -187,7 +175,7 @@ void Panel::layout() {
     small = font(12, FW_NORMAL);
     strong = font(15, FW_SEMIBOLD);
     heading = font(24, FW_SEMIBOLD);
-    symbols = font(18, FW_NORMAL, L"PrismLucide");
+    symbols = surface::symbols(px(18));
     logo = HICON(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, px(48), px(48), 0));
     SendMessageW(window, WM_SETICON, ICON_SMALL, LPARAM(logo));
     for (auto& it : items) {
@@ -209,13 +197,19 @@ void Panel::shiftPage(int offset) {
     auto batch = BeginDeferWindowPos(16);
     for (auto& it : items)
         if (it.page == page)
-            batch = DeferWindowPos(batch, it.handle, nullptr, px(it.x) + offset, px(it.y), 0, 0,
+            batch = DeferWindowPos(batch, it.handle, nullptr, px(it.x), px(it.y) + offset, 0, 0,
                                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     if (batch)
         EndDeferWindowPos(batch);
 }
 void Panel::switchPage(Page next) {
-    direction = next == page || !motionEnabled() ? 0 : next > page ? 1 : -1;
+    navStart = navY;
+    for (const auto& item : items)
+        if (item.id == 80 + next)
+            navGoal = item.y;
+    direction = next == page || !motionEnabled() ? 0 : navGoal > navStart ? 1 : -1;
+    if (!direction)
+        navY = navGoal;
     transitionStart = seconds();
     page = next;
     if (direction)
@@ -233,8 +227,9 @@ void Panel::switchPage(Page next) {
 }
 void Panel::applyStyle(int next) {
     style = next;
-    transparent = surface::setBackdrop(window, next);
-    colors = surface::palette(next, transparent);
+    int effective = initialAppearance(next);
+    transparent = surface::setBackdrop(window, effective);
+    colors = surface::palette(effective, transparent);
     BOOL animations = TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
     reduceMotion = !animations;
@@ -244,8 +239,7 @@ void Panel::applyStyle(int next) {
             if (type == L"Edit" || type == L"ListBox")
                 SetWindowTheme(child, colors.dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
         }
-    } else
-        CheckRadioButton(window, 90, 93, 90 + style);
+    }
     for (auto& item : items)
         if (item.kind == Selector) {
             COMBOBOXINFO b{sizeof b};
@@ -255,7 +249,7 @@ void Panel::applyStyle(int next) {
     RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 void Panel::setPins(size_t count) {
-    SetDlgItemTextW(window, 115, (L"固定项目   " + std::to_wstring(count)).c_str());
+    SetDlgItemTextW(window, 115, (L"固定项   " + std::to_wstring(count)).c_str());
 }
 void Panel::note(const wstring& text) {
     status = text;
@@ -265,8 +259,6 @@ void Panel::note(const wstring& text) {
 void Panel::change(int id) {
     if (id >= 80 && id <= 85)
         switchPage(Page(id - 80));
-    else if (id >= 90 && id <= 93)
-        applyStyle(id - 90);
     else if (id == 94) {
         if (update && update->running)
             return;
@@ -351,6 +343,11 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
         applyStyle(style);
         break;
     case WM_COMMAND:
+        if ((LOWORD(w) == 15 && HIWORD(w) == CBN_SELCHANGE) || (LOWORD(w) == 16 && HIWORD(w) == BN_CLICKED)) {
+            int theme = int(SendDlgItemMessageW(window, 15, CB_GETCURSEL, 0, 0));
+            applyStyle((theme == 0 ? 4 : theme - 1) | (IsDlgButtonChecked(window, 16) ? 2 : 0));
+            return true;
+        }
         if (LOWORD(w) >= 80 && LOWORD(w) <= 97 && HIWORD(w) == BN_CLICKED) {
             change(LOWORD(w));
             return true;

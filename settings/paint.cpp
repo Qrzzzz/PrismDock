@@ -19,6 +19,10 @@ struct SliderTrack {
     int x(int v) const { return left + MulDiv(right - left, v - lo, std::max(1, hi - lo)); }
     void drag(HWND h, int cursor, bool finish) const {
         int next = lo + MulDiv(std::clamp(cursor, left, right) - left, hi - lo, right - left);
+        // Hold the current integer just past the midpoint to avoid jitter on a boundary.
+        float pitch = float(right - left) / (hi - lo);
+        if (!finish && std::abs(cursor - x(value)) < .6f * pitch)
+            return;
         if (next != value)
             SendMessageW(h, TBM_SETPOS, FALSE, next);
         if (finish || next != value)
@@ -47,60 +51,48 @@ void Panel::draw(Paint& p) {
         return;
     }
     p.fill(area(0, 0, 800, 552), c.rail);
-    auto frame = [&](RECT r, int radius, COLORREF face) {
-        p.fill(r, c.border, px(radius));
-        InflateRect(&r, -1, -1);
-        p.fill(r, face, px(radius) - 1);
-    };
-    frame(area(196, 8, 594, 534), 16, c.canvas);
+    p.fill(area(196, 0, 604, 552), c.paper);
+    p.fill(area(196, 0, 1, 552), c.border);
+    p.fill(area(228, 480, 538, 1), c.border);
     DrawIconEx(dc, px(26), px(32), logo, px(42), px(42), 0, nullptr, DI_NORMAL);
     p.text(area(79, 30, 110, 23), L"PrismDock", strong, c.text);
     p.text(area(79, 52, 110, 20), version, small, c.muted);
-    auto title = area(227, 17, 512, 42);
-    OffsetRect(&title, pageShift, 0);
+    p.fill(area(8, navY + 12, 3, 18), c.accent, px(2));
+    auto content = [&](int x, int y, int w, int h) {
+        auto r = area(x, y, w, h);
+        OffsetRect(&r, 0, pageShift);
+        return r;
+    };
+    auto title = content(227, 17, 512, 42);
     p.text(title, headings[page], heading, c.text);
     if (page == Layout || page == Appearance || page == Apps)
-        p.text(area(460, 17, 306, 42), L"长刻度为默认值，双击滑块恢复", small, c.muted, DT_RIGHT);
-    auto group = [&](int y, int end) { frame(area(211, y, 570, end - y), 13, c.paper); };
-    auto divider = [&](int y) { p.fill(area(228, y, 538, 1), mix(c.paper, c.border, .7f)); };
+        p.text(content(460, 17, 306, 42), L"点击数值输入，双击滑块恢复默认值", small, c.muted, DT_RIGHT);
+    auto divider = [&](int y) { p.fill(content(228, y, 538, 1), mix(c.paper, c.border, .7f)); };
     if (page == General) {
-        group(64, 225);
-        group(236, 395);
-        group(406, 470);
-        divider(118);
-        divider(169);
-        divider(289);
-        divider(340);
+        divider(222);
+        divider(402);
     } else if (page == Layout) {
-        group(64, 187);
-        group(197, 470);
-        divider(126);
+        divider(186);
     } else if (page == Appearance) {
-        group(64, 171);
-        group(185, 470);
-        if ((style & 2) && !transparent)
-            p.text(area(425, 72, 341, 25), L"系统未启用亚克力，当前使用实色", small, c.muted, DT_RIGHT);
+        divider(180);
         divider(242);
     } else if (page == Apps) {
-        group(64, 122);
-        group(132, 289);
-        group(299, 470);
-        divider(232);
+        divider(125);
+        divider(231);
         divider(359);
-        p.text(area(228, 414, 538, 31), L"隐藏后，回收站会固定在 PrismDock 中。恢复桌面图标后可取消固定。",
+        p.text(content(228, 414, 538, 31), L"隐藏后，回收站会固定在 PrismDock 中。恢复桌面图标后可取消固定。",
                small, c.muted);
     } else if (page == Lab) {
-        group(64, 192);
-        p.text(area(228, 118, 538, 26), L"点击程序坞中的单窗口应用时，窗口会向图标收拢或从图标展开。", small,
-               c.muted);
-        p.text(area(228, 146, 538, 26), L"需要开启交互动画。部分窗口仍会使用系统动画。", small, c.muted);
+        p.text(content(228, 118, 538, 26), L"此功能处于实验阶段，运行很不稳定，不建议开启。", body,
+               c.dark ? RGB(255, 197, 128) : RGB(154, 65, 0));
+        p.text(content(228, 146, 538, 26),
+               L"开启后，单窗口应用会向图标收拢或从图标展开，可能出现闪烁或空白。", small, c.muted);
     } else if (page == About) {
-        group(64, 170);
-        group(181, 296);
-        group(307, 366);
-        DrawIconEx(dc, px(228), px(83), logo, px(68), px(68), 0, nullptr, DI_NORMAL);
-        p.text(area(312, 83, 420, 38), L"PrismDock", heading, c.text);
-        p.text(area(313, 121, 420, 26), L"Windows x64    ·    MIT License", body, c.muted);
+        divider(177);
+        divider(303);
+        DrawIconEx(dc, px(228), px(83) + pageShift, logo, px(68), px(68), 0, nullptr, DI_NORMAL);
+        p.text(content(312, 83, 420, 38), L"PrismDock", heading, c.text);
+        p.text(content(313, 121, 420, 26), L"Windows x64    ·    MIT License", body, c.muted);
     }
     p.text(area(23, 415, 153, 58), status.c_str(), small, c.muted, DT_WORDBREAK);
 }
@@ -114,9 +106,9 @@ void Panel::drawItem(Paint& p, Item& it) {
     auto rect = r;
     int id = it.id;
     bool active = IsWindowEnabled(h), focus = GetFocus() == h;
-    bool isButton = it.kind == Action || it.kind == Toggle || it.kind == Nav || it.kind == Choice;
+    bool isButton = it.kind == Action || it.kind == Toggle || it.kind == Nav;
     bool down = isButton && (SendMessageW(h, BM_GETSTATE, 0, 0) & BST_PUSHED);
-    auto bg = it.kind == Nav ? c.rail : it.page == All ? c.canvas : c.paper;
+    auto bg = it.kind == Nav ? c.rail : (auxiliary ? c.canvas : c.paper);
     auto ink = active ? c.text : mix(c.muted, c.paper, .28f);
     auto action = active ? c.accent : c.muted;
     float hover = active ? it.hover : 0.f;
@@ -157,8 +149,8 @@ void Panel::drawItem(Paint& p, Item& it) {
         break;
     }
     case Number:
-        InflateRect(&r, -px(1), -px(4));
-        p.fill(r, mix(c.paper, c.accent, c.dark ? .13f : .075f), px(8));
+        InflateRect(&r, -px(1), 0);
+        p.fill(r, mix(c.paper, c.accent, c.dark ? .13f : .075f), px(5));
         p.text(r, caption, body, action, DT_CENTER);
         break;
     case Nav: {
@@ -170,22 +162,24 @@ void Panel::drawItem(Paint& p, Item& it) {
         InflateRect(&r, 0, -px(2));
         int alpha = c.dark ? 38 : 119;
         p.fill(r, face, px(8), c.acrylic ? alpha + int((255 - alpha) * (.36f * mark + wash)) : 255);
-        if (mark > .01f)
-            p.fill(area(4, 12, 3, 18), mix(face, c.accent, mark), px(2));
         p.text(area(10, 0, 34, 42), glyphs[id - 80], symbols, mix(c.muted, c.accent, mark), DT_CENTER);
         p.text(area(47, 0, 114, 42), caption, body, mix(ink, c.accent, mark));
         break;
     }
     case Toggle: {
-        if (id == 31 || id == 35) {
+        if (id == 16 || id == 31 || id == 35 || id == 11 || id == 32) {
             auto line = r;
             line.bottom = px(20);
             p.text(line, caption, body, ink);
             line.top = line.bottom;
             line.bottom = r.bottom;
             p.text(line,
-                   id == 31 ? L"背景刷新上限为 30 帧 / 秒"
-                            : L"随屏幕和项目数量调整，拖动图标大小可切换为手动",
+                   id == 11   ? L"智能隐藏时，指针移到停靠边中央即可唤出"
+                   : id == 32 ? L"登录 Windows 后自动启动 PrismDock"
+                   : id == 16 ? ((style & 2) && !transparent ? L"系统未启用透明效果，当前使用实色"
+                                                             : L"为设置窗口使用半透明材质")
+                   : id == 31 ? L"背景采样上限为 30 帧 / 秒，滑动仍跟随屏幕刷新率"
+                              : L"随屏幕和项目数量调整，拖动图标大小可切换为手动",
                    small, c.muted);
         } else
             p.text(r, caption, body, ink);
@@ -238,22 +232,6 @@ void Panel::drawItem(Paint& p, Item& it) {
         disc(rad - px(3), pressed ? c.highlight : c.control);
         if (track.value == anchor)
             disc(px(2), action);
-        break;
-    }
-    case Choice: {
-        bool checked = style == id - 90;
-        auto face = checked ? c.highlight : mix(c.control, c.hover, hover);
-        box(r, px(8), face, checked ? c.accent : c.border, checked ? px(2) : 1);
-        auto swatch = (id & 1) ? RGB(45, 51, 67) : RGB(244, 247, 252);
-        auto sw = area(8, 14, 28, 23);
-        auto tint = id >= 92 ? mix(swatch, RGB(114, 160, 245), .48f) : swatch;
-        box(sw, px(5), tint, mix(swatch, c.muted, .65f));
-        p.fill(area(17, 17, 16, 17),
-               id >= 92 ? mix(swatch, RGB(170, 147, 255), .3f) : mix(swatch, c.muted, .15f), px(3));
-        p.fill(area(10, 20, 5, 3), (id & 1) ? RGB(163, 203, 255) : RGB(40, 105, 205), px(1));
-        r.left += px(37);
-        r.right -= px(5);
-        p.text(r, caption, body, checked ? c.accent : ink, DT_CENTER);
         break;
     }
     case Action: {
@@ -327,10 +305,16 @@ void Panel::animate() {
         int offset = direction * int(std::round(px(11) * t * t * t));
         if (offset != pageShift) {
             shiftPage(offset);
-            auto title = area(211, 16, 560, 45);
-            InvalidateRect(window, &title, FALSE);
+            auto body = area(201, 6, 590, 482);
+            InvalidateRect(window, &body, FALSE);
         }
-        if (!offset)
+        int y = navGoal + int(std::round((navStart - navGoal) * t * t * (3 - 2 * t)));
+        if (y != navY) {
+            navY = y;
+            auto rail = area(6, 100, 7, 430);
+            InvalidateRect(window, &rail, FALSE);
+        }
+        if (!t)
             direction = 0;
         else
             more = true;
@@ -363,6 +347,26 @@ void Panel::animate() {
 LRESULT CALLBACK Panel::controlProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) {
     auto& panel = *reinterpret_cast<Panel*>(data);
     auto& it = *std::find_if(panel.items.begin(), panel.items.end(), [&](auto& i) { return i.handle == h; });
+    if (it.kind == Number) {
+        if (m == WM_GETDLGCODE && (w == VK_RETURN || w == VK_ESCAPE))
+            return DLGC_WANTMESSAGE;
+        if (m == WM_KEYDOWN && (w == VK_RETURN || w == VK_ESCAPE)) {
+            if (w == VK_ESCAPE)
+                SendMessageW(h, EM_SETMODIFY, FALSE, 0);
+            SetFocus(GetDlgItem(panel.window, int(id) - 40));
+            return 0;
+        }
+        if (m == WM_SETFOCUS) {
+            auto result = DefSubclassProc(h, m, w, l);
+            SendMessageW(h, EM_SETLIMITTEXT, 3, 0);
+            SetDlgItemInt(panel.window, int(id),
+                          UINT(SendDlgItemMessageW(panel.window, int(id) - 40, TBM_GETPOS, 0, 0)), FALSE);
+            PostMessageW(h, EM_SETSEL, 0, -1);
+            return result;
+        }
+        if (GetFocus() == h && (m == WM_PAINT || m == WM_ERASEBKGND || m == WM_PRINTCLIENT))
+            return DefSubclassProc(h, m, w, l);
+    }
     switch (m) {
     case WM_PAINT:
         panel.paint(h, &it);

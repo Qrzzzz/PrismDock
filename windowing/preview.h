@@ -5,16 +5,21 @@
 class PreviewPanel {
     HWND h = nullptr, source = nullptr, peek = nullptr;
     HTHUMBNAIL large{};
-    int hoverTile = -1;
-    static constexpr UINT_PTR dismiss = 1, reveal = 2, frame = 3;
+    int hoverTile = -1, pressed = -1;
+    bool closeHot{};
+    RECT closeBox(int index) const {
+        int right = (index % cols + 1) * cell, bottom = (index / cols + 1) * height;
+        return {right - footer, bottom - footer, right, bottom};
+    }
+    static constexpr UINT_PTR dismiss = 1, reveal = 2;
     bool animate{}, retiring{}, fadingPeek{};
     float opacity{}, peekAlpha{};
-    double last{};
+    double last{}, next{}, interval{};
     void schedule() {
-        if (!last)
+        if (!next) {
             last = seconds();
-        if (!SetTimer(h, frame, 15, nullptr))
-            tick(true);
+            next = last + interval;
+        }
     }
     void hidePeek() {
         peekAlpha = 0;
@@ -25,7 +30,7 @@ class PreviewPanel {
             DestroyWindow(std::exchange(peek, nullptr));
     }
     void showPeek() {
-        if (hover < 0 || hover >= int(items.size()))
+        if (closeHot || hover < 0 || hover >= int(items.size()))
             return;
         hidePeek();
         auto target = items[hover].handle;
@@ -76,8 +81,7 @@ class PreviewPanel {
     vector<Item> items;
     surface::Palette colors{};
     HTHEME theme{};
-    void tick(bool instant = false) {
-        double now = seconds();
+    void tick(double now, bool instant = false) {
         float dt = instant ? 1.f : float(now - last);
         last = now;
         bool more = false;
@@ -104,10 +108,7 @@ class PreviewPanel {
             RECT r{x, bottom - footer, x + cell, bottom};
             InvalidateRect(h, &r, FALSE);
         }
-        if (!more) {
-            KillTimer(h, frame);
-            last = 0;
-        }
+        next = more ? (now - next < interval * .25 ? next : now) + interval : 0;
     }
     void select(int index) {
         if (index == hover)
@@ -120,7 +121,7 @@ class PreviewPanel {
             schedule();
         } else {
             hidePeek();
-            tick(true);
+            tick(seconds(), true);
         }
         if (hover >= 0)
             SetTimer(h, reveal, switching ? 135 : 240, nullptr);
@@ -155,6 +156,20 @@ class PreviewPanel {
                 p.fill(chip, surface::mix(colors.paper, colors.highlight, hot), footer / 4,
                        colors.acrylic ? 237 : 255);
             }
+            if (i == hover) {
+                RECT button = closeBox(i);
+                InflateRect(&button, -footer / 6, -footer / 6);
+                auto bg = closeHot ? RGB(196, 55, 62) : surface::mix(colors.highlight, colors.text, .1f);
+                p.fill(button, bg, footer / 3);
+                p.text(button, L"\uE1B2", symbols, closeHot ? RGB(255, 255, 255) : colors.text, DT_CENTER);
+                title.right -= footer;
+                SelectObject(dc, font);
+                const auto& name = items[i].caption.name;
+                SIZE extent{};
+                if (GetTextExtentPoint32W(dc, name.c_str(), int(name.size()), &extent) &&
+                    extent.cx + footer * 5 / 2 <= cell)
+                    title.left += footer;
+            }
             InflateRect(&title, -footer / 4, 0);
             auto& caption = items[i].caption;
             p.text(title, caption.name.c_str(), font, colors.text,
@@ -168,7 +183,7 @@ class PreviewPanel {
         EndPaint(window, &ps);
     }
     int footer = 28;
-    HFONT font{};
+    HFONT font{}, symbols{};
     int cell = 220, height = 155, cols = 1, hover = -1;
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (m == WM_NCCREATE)
@@ -180,10 +195,6 @@ class PreviewPanel {
             return 1;
         if (m == WM_PAINT) {
             s->paint(h);
-            return 0;
-        }
-        if (m == WM_TIMER && w == frame) {
-            s->tick();
             return 0;
         }
         if (s->retiring)
@@ -201,21 +212,44 @@ class PreviewPanel {
                 s->showPeek();
             return 0;
         }
-        if (m == WM_MOUSEMOVE || m == WM_LBUTTONUP) {
+        if (m == WM_MOUSEMOVE || m == WM_LBUTTONDOWN || m == WM_LBUTTONUP) {
             KillTimer(h, dismiss);
             int i = GET_X_LPARAM(l) / s->cell + GET_Y_LPARAM(l) / s->height * s->cols;
-            if (m == WM_LBUTTONUP)
-                s->choose(i);
-            else {
+            auto box = s->closeBox(i);
+            bool hit =
+                i >= 0 && i < int(s->items.size()) && PtInRect(&box, {GET_X_LPARAM(l), GET_Y_LPARAM(l)});
+            if (m == WM_LBUTTONDOWN) {
+                s->pressed = hit && s->hover == i ? i : -1;
+            } else if (m == WM_LBUTTONUP) {
+                int pressed = std::exchange(s->pressed, -1);
+                if (hit && pressed == i) {
+                    HWND target = s->items[i].handle;
+                    s->close();
+                    if (IsWindow(target))
+                        PostMessageW(target, WM_CLOSE, 0, 0);
+                } else if (pressed < 0 && !hit)
+                    s->choose(i);
+            } else {
                 if (s->hover < 0) {
                     TRACKMOUSEEVENT e{sizeof e, TME_LEAVE, h, 0};
                     TrackMouseEvent(&e);
                 }
                 s->select(i < int(s->items.size()) ? i : -1);
+                if (hit != s->closeHot) {
+                    s->closeHot = hit;
+                    InvalidateRect(h, &box, FALSE);
+                    if (hit) {
+                        KillTimer(h, reveal);
+                        s->hidePeek();
+                    } else if (i == s->hover)
+                        SetTimer(h, reveal, 240, nullptr);
+                }
             }
             return 0;
         }
         if (m == WM_MOUSELEAVE) {
+            s->pressed = -1;
+            s->closeHot = false;
             s->select(-1);
             s->leave();
             return 0;
@@ -246,6 +280,11 @@ class PreviewPanel {
     }
 
   public:
+    double advance(double now) {
+        if (next && now >= next)
+            tick(now);
+        return next ? next : 1e30;
+    }
     void fade() {
         if (!h || retiring)
             return;
@@ -277,7 +316,7 @@ class PreviewPanel {
         if (!old)
             return;
         hidePeek();
-        last = 0;
+        next = 0;
         for (auto& item : items)
             if (item.thumbnail)
                 DwmUnregisterThumbnail(item.thumbnail);
@@ -286,18 +325,20 @@ class PreviewPanel {
             CloseThemeData(theme);
         theme = nullptr;
         DeleteObject(font);
+        DeleteObject(symbols);
         items.clear();
         BufferedPaintUnInit();
         PostMessageW(watch::hub, RECHECK, 0, 0);
     }
     ~PreviewPanel() { close(); }
     void open(const vector<integration::Window>& windows, RECT work, RECT anchor, int side, float dpi,
-              HWND dock, int tile, bool motion) {
+              HWND dock, int tile, bool motion, int hz) {
         close();
         if (windows.empty())
             return;
         retiring = false;
         animate = motion;
+        interval = 1. / hz;
         source = dock;
         hoverTile = tile;
         WNDCLASSW wc{};
@@ -358,7 +399,9 @@ class PreviewPanel {
         x = std::clamp(x, int(work.left), std::max(int(work.left), int(work.right) - w));
         y = std::clamp(y, int(work.top), std::max(int(work.top), int(work.bottom) - hgt));
         SetWindowPos(h, HWND_TOPMOST, x, y, w, hgt, SWP_NOACTIVATE);
-        hover = -1;
+        hover = pressed = -1;
+        closeHot = false;
+        symbols = surface::symbols(int(14 * dpi));
         footer = std::min(footer, height);
         font = CreateFontW(-int(12 * dpi), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
                            CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
@@ -409,6 +452,7 @@ class Preview {
     int active{};
 
   public:
+    double advance(double now) { return std::min(panels[0].advance(now), panels[1].advance(now)); }
     bool shown() const { return panels[active].shown(); }
     bool sourceIs(HWND dock) const { return panels[active].sourceIs(dock); }
     bool returnTo(HWND dock, int index) { return panels[active].returnTo(dock, index); }
@@ -419,12 +463,12 @@ class Preview {
             panel.close();
     }
     void open(const vector<integration::Window>& windows, RECT work, RECT anchor, int side, float dpi,
-              HWND dock, int tile, bool motion) {
+              HWND dock, int tile, bool motion, int hz) {
         if (motion && tile >= 0)
             fade();
         else
             close();
         active = 1 - active;
-        panels[active].open(windows, work, anchor, side, dpi, dock, tile, motion);
+        panels[active].open(windows, work, anchor, side, dpi, dock, tile, motion, hz);
     }
 };

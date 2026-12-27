@@ -32,7 +32,12 @@ Caption windowCaption(const Window& window);
 bool clientMatch(const wstring& path, const wstring& exe);
 bool matches(const Window&, const Pin&, const Icon&);
 void activate(HWND);
-bool launch(HWND, const wstring&);
+bool launch(HWND, const Pin&);
+bool resolveShortcut(Pin&);
+vector<Pin> steamApps();
+inline bool samePin(const Pin& a, const Pin& b) {
+    return samePath(fileTarget(a.path), fileTarget(b.path)) && a.arguments == b.arguments;
+}
 void recycle(HWND, const vector<wstring>&);
 bool binFull();
 wstring title(const Pin&, bool menu = false);

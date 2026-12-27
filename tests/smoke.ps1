@@ -54,7 +54,8 @@ try {
  Start-Sleep -Milliseconds 350; $combo=[PrismSmoke]::GetDlgItem($dialog,10)
  if([PrismSmoke]::SendMessage($combo,0x14E,2,0) -ne 2){throw 'Mode not set'}
  Save-PrismPage 82
- [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,93),245,0,0)
+ [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,15),0x14E,2,0)
+ [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,16),245,0,0)
  Save-PrismPage 81
  [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,35),245,0,0)
  [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,20),1029,1,56)

@@ -6,7 +6,8 @@ namespace settings {
 struct Catalog {
     struct Entry {
         Pin pin;
-        bool extra = false, checked = false;
+        bool extra = false, checked = false, pinned = false;
+        wstring label;
         integration::Icon icon;
     };
     vector<Entry> entries;
@@ -46,12 +47,14 @@ struct Catalog {
                 return true;
         return false;
     }
-    void init(HWND h) {
+    void init(HWND h, const vector<Pin>& pins) {
         list = GetDlgItem(h, 50);
-        SendDlgItemMessageW(h, 51, EM_SETCUEBANNER, TRUE, LPARAM(L"搜索应用"));
-        SendMessageW(list, LB_SETITEMHEIGHT, 0, MulDiv(44, GetDpiForWindow(h), 96));
+        SendDlgItemMessageW(h, 51, EM_SETCUEBANNER, FALSE, LPARAM(L"应用名称或 Steam"));
+        SendMessageW(list, LB_SETITEMHEIGHT, 0, MulDiv(48, GetDpiForWindow(h), 96));
         EnableWindow(GetDlgItem(h, IDOK), FALSE);
         SetDlgItemTextW(h, 53, L"正在读取应用…");
+        for (auto& pin : pins)
+            entries.push_back({pin, false, true, true});
         start(h, {});
     }
     static constexpr UINT loaded = WM_APP + 65;
@@ -64,6 +67,8 @@ struct Catalog {
     std::shared_ptr<Work> task;
     void start(HWND h, vector<size_t> indices) {
         task = std::make_shared<Work>();
+        if (indices.empty())
+            task->rows = entries;
         for (auto i : indices)
             task->rows.push_back(entries[i]);
         task->indices = std::move(indices);
@@ -72,22 +77,35 @@ struct Catalog {
             integration::IconBatch batch;
             auto& rows = job->rows;
             if (job->indices.empty()) {
-                for (auto& p : batch.applications()) {
+                auto pinned = rows.size();
+                auto append = [&](Pin p) {
+                    if (std::any_of(rows.begin(), rows.end(),
+                                    [&](const Entry& e) { return integration::samePin(e.pin, p); }))
+                        return;
                     bool extra = auxiliary(p.name + L" " + p.path);
                     rows.push_back({std::move(p), extra});
+                };
+                for (auto& p : batch.applications())
+                    append(std::move(p));
+                for (auto& p : integration::steamApps())
+                    append(std::move(p));
+                for (auto& row : rows) {
+                    row.label = row.pin.name.empty() ? integration::title(row.pin) : row.pin.name;
+                    if (auto pos = row.label.find(L'\n'); pos != wstring::npos)
+                        row.label.resize(pos);
                 }
-                std::sort(rows.begin(), rows.end(), [](auto& a, auto& b) {
+                std::sort(rows.begin() + pinned, rows.end(), [](auto& a, auto& b) {
                     int order = lstrcmpiW(a.pin.name.c_str(), b.pin.name.c_str());
                     return order ? order < 0 : a.extra < b.extra;
                 });
-                for (size_t i = 1; i < rows.size(); ++i)
+                for (size_t i = pinned + 1; i < rows.size(); ++i)
                     if (!lstrcmpiW(rows[i - 1].pin.name.c_str(), rows[i].pin.name.c_str()))
                         rows[i].extra = true;
             } else
                 for (auto& e : rows) {
                     if (job.use_count() == 1)
                         break;
-                    if (!(e.icon = batch.resolve(e.pin)))
+                    if (!e.pin.path.starts_with(apps) || !(e.icon = batch.resolve(e.pin)))
                         e.icon = integration::load(e.pin);
                 }
             if (SUCCEEDED(com))
@@ -132,11 +150,13 @@ struct Catalog {
         for (int i = 0; i < n; i++)
             row(i).checked = SendMessageW(list, LB_GETSEL, i, 0) > 0;
         auto count = std::count_if(entries.begin(), entries.end(), [](auto& e) { return e.checked; });
-        wstring label = entries.empty() && task ? L"正在读取应用…"
-                        : n == 0 && !count      ? L"没有匹配的应用"
-                                                : L"已选 " + std::to_wstring(count) + L" 个应用";
+        wstring label = task && task->indices.empty() ? L"正在读取应用…"
+                        : n == 0 && !count            ? L"没有匹配的应用"
+                                                      : L"已选 " + std::to_wstring(count) + L" 项";
+        if (count > 256)
+            label = L"最多可固定 256 项";
         SetDlgItemTextW(h, 53, label.c_str());
-        EnableWindow(GetDlgItem(h, IDOK), count > 0);
+        EnableWindow(GetDlgItem(h, IDOK), count > 0 && count <= 256 && !(task && task->indices.empty()));
     }
     void filter(HWND h) {
         wchar_t q[256]{};
@@ -146,12 +166,15 @@ struct Catalog {
         SendMessageW(list, LB_RESETCONTENT, 0, 0);
         for (size_t i = 0; i < entries.size(); i++) {
             auto& e = entries[i];
-            if (!all && e.extra)
+            if (!all && e.extra && !*q && !e.checked)
                 continue;
-            if (*q && FindNLSStringEx(LOCALE_NAME_USER_DEFAULT, FIND_FROMSTART | NORM_IGNORECASE,
-                                      e.pin.name.c_str(), -1, q, -1, nullptr, nullptr, nullptr, 0) < 0)
-                continue;
-            auto index = SendMessageW(list, LB_ADDSTRING, 0, LPARAM(e.pin.name.c_str()));
+            if (*q) {
+                auto text = e.pin.path.starts_with(L"steam://") ? e.label + L" Steam" : e.label;
+                if (FindNLSStringEx(LOCALE_NAME_USER_DEFAULT, FIND_FROMSTART | NORM_IGNORECASE, text.c_str(),
+                                    -1, q, -1, nullptr, nullptr, nullptr, 0) < 0)
+                    continue;
+            }
+            auto index = SendMessageW(list, LB_ADDSTRING, 0, LPARAM(e.label.c_str()));
             SendMessageW(list, LB_SETITEMDATA, index, i);
             if (e.checked)
                 SendMessageW(list, LB_SETSEL, TRUE, index);
@@ -182,11 +205,12 @@ struct Catalog {
         if (on) {
             auto mark = r;
             InflateRect(&mark, -unit / 3, -unit / 6);
-            p.fill(mark, colors.highlight, unit * 2 / 3);
+            p.fill(mark, surface::mix(colors.paper, colors.accent, colors.dark ? .12f : .08f), unit / 2);
         }
-        int side = unit * 3;
+        int side = unit * 5 / 2;
         if (e.icon && e.icon->image)
-            DrawIconEx(dc, r.left + unit, r.top + unit / 2, e.icon->image, side, side, 0, nullptr, DI_NORMAL);
+            DrawIconEx(dc, r.left + unit, r.top + (r.bottom - r.top - side) / 2, e.icon->image, side, side, 0,
+                       nullptr, DI_NORMAL);
         RECT check{r.right - 3 * unit, r.top + unit, r.right - unit, r.top + 3 * unit};
         InflateRect(&check, -unit / 5, -unit / 5);
         p.fill(check, on ? colors.accent : colors.muted, unit / 3);
@@ -202,10 +226,18 @@ struct Catalog {
             InflateRect(&check, -1, -1);
             p.fill(check, colors.control, unit / 3 - 1);
         }
-        r.left += 5 * unit;
+        r.left += 9 * unit / 2;
         r.right -= 4 * unit;
         auto font = (HFONT)SendMessageW(list, WM_GETFONT, 0, 0);
-        p.text(r, e.pin.name.c_str(), font, on ? colors.accent : colors.text);
+        bool steam = e.pin.path.starts_with(L"steam://");
+        if (e.pinned || steam) {
+            auto tag = r;
+            tag.left = tag.right - (steam && e.pinned ? 10 : 6) * unit;
+            r.right = tag.left - unit / 2;
+            p.text(tag, steam ? (e.pinned ? L"Steam · 已固定" : L"Steam") : L"已固定", font, colors.muted,
+                   DT_RIGHT);
+        }
+        p.text(r, e.label.c_str(), font, colors.text);
         if ((d.itemState & ODS_FOCUS) && !(d.itemState & ODS_NOFOCUSRECT))
             DrawFocusRect(dc, &d.rcItem);
         if (buffer) {

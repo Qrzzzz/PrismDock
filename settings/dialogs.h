@@ -1,5 +1,6 @@
 #pragma once
 #include "catalog.h"
+#include "dock/layout.h"
 #include "panel.h"
 #include <commdlg.h>
 #include <knownfolders.h>
@@ -106,6 +107,7 @@ struct Dialog {
         auto syncLimit = [&] {
             int total = int(send(28, TBM_GETPOS));
             EnableWindow(GetDlgItem(h, 29), total > 0);
+            EnableWindow(GetDlgItem(h, 69), total > 0);
             send(29, TBM_SETRANGEMAX, FALSE, std::max(1, total));
             send(29, TBM_SETPOS, TRUE, std::min(fileLimit, total));
             SetDlgItemTextW(h, 69, total ? std::to_wstring(std::min(fileLimit, total)).c_str() : L"—");
@@ -122,6 +124,19 @@ struct Dialog {
             }
             syncLimit();
         };
+        if (m == WM_COMMAND && LOWORD(w) >= 60 && LOWORD(w) <= 69 && HIWORD(w) == EN_KILLFOCUS) {
+            int i = LOWORD(w) - 60;
+            BOOL valid{};
+            int value = int(GetDlgItemInt(h, 60 + i, &valid, FALSE));
+            if (valid && send(60 + i, EM_GETMODIFY)) {
+                send(20 + i, TBM_SETPOS, TRUE, value);
+                SendMessageW(h, WM_HSCROLL, TB_THUMBPOSITION, LPARAM(GetDlgItem(h, 20 + i)));
+            } else if (i == 9)
+                syncLimit();
+            else
+                readout(i);
+            return TRUE;
+        }
         if (m == WM_HSCROLL && l) {
             int i = GetDlgCtrlID(HWND(l)) - 20;
             if (i == 9) {
@@ -181,6 +196,8 @@ struct Dialog {
             combo(10, int(cfg.mode), {L"仅在桌面显示", L"智能隐藏", L"始终显示"});
             combo(13, cfg.side, {L"底部", L"顶部", L"左侧", L"右侧"});
             combo(14, cfg.theme, {L"跟随系统", L"浅色", L"深色"});
+            combo(15, cfg.appearance >= 4 ? 0 : 1 + (cfg.appearance & 1), {L"跟随系统", L"浅色", L"深色"});
+            CheckDlgButton(h, 16, (cfg.appearance & 2) != 0);
             auto list = monitors;
             list[0] = L"主显示器";
             list[1] = L"全部显示器";
@@ -236,6 +253,11 @@ struct Dialog {
             next.edge = IsDlgButtonChecked(h, 11);
             next.motion = IsDlgButtonChecked(h, 30);
             next.eco = IsDlgButtonChecked(h, 31);
+            if ((next.size != cfg.size || next.gap != cfg.gap || next.side != cfg.side ||
+                 next.adaptive != cfg.adaptive || next.monitor != cfg.monitor || next.recent != cfg.recent ||
+                 next.pins.size() > cfg.pins.size()) &&
+                !Layout::confirm(h, next))
+                return false;
             if (!next.save()) {
                 MessageBoxW(h, L"无法写入 PrismDock.ini。请检查文件夹的写入权限，再次点击保存。",
                             L"设置未保存", MB_ICONWARNING);
@@ -283,7 +305,7 @@ struct Dialog {
                 for (auto& path : excluded)
                     send(55, LB_ADDSTRING, 0, LPARAM(path.c_str()));
             } else if (GetDlgItem(h, 50)) {
-                catalog.init(h);
+                catalog.init(h, cfg.pins);
             } else if (GetDlgItem(h, 40)) {
                 SetDlgItemTextW(h, 40, pin.name.c_str());
                 SetDlgItemTextW(h, 41, pin.icon.c_str());
@@ -342,14 +364,12 @@ struct Dialog {
             return TRUE;
         }
         if (k == 37) {
-            Dialog picker{cfg};
+            Config preview = cfg;
+            preview.pins = draft;
+            Dialog picker{preview};
             picker.parentStyle = panel.appearance();
             if (picker.open(h, 103)) {
-                for (auto& p : picker.selectedPins)
-                    if (draft.size() < 256 && std::none_of(draft.begin(), draft.end(), [&](auto& x) {
-                            return !_wcsicmp(x.path.c_str(), p.path.c_str());
-                        }))
-                        draft.push_back(p);
+                draft = std::move(picker.selectedPins);
                 auto count = L"保存后固定 " + std::to_wstring(draft.size()) + L" 项";
                 panel.setPins(draft.size());
                 panel.note(count);
@@ -379,11 +399,13 @@ struct Dialog {
             finish(h, k);
         if (k == IDOK) {
             if (GetDlgItem(h, 50)) {
+                if (catalog.task && catalog.task->indices.empty())
+                    return TRUE;
                 catalog.sync(h);
                 for (auto& e : catalog.entries)
                     if (e.checked)
                         selectedPins.push_back(e.pin);
-                if (selectedPins.empty())
+                if (selectedPins.empty() || selectedPins.size() > 256)
                     return TRUE;
             } else if (GetDlgItem(h, 40)) {
                 wchar_t text[4096]{};

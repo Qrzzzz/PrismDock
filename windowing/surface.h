@@ -8,6 +8,7 @@ struct Palette {
 };
 Palette palette(int choice, bool glass);
 int initialAppearance(int saved);
+HFONT symbols(int size);
 bool setBackdrop(HWND h, int choice);
 
 COLORREF mix(COLORREF a, COLORREF b, float t);
