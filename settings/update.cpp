@@ -1,4 +1,6 @@
 #include "update.h"
+#include "prism_install_update.h"
+#include <wincrypt.h>
 #include <winhttp.h>
 
 namespace settings {
@@ -78,5 +80,35 @@ std::shared_ptr<UpdateCheck> UpdateCheck::start(HWND window) {
         PostMessageW(window, finished, WPARAM(state.get()), 0);
     }).detach();
     return state;
+}
+bool installUpdate(HWND controller, Version target) {
+    wchar_t system[MAX_PATH]{};
+    if (!controller || !GetSystemDirectoryW(system, MAX_PATH))
+        return false;
+    wstring exe = wstring(system) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+    // Windows PowerShell expects an encoded command in UTF-16LE.
+    wstring script = L"$ownerPid=" + std::to_wstring(GetCurrentProcessId()) +
+                     L"\n$controller=" + std::to_wstring(UINT_PTR(controller)) +
+                     L"\n$version='" + formatVersion(target) + L"'\n" + installUpdateScript;
+    auto bytes = reinterpret_cast<const BYTE*>(script.data());
+    auto length = DWORD(script.size() * sizeof(wchar_t));
+    constexpr DWORD base64 = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
+    DWORD count = 0;
+    if (!CryptBinaryToStringW(bytes, length, base64, nullptr, &count))
+        return false;
+    wstring encoded(count, L'\0');
+    if (!CryptBinaryToStringW(bytes, length, base64, encoded.data(), &count))
+        return false;
+    encoded.resize(count);
+
+    wstring command = L"\"" + exe + L"\" -NoProfile -NonInteractive -EncodedCommand " + encoded;
+    STARTUPINFOW startup{sizeof startup};
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                        nullptr, &startup, &process))
+        return false;
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return true;
 }
 } // namespace settings

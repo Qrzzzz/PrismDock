@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://github.com/Qrzzzz/PrismDock/releases/latest"><strong>下载最新版</strong></a> ·
-  <a href="./docs/releases/v1.1.0.md">发布说明</a> ·
+  <a href="./docs/releases/v1.1.1.md">发布说明</a> ·
   <a href="#features">主要功能</a> ·
   <a href="./docs/BUILD.md">本地开发</a> ·
   <a href="https://github.com/Qrzzzz/PrismDock/issues">反馈问题</a>
@@ -30,7 +30,7 @@ PrismDock 是一款独立的 Windows 悬浮程序坞。你可以把常用软件�
 
 ## 📦 下载与安装
 
-**[下载 PrismDock 1.1.0 · Windows x64 便携版](https://github.com/Qrzzzz/PrismDock/releases/download/v1.1.0/PrismDock-1.1.0-win-x64.zip)**
+**[下载 PrismDock 1.1.1 · Windows x64 便携版](https://github.com/Qrzzzz/PrismDock/releases/download/v1.1.1/PrismDock-1.1.1-win-x64.zip)**
 
 1. 解压到当前用户可写的文件夹，双击 `PrismDock.exe`。无需管理员权限，开机启动默认关闭。
 2. 按 **Win + D** 返回桌面。默认模式下，当你切换到应用窗口时，程序坞会自动收起。
@@ -73,7 +73,7 @@ QQ 和微信收至托盘后，PrismDock 会尝试通过托盘唤起已有窗口�
 
 ![Windows 11 上的深色亚克力设置窗口](docs/settings-acrylic.png)
 
-打开 **关于与更新 → 检查更新**，查看 GitHub 最新正式版。仅点击时联网检查，发现新版本后可前往发布页下载。应用不会自行替换程序或改写配置。
+打开 **关于与更新 → 检查更新**，查看 GitHub 最新正式版。仅点击时联网检查，发现新版本后可点击「安装更新」。同意后会下载并校验便携包，在原路径替换程序并重启，沿用原有配置和自启动设置。也可以从发布页手动下载。
 
 ### 调整布局与动画
 

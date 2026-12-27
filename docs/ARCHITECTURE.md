@@ -14,7 +14,7 @@
 
 `windowing/surface.cpp` 为设置和按需打开的缩略图窗口提供圆角绘制与配色。Windows 11 22H2 起通过 [DWM 系统背景](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type) 请求 Desktop Acrylic。系统不支持、关闭透明效果或启用高对比度时使用实色。Windows 也会根据焦点和电源策略调整[亚克力呈现](https://learn.microsoft.com/en-us/windows/apps/design/style/acrylic)。设置和程序坞的材质独立，设置无需额外的 D3D 设备和桌面捕获。客户区按条带绘制，限制 UxTheme 缓冲区的大小。圆角使用预乘透明度，文字用 [DTT_COMPOSITED](https://learn.microsoft.com/en-us/windows/win32/api/uxtheme/ns-uxtheme-dttopts) 合成。
 
-`settings/update.cpp` 只在用户点击检查时，通过后台线程和 WinHTTP 向 [GitHub 最新正式版入口](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) 发出 HTTPS HEAD 请求。关闭自动重定向，仅接受本仓库形如 `v1.2.3` 的正式标签，按三段数字比较。网络异常时允许重试，链接由程序固定，下载和安装由用户决定。
+`settings/update.cpp` 只在用户点击检查时，通过后台线程和 WinHTTP 向 [GitHub 最新正式版入口](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) 发出 HTTPS HEAD 请求。关闭自动重定向，仅接受本仓库形如 `v1.2.3` 的正式标签，按三段数字比较。网络异常时允许重试。「安装更新」在用户确认后启动系统 Windows PowerShell，从同一个正式标签下载 x64 ZIP 和 SHA256SUMS.txt。校验 ZIP 和内部 EXE 版本后，退出当前实例，在原目录替换 EXE 并重新启动。替换或启动失败时尝试恢复旧程序。配置和自启动指向的路径不需要迁移。
 
 ## 真实纹理与材质
 

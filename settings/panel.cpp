@@ -243,7 +243,18 @@ void Panel::change(int id) {
     else if (id == 94) {
         if (update && update->running)
             return;
-        SetDlgItemTextW(window, 95, L"查看发布说明");
+        if (update && update->latest && *update->latest > parseVersion(version).value()) {
+            auto prompt = L"下载并安装 PrismDock v" + formatVersion(*update->latest) +
+                          L"？下载完成后程序会重启，届时未保存的设置会丢失。";
+            if (MessageBoxW(window, prompt.c_str(), L"确认更新", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) ==
+                IDYES) {
+                if (installUpdate(GetWindow(window, GW_OWNER), *update->latest))
+                    SetDlgItemTextW(window, 118, L"下载校验完成后会重启。更新失败时会显示原因，可重试。");
+                else
+                    SetDlgItemTextW(window, 118, L"无法启动更新程序，请重试或打开发布说明。");
+            }
+            return;
+        }
         SetDlgItemTextW(window, 118, L"正在连接 GitHub…");
         SetDlgItemTextW(window, 94, L"正在检查…");
         EnableWindow(GetDlgItem(window, 94), FALSE);
@@ -266,8 +277,8 @@ void Panel::checkResult() {
         auto local = parseVersion(version).value();
         auto tag = L"v" + formatVersion(*update->latest);
         if (*update->latest > local) {
-            message = L"发现新版本 " + tag + L"，可前往 GitHub 查看并下载。";
-            SetDlgItemTextW(window, 95, L"下载新版本");
+            message = L"发现新版本 " + tag + L"，确认后将自动安装并重启。";
+            SetDlgItemTextW(window, 94, L"安装更新…");
         } else if (*update->latest == local)
             message = L"已是最新正式版 " + tag;
         else

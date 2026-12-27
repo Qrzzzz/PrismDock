@@ -1,0 +1,6 @@
+#pragma once
+namespace settings {
+inline constexpr wchar_t installUpdateScript[] = LR"PRISM(
+@PRISM_INSTALL_UPDATE@
+)PRISM";
+}
