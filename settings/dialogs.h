@@ -27,6 +27,7 @@ struct Dialog {
     Config& cfg;
     vector<wstring> monitors{L"", L"*"};
     vector<int> savedControls;
+    int fileLimit = 8;
     Pin pin;
     Catalog catalog;
     vector<Pin> selectedPins, draft;
@@ -102,7 +103,15 @@ struct Dialog {
                 text = L"自动";
             SetDlgItemTextW(h, 60 + i, text.c_str());
         };
+        auto syncLimit = [&] {
+            int total = int(send(28, TBM_GETPOS));
+            EnableWindow(GetDlgItem(h, 29), total > 0);
+            send(29, TBM_SETRANGEMAX, FALSE, std::max(1, total));
+            send(29, TBM_SETPOS, TRUE, std::min(fileLimit, total));
+            SetDlgItemTextW(h, 69, total ? std::to_wstring(std::min(fileLimit, total)).c_str() : L"—");
+        };
         auto sliders = [&](bool reset) {
+            fileLimit = reset ? 8 : cfg.recentFiles;
             CheckDlgButton(h, 35, reset || cfg.adaptive);
             for (int i = 0; i < 9; i++) {
                 send(20 + i, TBM_SETRANGE, TRUE, MAKELONG(lo[i], hi[i]));
@@ -111,9 +120,19 @@ struct Dialog {
                 send(20 + i, TBM_SETPOS, TRUE, reset ? anchors[i] : cfg.*fields[i]);
                 readout(i);
             }
+            syncLimit();
         };
         if (m == WM_HSCROLL && l) {
             int i = GetDlgCtrlID(HWND(l)) - 20;
+            if (i == 9) {
+                fileLimit = int(send(29, TBM_GETPOS));
+                if (fileLimit == send(28, TBM_GETPOS))
+                    fileLimit = 8;
+                syncLimit();
+                return TRUE;
+            }
+            if (i == 8)
+                syncLimit();
             if (i < 0 || i > 8)
                 return FALSE;
             if (i == 0 && LOWORD(w) != TB_ENDTRACK && IsDlgButtonChecked(h, 35))
@@ -144,7 +163,8 @@ struct Dialog {
             return TRUE;
         }
         auto controls = [&] {
-            vector<int> values{panel.appearance(), selected(10), selected(12), selected(13), selected(14)};
+            vector<int> values{panel.appearance(), fileLimit,    selected(10),
+                               selected(12),       selected(13), selected(14)};
             for (int k : {11, 30, 31, 32, 34, 35, 36, 58})
                 values.push_back(IsDlgButtonChecked(h, k));
             for (int k = 20; k <= 28; ++k)
@@ -194,12 +214,13 @@ struct Dialog {
             layoutChanged = cfg.side != selected(13) || cfg.monitor != monitors.at(selected(12)) ||
                             cfg.adaptive != bool(IsDlgButtonChecked(h, 35)) ||
                             cfg.eco != bool(IsDlgButtonChecked(h, 31)) || cfg.excluded != excluded ||
-                            draft != cfg.pins;
+                            cfg.recentFiles != fileLimit || draft != cfg.pins;
             for (int i : {0, 1, 3, 6, 8})
                 layoutChanged |= cfg.*fields[i] != int(send(20 + i, TBM_GETPOS));
             Config next = cfg;
             for (int i = 0; i < 9; i++)
                 next.*fields[i] = int(send(20 + i, TBM_GETPOS));
+            next.recentFiles = fileLimit;
             next.names = IsDlgButtonChecked(h, 34);
             next.trashHint = IsDlgButtonChecked(h, 58);
             next.adaptive = IsDlgButtonChecked(h, 35);

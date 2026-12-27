@@ -56,6 +56,7 @@ class App {
     void beginSnip() {
         if (!active() || locked || model.snipping)
             return;
+        model.preview.close();
         model.snipping = true;
         for (auto& d : docks)
             d->freezeForSnip();
@@ -90,7 +91,6 @@ class App {
     vector<std::unique_ptr<Dock>> docks;
     vector<HMONITOR> monitors;
     Loader loader;
-    vector<Window> lastTasks;
     HWND h{};
     NOTIFYICONDATAW tray{};
     UINT restart = RegisterWindowMessageW(L"TaskbarCreated");
@@ -142,7 +142,7 @@ class App {
         model.items = c.pins;
         model.running.clear();
         model.icons.clear();
-        lastTasks.clear();
+        model.lastTasks.clear();
         if (locked) {
             monitorEdge(false);
             monitorSnip(false);
@@ -178,7 +178,7 @@ class App {
         if (!force && (!c.recent || removing >= 0 || model.modal || model.preview.shown() ||
                        std::any_of(docks.begin(), docks.end(), [](auto& d) { return d->interacting(); })))
             return;
-        auto next = model.recent.collect(c, model.icons, lastTasks);
+        auto next = model.recent.collect(c, model.icons, model.lastTasks);
         bool changed = !std::equal(next.begin(), next.end(), model.items.begin(), model.items.end(),
                                    [](auto& a, auto& b) { return a.path == b.path; });
         model.items = std::move(next);
@@ -193,9 +193,9 @@ class App {
             loader.requestScan(model.needIds());
     }
     void applyScan() {
-        lastTasks = loader.takeScan();
+        model.lastTasks = loader.takeScan();
         if (locked) {
-            lastTasks.clear();
+            model.lastTasks.clear();
             return;
         }
         if (model.snipping)
@@ -204,7 +204,7 @@ class App {
         if (!active())
             return;
         auto old = std::move(model.running);
-        model.scan(lastTasks);
+        model.scan(model.lastTasks);
         if (old != model.running)
             for (auto& d : docks)
                 if (d->displayed())
@@ -334,7 +334,7 @@ class App {
             c.excluded.push_back(model.items[index].path);
             save();
             refreshRecent(true);
-            model.scan(lastTasks);
+            model.scan(model.lastTasks);
             return;
         }
         if (id == PinRecent && index >= int(c.pins.size()) && index < int(model.items.size())) {
@@ -366,7 +366,7 @@ class App {
         if (index >= 0 && index < int(model.items.size()) && id == Open) {
             auto targets = model.targets(index);
             if (targets.empty())
-                launch(h, model.items[index].path);
+                model.launch(h, model.items[index]);
             else
                 activate(targets.front().h);
             return;
@@ -386,7 +386,7 @@ class App {
         if (id == Empty && p.path == bin)
             SHEmptyRecycleBinW(h, nullptr, 0);
         if (id == NewInstance)
-            launch(h, p.path);
+            model.launch(h, p);
         if (id >= Minimize && id <= Close) {
             for (auto& target : model.targets(index)) {
                 HWND win = target.h;

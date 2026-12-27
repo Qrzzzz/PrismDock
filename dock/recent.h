@@ -3,13 +3,17 @@
 
 // Session-only MRU. Current task windows seed the list; foreground activations take precedence.
 class Recent {
-    vector<Pin> history;
+    struct Entry {
+        Pin pin;
+        bool file;
+    };
+    vector<Entry> history;
     static bool same(const Pin& a, const Pin& b) { return integration::samePath(a.path, b.path); }
 
   public:
-    void remember(Pin p) {
-        std::erase_if(history, [&](const Pin& other) { return same(other, p); });
-        history.insert(history.begin(), std::move(p));
+    void remember(Pin p, bool file) {
+        std::erase_if(history, [&](const Entry& other) { return same(other.pin, p); });
+        history.insert(history.begin(), Entry{std::move(p), file});
         if (history.size() > 24)
             history.resize(24);
     }
@@ -21,7 +25,7 @@ class Recent {
             return out;
         }
         auto fg = GetForegroundWindow();
-        vector<Pin> opened;
+        vector<Entry> opened;
         for (auto& w : windows) {
             if (w.tray || w.exe.empty() || cfg.excludes(w.exe))
                 continue;
@@ -31,7 +35,8 @@ class Recent {
                 name == L"ScreenClippingHost.exe")
                 continue;
             Pin entry{w.exe};
-            if (cls(w.h) == L"CabinetWClass") {
+            bool folder = cls(w.h) == L"CabinetWClass";
+            if (folder) {
                 entry.path = w.folder;
                 if (entry.path.empty())
                     continue;
@@ -59,10 +64,14 @@ class Recent {
             if (cfg.excludes(entry.path))
                 continue;
             if (w.h == fg)
-                remember(entry);
-            opened.push_back(entry);
+                remember(entry, folder);
+            opened.push_back({std::move(entry), folder});
         }
-        auto append = [&](Pin p) {
+        int files = 0;
+        auto append = [&](const Entry& candidate) {
+            if (candidate.file && files >= cfg.recentFiles)
+                return;
+            const auto& p = candidate.pin;
             if (cfg.excludes(p.path))
                 return;
             if (int(out.size() - cfg.pins.size()) >= cfg.recent)
@@ -73,11 +82,13 @@ class Recent {
                 if (icons[i] && (integration::samePath(icons[i]->target, p.path) ||
                                  integration::clientMatch(icons[i]->target, p.path)))
                     return;
-            auto it = std::find_if(opened.begin(), opened.end(), [&](auto& x) { return same(p, x); });
-            if (it == opened.end() && !p.path.starts_with(apps) &&
+            if (!p.path.starts_with(apps) &&
+                std::none_of(opened.begin(), opened.end(), [&](auto& x) { return same(p, x.pin); }) &&
                 GetFileAttributesW(p.path.c_str()) == INVALID_FILE_ATTRIBUTES)
                 return;
-            out.push_back(std::move(p));
+            out.push_back(p);
+            if (candidate.file)
+                ++files;
         };
         for (auto& p : history)
             append(p);

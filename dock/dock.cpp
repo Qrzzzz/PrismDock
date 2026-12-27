@@ -36,6 +36,7 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
             schedule();
             return false;
         }
+        model.preview.close();
         ScreenToClient(h, &p);
         external = true;
         pointer = p;
@@ -195,6 +196,8 @@ void Dock::evaluate() {
         return;
     }
     wanted = show;
+    if (!show && model.preview.sourceIs(h))
+        model.preview.close();
     logEvent((show ? L"show " : L"hide ") + cls(GetForegroundWindow()));
     if (show) {
         KillTimer(h, 4);
@@ -245,7 +248,7 @@ void Dock::checkEdge(POINT p) {
             corridor.left = l.mi.rcMonitor.left;
         if (c.side == 3)
             corridor.right = l.mi.rcMonitor.right;
-        bool now = at || PtInRect(&corridor, p) || seconds() < edgeUntil;
+        bool now = at || PtInRect(&corridor, p) || seconds() < edgeUntil || model.preview.sourceIs(h);
         if (now != edge) {
             edge = now;
             evaluate();
@@ -462,10 +465,14 @@ void Dock::hover(POINT p) {
             best = d;
         }
     }
-    if (last != over && c.names) {
+    if (last != over && held < 0) {
         if (label)
             ShowWindow(label, SW_HIDE);
-        SetTimer(h, 6, last < 0 ? 300 : 125, nullptr);
+        KillTimer(h, 6);
+        if (!model.preview.returnTo(h, over)) {
+            model.preview.leave();
+            SetTimer(h, 6, last < 0 && !model.preview.shown() ? 360 : 150, nullptr);
+        }
     }
     if (held >= 0 && !model.modal &&
         (abs(p.x - down.x) > GetSystemMetrics(SM_CXDRAG) || abs(p.y - down.y) > GetSystemMetrics(SM_CYDRAG)))
@@ -473,8 +480,21 @@ void Dock::hover(POINT p) {
     schedule();
 }
 void Dock::showLabel() {
-    if (!c.names || over < 0 || over >= int(sprites.size()) || over >= int(model.items.size()) || held >= 0 ||
-        external || !inside || !wanted)
+    if (model.modal || model.snipping || over < 0 || over >= int(sprites.size()) ||
+        over >= int(model.items.size()) || held >= 0 || external || !inside || !wanted)
+        return;
+    // Hover must not synchronously enumerate Shell windows on the input thread.
+    auto icon = model.iconFor(over);
+    vector<integration::Window> handles;
+    for (auto& w : model.lastTasks)
+        if (!w.tray && IsWindowVisible(w.h) && integration::matches(w, model.items[over], icon))
+            handles.push_back(w);
+    if (!handles.empty()) {
+        previewWindows(over, handles, true);
+        return;
+    }
+    model.preview.close();
+    if (!c.names)
         return;
     auto text = integration::title(model.items[over]);
     if (text.empty())
@@ -483,17 +503,41 @@ void Dock::showLabel() {
     labelAxis = l.vertical ? pointer.y : pointer.x;
     floating.drawLabel(label, h, l, sprites[over], labelText, model.dark, labelAxis);
 }
+void Dock::previewWindows(int i, const vector<integration::Window>& handles, bool passive) {
+    RECT anchor = l.rest;
+    if (i < int(sprites.size())) {
+        const auto& icon = sprites[i];
+        int x = l.area.left + int(std::round(icon.x));
+        int y = l.area.top + int(std::round(icon.y));
+        int r = int(std::ceil(icon.size * .5f));
+        if (l.vertical) {
+            anchor.top = anchor.bottom = y;
+            anchor.left = std::min<LONG>(anchor.left, x - r);
+            anchor.right = std::max<LONG>(anchor.right, x + r);
+        } else {
+            anchor.left = anchor.right = x;
+            anchor.top = std::min<LONG>(anchor.top, y - r);
+            anchor.bottom = std::max<LONG>(anchor.bottom, y + r);
+        }
+    }
+    model.preview.open(handles, l.mi.rcWork, anchor, c.side, l.dpi, h, passive ? i : -1);
+}
 void Dock::invoke(int i) {
     auto handles = model.targets(i);
     logEvent(L"invoke matches " + std::to_wstring(handles.size()));
     if (handles.size() > 1)
-        model.preview.open(handles, l.mi.rcWork, l.rest, c.side, l.dpi, model.dark);
-    else if (!handles.empty())
-        integration::activate(handles.front().h);
-    else {
+        previewWindows(i, handles, false);
+    else if (!handles.empty()) {
+        auto target = handles.front().h;
+        if (target == GetForegroundWindow() && !IsIconic(target) &&
+            (GetWindowLongPtrW(target, GWL_STYLE) & WS_MINIMIZEBOX))
+            ShowWindowAsync(target, SW_MINIMIZE);
+        else
+            integration::activate(target);
+    } else {
         tiles[i].bounce = seconds();
         schedule();
-        integration::launch(h, model.items[i].path);
+        model.launch(h, model.items[i]);
     }
 }
 void Dock::input(UINT m, WPARAM, LPARAM lp) {
@@ -503,6 +547,8 @@ void Dock::input(UINT m, WPARAM, LPARAM lp) {
     if (m != WM_MOUSEMOVE && label)
         ShowWindow(label, SW_HIDE);
     if (m == WM_MOUSELEAVE) {
+        KillTimer(h, 6);
+        model.preview.leave();
         tracking = false;
         inside = false;
         over = -1;
@@ -512,6 +558,10 @@ void Dock::input(UINT m, WPARAM, LPARAM lp) {
         return;
     }
     hover(p);
+    if (m == WM_LBUTTONDOWN || m == WM_RBUTTONUP) {
+        KillTimer(h, 6);
+        model.preview.close();
+    }
     if (trace && (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP))
         logEvent(L"gesture " + std::to_wstring(m) + L" over " + std::to_wstring(over) + L" held " +
                  std::to_wstring(held) + L" drag " + std::to_wstring(drag));

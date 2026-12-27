@@ -11,6 +11,7 @@ struct Model {
     bool shareView = false, snipping = false;
     vector<integration::Icon> icons;
     vector<BYTE> running;
+    vector<integration::Window> lastTasks;
     Preview preview;
     HWND hub{}, lastQQ{}, lastWeixin{};
     bool modal = false, dark = false, systemMotion = true;
@@ -19,6 +20,14 @@ struct Model {
     std::function<void(int, POINT)> menu;
     std::function<void(int, int)> move;
     std::function<void(vector<wstring>, bool, int)> drop;
+    void launch(HWND owner, Pin pin) {
+        if (!integration::launch(owner, pin.path) || !config.recent || config.excludes(pin.path))
+            return;
+        fs::path path(pin.path);
+        auto ext = path.extension();
+        if (path.is_absolute() && _wcsicmp(ext.c_str(), L".exe") && _wcsicmp(ext.c_str(), L".lnk"))
+            recent.remember(std::move(pin), true);
+    }
     bool needIds() const {
         return std::any_of(icons.begin(), icons.end(), [](auto& a) { return a && !a->id.empty(); });
     }
@@ -89,6 +98,7 @@ class Dock {
     wstring dragPath;
     int lastInsert = -1;
     void showLabel();
+    void previewWindows(int i, const vector<integration::Window>& handles, bool passive);
     int slot(POINT) const;
     int dragDestination(int from, POINT p) const {
         if (from < int(c.pins.size()))

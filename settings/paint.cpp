@@ -81,10 +81,10 @@ void Panel::draw(Paint& p) {
             p.text(area(425, 72, 341, 25), L"系统未启用亚克力，当前使用实色", small, c.muted, DT_RIGHT);
         divider(242);
     } else if (page == Apps) {
-        group(64, 137);
-        group(147, 280);
-        group(291, 470);
-        divider(214);
+        group(64, 122);
+        group(132, 289);
+        group(299, 470);
+        divider(232);
         divider(359);
         p.text(area(228, 414, 538, 31), L"隐藏后，回收站会固定在 PrismDock 中。恢复桌面图标后可取消固定。",
                small, c.muted);
@@ -125,11 +125,11 @@ void Panel::drawItem(Paint& p, Item& it) {
     int mid = r.bottom / 2;
     switch (it.kind) {
     case Label: {
-        static constexpr const wchar_t* help[] = {L"手动设置基准尺寸", L"相邻图标的距离", L"程序坞边角弧度",
-                                                  L"距工作区边缘",     L"玻璃整体可见度", L"边缘扭曲程度",
-                                                  L"背景模糊范围",     L"主题色覆盖程度", L"设为 0 可关闭"};
+        static constexpr const wchar_t* help[] = {
+            L"手动设置基准尺寸", L"相邻图标的距离", L"程序坞边角弧度", L"距工作区边缘",  L"玻璃整体可见度",
+            L"边缘扭曲程度",     L"背景模糊范围",   L"主题色覆盖程度", L"设为 0 可关闭", L"合计最多占用项数"};
         const wchar_t* detail = nullptr;
-        if (id >= 120 && id <= 128)
+        if (id >= 120 && id <= 129)
             detail = help[id - 120];
         if (id == 116)
             detail = L"只影响最近使用，不影响固定项";
@@ -222,7 +222,7 @@ void Panel::drawItem(Paint& p, Item& it) {
         p.fill({track.left, mid - half, track.right, mid + half}, rest, half);
         if (center > track.left)
             p.fill({track.left, mid - half, center, mid + half}, action, half);
-        int anchor = int(SendMessageW(h, TBM_GETTIC, 0, 0));
+        int anchor = id == 29 ? track.hi : int(SendMessageW(h, TBM_GETTIC, 0, 0));
         for (int v = track.lo; v <= track.hi; ++v) {
             int x = track.x(v);
             bool major = v == anchor;
@@ -385,7 +385,7 @@ LRESULT CALLBACK Panel::controlProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR
             SetFocus(h);
             SliderTrack track(h, panel.px(16));
             if (m == WM_LBUTTONDBLCLK) {
-                SendMessageW(h, TBM_SETPOS, TRUE, SendMessageW(h, TBM_GETTIC, 0, 0));
+                SendMessageW(h, TBM_SETPOS, TRUE, id == 29 ? track.hi : SendMessageW(h, TBM_GETTIC, 0, 0));
                 SendMessageW(panel.window, WM_HSCROLL, TB_THUMBPOSITION, LPARAM(h));
                 return 0;
             }

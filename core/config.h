@@ -13,7 +13,7 @@ struct Config {
         theme = 0, appearance = -1;
     bool edge = true, motion = true, eco = false, names = true, adaptive = false;
     bool trashHint = true;
-    int recent = 0;
+    int recent = 0, recentFiles = 8;
     wstring monitor;
     vector<Pin> pins;
     vector<wstring> excluded;
@@ -47,6 +47,7 @@ struct Config {
         trashHint = n(L"trashHint", 1, 0, 1);
         names = n(L"names", 1, 0, 1);
         recent = n(L"recent", 3, 0, 8);
+        recentFiles = n(L"recentFiles", 8, 0, 8);
         adaptive = n(L"adaptive", get(L"size").empty(), 0, 1);
         motion = n(L"motion", 1, 0, 1);
         eco = n(L"eco", 0, 0, 1);
@@ -111,6 +112,7 @@ struct Config {
         num(L"names", names);
         num(L"trashHint", trashHint);
         num(L"recent", recent);
+        num(L"recentFiles", recentFiles);
         num(L"excluded", int(excluded.size()));
         for (size_t i = 0; i < excluded.size(); i++)
             write(L"exclude" + std::to_wstring(i), excluded[i]);

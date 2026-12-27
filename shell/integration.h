@@ -32,7 +32,7 @@ Caption windowCaption(const Window& window);
 bool clientMatch(const wstring& path, const wstring& exe);
 bool matches(const Window&, const Pin&, const Icon&);
 void activate(HWND);
-void launch(HWND, const wstring&);
+bool launch(HWND, const wstring&);
 void recycle(HWND, const vector<wstring>&);
 bool binFull();
 wstring title(const Pin&, bool menu = false);

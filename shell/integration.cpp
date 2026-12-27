@@ -588,7 +588,7 @@ void activate(HWND h) {
     auto popup = GetLastActivePopup(h);
     SetForegroundWindow(IsWindowVisible(popup) && !IsWindowEnabled(h) ? popup : h);
 }
-void launch(HWND owner, const wstring& original) {
+bool launch(HWND owner, const wstring& original) {
     auto path = fileTarget(original);
     SHELLEXECUTEINFOW s{sizeof s};
     s.hwnd = owner;
@@ -600,7 +600,7 @@ void launch(HWND owner, const wstring& original) {
         if (SUCCEEDED(CoCreateInstance(CLSID_ApplicationActivationManager, nullptr, CLSCTX_LOCAL_SERVER,
                                        IID_PPV_ARGS(&a))) &&
             SUCCEEDED(a->ActivateApplication(path.substr(apps.size()).c_str(), nullptr, AO_NONE, &pid)))
-            return;
+            return true;
     }
     if (fs::path(path).is_absolute()) {
         PIDLIST_ABSOLUTE target = nullptr;
@@ -608,12 +608,12 @@ void launch(HWND owner, const wstring& original) {
             s.fMask = SEE_MASK_IDLIST;
             s.lpIDList = target;
             s.lpFile = nullptr;
-            ShellExecuteExW(&s);
+            bool opened = ShellExecuteExW(&s) != FALSE;
             CoTaskMemFree(target);
-            return;
+            return opened;
         }
     }
-    ShellExecuteExW(&s);
+    return ShellExecuteExW(&s) != FALSE;
 }
 bool binFull() {
     SHQUERYRBINFO b{sizeof b};

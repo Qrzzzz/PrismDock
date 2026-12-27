@@ -36,11 +36,11 @@ void Panel::create(HWND h, int choice) {
              {Appearance, 114, Label, 228, 199, 186, 34, L"程序坞主题"},
              {Appearance, 14, Selector, 540, 199, 226, 34, L"程序坞主题"},
 
-             {Apps, 115, Label, 228, 82, 254, 36, L"固定项目"},
-             {Apps, 38, Action, 524, 82, 112, 36, L"重置固定项"},
-             {Apps, 37, Action, 646, 82, 120, 36, L"添加应用…"},
-             {Apps, 116, Label, 228, 228, 230, 36, L"最近使用黑名单"},
-             {Apps, 54, Action, 646, 228, 120, 36, L"管理黑名单…"},
+             {Apps, 115, Label, 228, 76, 254, 36, L"固定项目"},
+             {Apps, 38, Action, 524, 76, 112, 36, L"重置固定项"},
+             {Apps, 37, Action, 646, 76, 120, 36, L"添加应用…"},
+             {Apps, 116, Label, 228, 242, 230, 36, L"最近使用黑名单"},
+             {Apps, 54, Action, 646, 242, 120, 36, L"管理黑名单…"},
              {Apps, 58, Toggle, 228, 311, 538, 36, L"拖到回收站时显示提示"},
              {Apps, 36, Toggle, 228, 370, 538, 36, L"隐藏桌面上的回收站"},
 
@@ -54,10 +54,10 @@ void Panel::create(HWND h, int choice) {
              {All, 39, Action, 228, 492, 134, 38, L"重置显示参数"},
              {All, IDCANCEL, Action, 562, 492, 96, 38, L"取消"},
              {All, IDOK, Action, 670, 492, 96, 38, L"保存"}};
-    static const wchar_t* names[] = {L"图标大小", L"图标间距", L"圆角半径", L"屏幕边距",  L"不透明度",
-                                     L"折射厚度", L"磨砂半径", L"着色强度", L"最近项目数"};
-    for (int i = 0; i < 9; i++) {
-        int y = i < 4 ? 210 + 66 * i : i < 8 ? 252 + 54 * (i - 4) : 165;
+    static const wchar_t* names[] = {L"图标大小", L"图标间距", L"圆角半径", L"屏幕边距",   L"不透明度",
+                                     L"折射厚度", L"磨砂半径", L"着色强度", L"最近项目数", L"文件和文件夹"};
+    for (int i = 0; i < 10; i++) {
+        int y = i < 4 ? 210 + 66 * i : i < 8 ? 252 + 54 * (i - 4) : 139 + 48 * (i - 8);
         int pageId = i < 4 ? Layout : i < 8 ? Appearance : Apps;
         items.push_back({pageId, 120 + i, Label, 228, y, 122, 36, names[i]});
         items.push_back({pageId, 20 + i, Slider, 355, y, 340, 36, names[i]});

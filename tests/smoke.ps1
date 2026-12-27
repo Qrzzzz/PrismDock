@@ -24,6 +24,11 @@ function Wait-PrismWindow($c,$title){
  }
  throw "No $c $title"
 }
+function Save-PrismPage([int]$tab){
+ [void][PrismSmoke]::PostMessage([PrismSmoke]::GetDlgItem($dialog,$tab),245,0,0)
+ $prompt=Wait-PrismWindow '#32770' '有尚未保存的设置'
+ [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($prompt,6),245,0,0)
+}
 function Measure-Prism([string]$label){
  Start-Sleep -Milliseconds 1000
  $p.Refresh()
@@ -34,6 +39,8 @@ function Measure-Prism([string]$label){
  $cpu=($p.TotalProcessorTime.TotalMilliseconds-$base)/$watch.Elapsed.TotalMilliseconds*100/[Environment]::ProcessorCount
  "$label CPU {0:N3}% WS {1:N2} MiB private {2:N2} MiB" -f $cpu,($p.WorkingSet64/1MB),($p.PrivateMemorySize64/1MB)
 }
+# Start from a known light theme so switching to dark always changes the draft.
+"[Prism]`r`nappearance=0" | Set-Content "$dir/PrismDock.ini" -Encoding Unicode
 "Path $dir"
 $p=Start-Process "$dir/PrismDock.exe" -ArgumentList '--trace' -PassThru
 try {
@@ -46,9 +53,9 @@ try {
  $dialog=Wait-PrismWindow '#32770' 'Prism Dock 设置'
  Start-Sleep -Milliseconds 350; $combo=[PrismSmoke]::GetDlgItem($dialog,10)
  if([PrismSmoke]::SendMessage($combo,0x14E,2,0) -ne 2){throw 'Mode not set'}
- [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,82),245,0,0)
+ Save-PrismPage 82
  [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,93),245,0,0)
- [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,81),245,0,0)
+ Save-PrismPage 81
  [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,35),245,0,0)
  [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,20),1029,1,56)
  [void][PrismSmoke]::PostMessage($dialog,273,1,0)
