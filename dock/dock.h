@@ -8,9 +8,9 @@ struct Model {
     Config config;
     vector<Pin> items;
     Recent recent;
-    bool shareView = false;
+    bool shareView = false, snipping = false;
     vector<integration::Icon> icons;
-    vector<vector<HWND>> running;
+    vector<BYTE> running;
     Preview preview;
     HWND hub{}, lastQQ{}, lastWeixin{};
     bool modal = false, dark = false, systemMotion = true;
@@ -19,27 +19,41 @@ struct Model {
     std::function<void(int, POINT)> menu;
     std::function<void(int, int)> move;
     std::function<void(vector<wstring>, bool, int)> drop;
-    vector<integration::Window> tasks() const {
-        bool ids = std::any_of(icons.begin(), icons.end(), [](auto& a) { return a && !a->id.empty(); });
-        return integration::windows(ids);
+    bool needIds() const {
+        return std::any_of(icons.begin(), icons.end(), [](auto& a) { return a && !a->id.empty(); });
     }
-    void scan() { scan(tasks()); }
+    integration::Icon iconFor(size_t i) const {
+        return i < icons.size() && icons[i] && icons[i]->path == items[i].path ? icons[i] : nullptr;
+    }
     void scan(const vector<integration::Window>& windows) {
-        running.assign(items.size(), {});
+        running.resize(items.size());
         for (size_t i = 0; i < items.size(); i++) {
-            HWND hidden = nullptr;
-            auto icon = i < icons.size() && icons[i] && icons[i]->path == items[i].path ? icons[i] : nullptr;
-            for (auto& w : windows) {
-                if (!integration::matches(w, items[i], icon) && w.h != items[i].window)
-                    continue;
-                if (!w.tray)
-                    running[i].push_back(w.h);
-                else if (!hidden || w.h == lastQQ || w.h == lastWeixin)
-                    hidden = w.h;
-            }
-            if (running[i].empty() && hidden)
-                running[i].push_back(hidden);
+            auto icon = iconFor(i);
+            running[i] = std::any_of(windows.begin(), windows.end(),
+                                     [&](auto& w) { return integration::matches(w, items[i], icon); });
         }
+    }
+    // Resolve the clicked target again. Explorer may have navigated in the same HWND.
+    vector<integration::Window> targets(size_t i) const {
+        auto pin = items[i];
+        auto icon = iconFor(i);
+        fs::path target(icon ? icon->target : pin.path);
+        bool folders = _wcsicmp(target.extension().c_str(), L".exe") ||
+                       !_wcsicmp(target.filename().c_str(), L"explorer.exe");
+        auto tasks = integration::windows(icon && !icon->id.empty(), folders);
+        vector<integration::Window> result;
+        const integration::Window* hidden = nullptr;
+        for (auto& w : tasks) {
+            if (!integration::matches(w, pin, icon))
+                continue;
+            if (!w.tray)
+                result.push_back(std::move(w));
+            else if (!hidden || w.h == lastQQ || w.h == lastWeixin)
+                hidden = &w;
+        }
+        if (result.empty() && hidden)
+            result.push_back(*hidden);
+        return result;
     }
 };
 struct Tile {
@@ -76,6 +90,13 @@ class Dock {
     int lastInsert = -1;
     void showLabel();
     int slot(POINT) const;
+    int dragDestination(int from, POINT p) const {
+        if (from < int(c.pins.size()))
+            return std::min(l.index(p, int(tiles.size())), int(c.pins.size()) - 1);
+        float axis = l.vertical ? p.y : p.x;
+        float divider = l.span * .5f + (c.pins.size() - tiles.size() * .5f) * l.step;
+        return axis <= divider ? slot(p) : -1;
+    }
     enum class Material { Cold, Real, Flat, Software } material = Material::Cold;
     void initRenderer();
     void background();
@@ -90,6 +111,7 @@ class Dock {
     ~Dock();
     void evaluate();
     void sharingChanged();
+    void freezeForSnip();
     void dragPreview(const integration::Icon& icon) {
         if (external && icon && icon->path == dragPath) {
             dragIcon = icon;
@@ -103,7 +125,6 @@ class Dock {
     bool interacting() const { return held >= 0 || external || inside; }
     bool displayed() const { return wanted; }
     bool edgeActive() const { return edge; }
-    wstring status() const;
     const Layout& layout() const { return l; }
     void reorder();
     void unpin(int i);

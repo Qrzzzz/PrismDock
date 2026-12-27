@@ -62,7 +62,7 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
                 Sprite target{nullptr, l.vertical ? center : binPos, l.vertical ? binPos : center, side,
                               false};
                 labelAxis = l.vertical ? p.y : p.x;
-                floating.drawLabel(label, h, l, target, L"松开以移入回收站", model.dark, labelAxis);
+                floating.drawLabel(label, h, l, target, L"松开以移入回收站", model.dark, labelAxis, true);
             }
         }
         schedule();
@@ -137,7 +137,7 @@ void Dock::initRenderer() {
 void Dock::background() {
     if (!glass && material != Material::Software)
         initRenderer();
-    if (glass && (!model.shareView || !glass->ready())) {
+    if (glass && !model.snipping && (!model.shareView || !glass->ready())) {
         // Refraction bends inwards. Only the outermost blur taps extend past the glass.
         auto crop = l.box(l.span * .5f, l.cross, l.span * .5f, l.icon * .5f + l.pad + c.blur * l.dpi + 2);
         if (glass->start(crop, c.eco)) {
@@ -150,16 +150,13 @@ void Dock::background() {
     }
     schedule();
 }
-wstring Dock::status() const {
-    if (model.shareView)
-        return L"截图模式 · 实时捕获已暂停";
-    if (!wanted)
-        return L"已隐藏 · 桌面捕获已停止";
-    if (material == Material::Software)
-        return L"兼容模式 · GDI 纯色背景";
-    if (material == Material::Flat)
-        return L"捕获不可用 · 无折射";
-    return glass && glass->ready() ? L"实时桌面折射" : L"等待桌面纹理";
+void Dock::freezeForSnip() {
+    if (wanted && glass) {
+        // Stop accepting desktop frames before making the surface capturable.
+        // Glass::start joins the paused worker when sampling resumes.
+        glass->pause();
+        SetWindowDisplayAffinity(h, WDA_NONE);
+    }
 }
 void Dock::sharingChanged() {
     evaluate();
@@ -176,6 +173,8 @@ int Dock::slot(POINT p) const {
     return std::clamp(int(std::round(pos / l.step + tiles.size() * .5f)), 0, int(c.pins.size()));
 }
 void Dock::evaluate() {
+    if (model.snipping || watch::snippingOverlay(GetForegroundWindow()))
+        return;
     auto state = watch::inspect(l.rest, l.mi.rcMonitor, c.mode, desktop);
     desktop = state.desktop;
     state.interaction = ((held >= 0 && desktop) ||
@@ -336,10 +335,10 @@ void Dock::tick(double now) {
         else
             offset += l.step;
         if (drag && held >= 0) {
-            int to = std::min(l.index(pointer, n), int(c.pins.size()) - 1);
+            int to = dragDestination(held, pointer);
             if (i > held && i <= to)
                 goal -= l.step;
-            if (i < held && i >= to)
+            if (to >= 0 && i < held && i >= to)
                 goal += l.step;
         }
         moving |= t.center.step(goal, dt, anim, 21, 15);
@@ -360,7 +359,7 @@ void Dock::tick(double now) {
         float factor = std::clamp(t.entry.value, 0.f, 1.f) * shown;
         sprites.push_back({t.icon ? t.icon->image : nullptr, l.vertical ? b : pos, l.vertical ? pos : b,
                            size * (.68f + .32f * t.entry.value),
-                           i < int(model.running.size()) && !model.running[i].empty(), factor, t.icon});
+                           i < int(model.running.size()) && model.running[i], factor, t.icon});
     }
     if (insertion == n)
         ghost = offset + shift + space * .5f - (l.step - l.icon) * .5f;
@@ -372,7 +371,7 @@ void Dock::tick(double now) {
     if (label && inside && over >= 0 && over < n && IsWindowVisible(label) && labelAxis != int(a)) {
         labelAxis = int(a);
         floating.drawLabel(label, h, l, sprites[over], trashHover ? L"松开以移入回收站" : labelText,
-                           model.dark, labelAxis);
+                           model.dark, labelAxis, trashHover);
     }
     float rx = full * .5f, ry = l.icon * .5f + l.pad;
     RECT r = l.box(l.span * .5f, cross, rx, ry);
@@ -485,13 +484,12 @@ void Dock::showLabel() {
     floating.drawLabel(label, h, l, sprites[over], labelText, model.dark, labelAxis);
 }
 void Dock::invoke(int i) {
-    model.scan();
-    auto& handles = model.running[i];
+    auto handles = model.targets(i);
     logEvent(L"invoke matches " + std::to_wstring(handles.size()));
     if (handles.size() > 1)
         model.preview.open(handles, l.mi.rcWork, l.rest, c.side, l.dpi, model.dark);
     else if (!handles.empty())
-        integration::activate(handles.front());
+        integration::activate(handles.front().h);
     else {
         tiles[i].bounce = seconds();
         schedule();
@@ -532,13 +530,8 @@ void Dock::input(UINT m, WPARAM, LPARAM lp) {
         InflateRect(&keep, int(28 * l.dpi), int(28 * l.dpi));
         if (moved && from < int(tiles.size()))
             tiles[from].center = {float(l.vertical ? p.y : p.x), 0};
-        if (moved && from >= int(c.pins.size())) {
-            if (PtInRect(&keep, p) && slot(p) < int(c.pins.size()))
-                model.drop({model.items[from].path}, false, slot(p));
-        } else if (moved)
-            model.move(from, PtInRect(&keep, p)
-                                 ? std::min(l.index(p, int(tiles.size())), int(c.pins.size()) - 1)
-                                 : -1);
+        if (moved)
+            model.move(from, PtInRect(&keep, p) ? dragDestination(from, p) : -1);
         else
             invoke(from);
         PostMessageW(model.hub, RECHECK, 0, 0);

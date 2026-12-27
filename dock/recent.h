@@ -4,7 +4,7 @@
 // Session-only MRU. Current task windows seed the list; foreground activations take precedence.
 class Recent {
     vector<Pin> history;
-    static bool same(const Pin& a, const Pin& b) { return !_wcsicmp(a.path.c_str(), b.path.c_str()); }
+    static bool same(const Pin& a, const Pin& b) { return integration::samePath(a.path, b.path); }
 
   public:
     void remember(Pin p) {
@@ -23,7 +23,7 @@ class Recent {
         auto fg = GetForegroundWindow();
         vector<Pin> opened;
         for (auto& w : windows) {
-            if (w.tray || w.exe.empty())
+            if (w.tray || w.exe.empty() || cfg.excludes(w.exe))
                 continue;
             auto name = fs::path(w.exe).filename().wstring();
             if (name == L"SearchHost.exe" || name == L"ShellExperienceHost.exe" ||
@@ -31,9 +31,8 @@ class Recent {
                 name == L"ScreenClippingHost.exe")
                 continue;
             Pin entry{w.exe};
-            entry.window = w.h;
             if (cls(w.h) == L"CabinetWClass") {
-                entry.path = integration::explorerPath(w.h);
+                entry.path = w.folder;
                 if (entry.path.empty())
                     continue;
             } else {
@@ -71,12 +70,11 @@ class Recent {
             if (std::any_of(out.begin(), out.end(), [&](auto& x) { return same(x, p); }))
                 return;
             for (size_t i = 0; i < cfg.pins.size() && i < icons.size(); i++)
-                if (icons[i] && (!_wcsicmp(icons[i]->target.c_str(), p.path.c_str()) ||
+                if (icons[i] && (integration::samePath(icons[i]->target, p.path) ||
                                  integration::clientMatch(icons[i]->target, p.path)))
                     return;
             auto it = std::find_if(opened.begin(), opened.end(), [&](auto& x) { return same(p, x); });
-            p.window = it == opened.end() ? nullptr : it->window;
-            if (!p.window && !p.path.starts_with(apps) &&
+            if (it == opened.end() && !p.path.starts_with(apps) &&
                 GetFileAttributesW(p.path.c_str()) == INVALID_FILE_ATTRIBUTES)
                 return;
             out.push_back(std::move(p));

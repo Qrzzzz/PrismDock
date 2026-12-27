@@ -5,6 +5,34 @@ namespace watch {
 inline HWND hub{};
 inline vector<HWINEVENTHOOK> hooks;
 inline ComPtr<IVirtualDesktopManager> desktops;
+inline bool snippingOverlay(HWND h) {
+    auto type = cls(h);
+    if (type == L"Microsoft-Windows-SnipperCaptureForm")
+        return true;
+    if (type != L"XamlWindow" && type != L"Windows.UI.Core.CoreWindow")
+        return false;
+    // The Snipping Tool editor is a regular app. Only preserve a screen-sized selection overlay.
+    MONITORINFO mi{sizeof mi};
+    if (!GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi))
+        return false;
+    auto r = bounds(h);
+    auto screen = mi.rcMonitor;
+    if (r.left > screen.left || r.top > screen.top || r.right < screen.right || r.bottom < screen.bottom)
+        return false;
+    DWORD pid{};
+    GetWindowThreadProcessId(h, &pid);
+    auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process)
+        return false;
+    wchar_t path[MAX_PATH]{};
+    DWORD length = MAX_PATH;
+    bool ok = QueryFullProcessImageNameW(process, 0, path, &length);
+    CloseHandle(process);
+    if (!ok)
+        return false;
+    auto name = fs::path(path).filename();
+    return name == L"ScreenClippingHost.exe" || (type == L"XamlWindow" && name == L"SnippingTool.exe");
+}
 inline bool desktop(HWND h) {
     if (!h)
         return false;
@@ -99,6 +127,8 @@ inline void CALLBACK notify(HWINEVENTHOOK, DWORD e, HWND h, LONG obj, LONG child
     if (e >= EVENT_OBJECT_CREATE) {
         if (obj != OBJID_WINDOW || child != CHILDID_SELF)
             return;
+        if (e == EVENT_OBJECT_NAMECHANGE && cls(h) != L"CabinetWClass")
+            return;
         // A queued HIDE may arrive after the top-level window has already been destroyed.
         if (auto root = GetAncestor(h, GA_ROOT); root && root != h)
             return;
@@ -114,6 +144,7 @@ inline void start(HWND h) {
                         {EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND},
                         {EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH},
                         {EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE},
+                        {EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE},
                         {EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE},
                         {EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED}}) {
         auto hook =

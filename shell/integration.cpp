@@ -5,8 +5,104 @@
 #include <propkey.h>
 #include <commoncontrols.h>
 #include <exdisp.h>
+#include <shlguid.h>
 #include <shlwapi.h>
 namespace integration {
+bool ensureBin(vector<Pin>& pins) {
+    if (std::any_of(pins.begin(), pins.end(), [](auto& p) { return p.path == bin; }))
+        return true;
+    if (pins.size() >= 256)
+        return false;
+    pins.push_back({bin, L"回收站"});
+    return true;
+}
+static constexpr auto desktopKey =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel";
+static constexpr auto binId = L"{645FF040-5081-101B-9F08-00AA002F954E}";
+bool desktopBinHidden() {
+    DWORD value{}, size = sizeof value;
+    return RegGetValueW(HKEY_CURRENT_USER, desktopKey, binId, RRF_RT_REG_DWORD, nullptr, &value, &size) ==
+               ERROR_SUCCESS &&
+           value;
+}
+
+struct DesktopLayout {
+    ComPtr<IShellView> view;
+    ComPtr<IFolderView> folder;
+    vector<PCUITEMID_CHILD> items;
+    vector<POINT> positions;
+    ~DesktopLayout() {
+        for (auto item : items)
+            ILFree(const_cast<PITEMID_CHILD>(item));
+    }
+    bool capture() {
+        ComPtr<IShellWindows> windows;
+        ComPtr<IDispatch> desktop;
+        ComPtr<IServiceProvider> services;
+        ComPtr<IShellBrowser> browser;
+        VARIANT where{}, empty{};
+        where.vt = VT_I4;
+        where.lVal = CSIDL_DESKTOP;
+        long hwnd{};
+        if (FAILED(
+                CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&windows))) ||
+            FAILED(windows->FindWindowSW(&where, &empty, SWC_DESKTOP, &hwnd, SWFO_NEEDDISPATCH, &desktop)) ||
+            !desktop || FAILED(desktop.As(&services)) ||
+            FAILED(services->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&browser))) ||
+            FAILED(browser->QueryActiveShellView(&view)) || FAILED(view.As(&folder)))
+            return false;
+        if (folder->GetAutoArrange() == S_OK)
+            return true;
+        ComPtr<IEnumIDList> entries;
+        if (FAILED(folder->Items(SVGIO_ALLVIEW, IID_PPV_ARGS(&entries))) || !entries)
+            return false;
+        PITEMID_CHILD item{};
+        while (entries->Next(1, &item, nullptr) == S_OK) {
+            POINT pos{};
+            if (FAILED(folder->GetItemPosition(item, &pos))) {
+                ILFree(item);
+                return false;
+            }
+            items.push_back(item);
+            positions.push_back(pos);
+        }
+        return true;
+    }
+    void restore() {
+        vector<PCUITEMID_CHILD> moved;
+        vector<POINT> points;
+        for (size_t i = 0; i < items.size(); ++i) {
+            POINT now{};
+            if (folder->GetItemPosition(items[i], &now) == S_OK &&
+                (now.x != positions[i].x || now.y != positions[i].y)) {
+                moved.push_back(items[i]);
+                points.push_back(positions[i]);
+            }
+        }
+        if (!moved.empty())
+            folder->SelectAndPositionItems(UINT(moved.size()), moved.data(), points.data(),
+                                           SVSI_POSITIONITEM);
+    }
+};
+bool setDesktopBinHidden(bool hidden) {
+    DesktopLayout layout;
+    if (!layout.capture())
+        return false;
+    auto write = [](DWORD value) {
+        return RegSetKeyValueW(HKEY_CURRENT_USER, desktopKey, binId, REG_DWORD, &value, sizeof value) ==
+               ERROR_SUCCESS;
+    };
+    if (!write(hidden))
+        return false;
+    // Refresh only the desktop view. Keep Explorer's auto-arrange policy intact.
+    if (FAILED(layout.view->Refresh())) {
+        write(!hidden);
+        return false;
+    }
+    layout.restore();
+    return true;
+}
+
 // AppsFolder also returns absolute file-system names. Keep native paths in UTF-16.
 wstring fileTarget(const wstring& value) {
     if (value.starts_with(apps)) {
@@ -29,12 +125,28 @@ bool clientMatch(const wstring& path, const wstring& exe) {
     int app = client(path);
     return app && app == client(exe);
 }
-wstring explorerPath(HWND h) {
-    if (cls(h) != L"CabinetWClass")
-        return {};
+bool samePath(std::wstring_view a, std::wstring_view b) {
+    auto clean = [](std::wstring_view path) {
+        while (path.size() > 3 && path.back() == L'\\')
+            path.remove_suffix(1);
+        return path;
+    };
+    a = clean(a);
+    b = clean(b);
+    return a.size() == b.size() && !_wcsnicmp(a.data(), b.data(), a.size());
+}
+
+// ShellWindows may expose multiple tabs under one top-level Explorer HWND.
+static void resolveFolders(vector<Window>& windows) {
+    vector<Window*> folders;
+    for (auto& w : windows)
+        if (cls(w.h) == L"CabinetWClass")
+            folders.push_back(&w);
+    if (folders.empty())
+        return;
     ComPtr<IShellWindows> list;
     if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&list))))
-        return {};
+        return;
     long count = 0;
     list->get_Count(&count);
     for (long i = 0; i < count; i++) {
@@ -45,19 +157,53 @@ wstring explorerPath(HWND h) {
         ComPtr<IWebBrowser2> browser;
         SHANDLE_PTR handle = 0;
         if (FAILED(list->Item(key, &item)) || !item || FAILED(item.As(&browser)) ||
-            FAILED(browser->get_HWND(&handle)) || HWND(handle) != h)
+            FAILED(browser->get_HWND(&handle)))
             continue;
+        auto it = std::find_if(folders.begin(), folders.end(), [&](auto w) { return w->h == HWND(handle); });
+        if (it == folders.end())
+            continue;
+        ComPtr<IServiceProvider> services;
+        ComPtr<IShellBrowser> shell;
+        HWND tab{};
+        if (SUCCEEDED(browser.As(&services)) &&
+            SUCCEEDED(services->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&shell))) &&
+            SUCCEEDED(shell->GetWindow(&tab)) && tab && !IsWindowVisible(tab))
+            continue;
+        auto& w = **it;
         BSTR url = nullptr;
         if (SUCCEEDED(browser->get_LocationURL(&url)) && url) {
             wchar_t path[32768]{};
             DWORD n = 32768;
-            auto hr = PathCreateFromUrlW(url, path, &n, 0);
+            if (SUCCEEDED(PathCreateFromUrlW(url, path, &n, 0)))
+                w.folder = path;
             SysFreeString(url);
-            if (SUCCEEDED(hr))
-                return path;
+        }
+        if (w.folder.empty()) {
+            BSTR name = nullptr;
+            if (SUCCEEDED(browser->get_LocationName(&name)) && name) {
+                w.location = name;
+                SysFreeString(name);
+            }
         }
     }
-    return {};
+}
+
+static Caption folderCaption(fs::path path) {
+    if (!path.has_filename())
+        path = path.parent_path();
+    if (path == path.root_path())
+        return {path.wstring(), {}};
+    return {path.filename().wstring(), path.parent_path().wstring()};
+}
+
+Caption windowCaption(const Window& window) {
+    if (!window.folder.empty())
+        return folderCaption(window.folder);
+    if (!window.location.empty())
+        return {window.location, {}};
+    wchar_t text[1024]{};
+    GetWindowTextW(window.h, text, 1024);
+    return {*text ? wstring(text) : fs::path(window.exe).stem().wstring(), {}};
 }
 static wstring appid(IPropertyStore* store) {
     PROPVARIANT v{};
@@ -67,16 +213,22 @@ static wstring appid(IPropertyStore* store) {
     PropVariantClear(&v);
     return id;
 }
-wstring title(const Pin& p) {
-    if (!p.name.empty())
-        return p.name;
+wstring title(const Pin& p, bool menu) {
     if (p.path == bin)
-        return L"回收站";
+        return p.name.empty() ? L"回收站" : p.name;
     fs::path path(fileTarget(p.path));
     auto attr = GetFileAttributesW(path.c_str());
-    auto name = attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)
-                    ? path.filename().wstring()
-                    : path.stem().wstring();
+    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+        auto caption = folderCaption(path);
+        if (!p.name.empty())
+            caption.name = p.name;
+        if (!caption.detail.empty())
+            caption.name += (menu ? L"  ·  " : L"\n") + caption.detail;
+        return caption.name;
+    }
+    if (!p.name.empty())
+        return p.name;
+    auto name = path.stem().wstring();
     return name.empty() ? p.path : name;
 }
 Icon load(const Pin& p, int binState) {
@@ -152,7 +304,8 @@ void Loader::start(HWND h) {
         std::unique_lock guard(lock);
         for (;;) {
             cv.wait(guard, [this] {
-                return quitting || generation != done || !dragPath.empty() || (checkBin && !pending.empty());
+                return quitting || generation != done || scanPending || !dragPath.empty() ||
+                       (checkBin && !pending.empty());
             });
             if (quitting)
                 break;
@@ -163,6 +316,17 @@ void Loader::start(HWND h) {
                 guard.lock();
                 dragResult = std::move(icon);
                 PostMessageW(notify, ICONS, 1, 0);
+                continue;
+            }
+            if (scanPending && generation == done) {
+                scanPending = false;
+                bool ids = scanIds;
+                guard.unlock();
+                auto snapshot = windows(ids);
+                guard.lock();
+                tasks = std::move(snapshot);
+                if (!scanReady)
+                    scanReady = PostMessageW(notify, TASKS_READY, 0, 0) != FALSE;
                 continue;
             }
             // Publish the Shell icons first. A full recycle-bin query can take seconds.
@@ -212,6 +376,17 @@ void Loader::start(HWND h) {
         CoUninitialize();
     });
 }
+void Loader::requestScan(bool ids) {
+    std::lock_guard guard(lock);
+    scanPending = true;
+    scanIds = ids;
+    cv.notify_one();
+}
+vector<Window> Loader::takeScan() {
+    std::lock_guard guard(lock);
+    scanReady = false;
+    return std::move(tasks);
+}
 void Loader::refreshBin() {
     std::lock_guard guard(lock);
     checkBin = true;
@@ -250,7 +425,7 @@ Loader::~Loader() {
     if (thread.joinable())
         thread.join();
 }
-vector<Window> windows(bool needIds) {
+vector<Window> windows(bool needIds, bool folders) {
     struct Scan {
         bool ids;
         vector<Window> result;
@@ -258,7 +433,7 @@ vector<Window> windows(bool needIds) {
     EnumWindows(
         [](HWND h, LPARAM data) -> BOOL {
             bool tray = !IsWindowVisible(h);
-            if (own(h) || !GetWindowTextLengthW(h) ||
+            if (own(h) || (!GetWindowTextLengthW(h) && cls(h) != L"CabinetWClass") ||
                 (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) || GetWindow(h, GW_OWNER))
                 return TRUE;
             if (tray) {
@@ -313,9 +488,16 @@ vector<Window> windows(bool needIds) {
             return TRUE;
         },
         LPARAM(&scan));
+    if (folders)
+        resolveFolders(scan.result);
     return std::move(scan.result);
 }
 bool matches(const Window& v, const Pin& p, const Icon& a) {
+    auto& target = a ? a->target : p.path;
+    if (!v.folder.empty() && samePath(v.folder, target))
+        return true;
+    if (p.path.starts_with(apps) && !v.id.empty() && !_wcsicmp(p.path.c_str() + apps.size(), v.id.c_str()))
+        return true;
     if (clientMatch(p.path, v.exe) || (a && clientMatch(a->target, v.exe)))
         return true;
     if (a && !a->id.empty() && !v.id.empty()) {
@@ -324,7 +506,6 @@ bool matches(const Window& v, const Pin& p, const Icon& a) {
         if (a->id.find(L'!') != wstring::npos)
             return false;
     }
-    auto& target = a ? a->target : p.path;
     if (p.path == L"ms-settings:")
         return (cls(v.h) == L"ApplicationFrameWindow" &&
                 v.id.find(L"immersivecontrolpanel") != wstring::npos) ||
@@ -367,7 +548,7 @@ void activate(HWND h) {
                 bool found = false;
                 for (int attempt = 0; attempt < (ok ? 10 : 2) && !found; attempt++) {
                     Sleep(60);
-                    for (auto& w : windows(false)) {
+                    for (auto& w : windows(false, false)) {
                         DWORD owner = 0;
                         GetWindowThreadProcessId(w.h, &owner);
                         if (owner != pid || w.tray || !IsWindowEnabled(w.h))

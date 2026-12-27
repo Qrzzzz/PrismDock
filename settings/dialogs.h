@@ -26,7 +26,7 @@ inline wstring choose(HWND h, bool dir = false, bool icon = false) {
 struct Dialog {
     Config& cfg;
     vector<wstring> monitors{L"", L"*"};
-    wstring status;
+    vector<int> savedControls;
     Pin pin;
     Catalog catalog;
     vector<Pin> selectedPins, draft;
@@ -35,7 +35,7 @@ struct Dialog {
     int id{}, parentStyle = -1;
     bool layoutChanged = false;
     HWND window{};
-    static constexpr UINT closed = WM_APP + 64;
+    static constexpr UINT closed = WM_APP + 64, applied = WM_APP + 66;
     void finish(HWND h, int result) {
         if (window) {
             auto owner = GetWindow(h, GW_OWNER);
@@ -53,28 +53,6 @@ struct Dialog {
             return false;
         SetWindowPos(window, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW);
         SetForegroundWindow(window);
-        return true;
-    }
-    static bool desktopBin(bool write = false, bool hidden = false) {
-        const auto key =
-            L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel";
-        const auto id = L"{645FF040-5081-101B-9F08-00AA002F954E}";
-        DWORD value = hidden, size = sizeof value;
-        if (!write)
-            return RegGetValueW(HKEY_CURRENT_USER, key, id, RRF_RT_REG_DWORD, nullptr, &value, &size) ==
-                       ERROR_SUCCESS &&
-                   value;
-        if (RegSetKeyValueW(HKEY_CURRENT_USER, key, id, REG_DWORD, &value, size) != ERROR_SUCCESS)
-            return false;
-        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
-        auto view = FindWindowExW(GetShellWindow(), nullptr, L"SHELLDLL_DefView", nullptr);
-        if (!view) {
-            HWND worker = nullptr;
-            while (!view && (worker = FindWindowExW(nullptr, worker, L"WorkerW", nullptr)))
-                view = FindWindowExW(worker, nullptr, L"SHELLDLL_DefView", nullptr);
-        }
-        if (view)
-            PostMessageW(view, WM_COMMAND, 0x7103, 0);
         return true;
     }
     static INT_PTR CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -98,7 +76,9 @@ struct Dialog {
             }
         } else if (m == WM_INITDIALOG)
             panel.decorate(h, parentStyle < 0 ? cfg.appearance : parentStyle);
-        if (panel.handle(m, w, l))
+        bool switching =
+            id == 101 && m == WM_COMMAND && HIWORD(w) == BN_CLICKED && panel.changingPage(LOWORD(w));
+        if (!switching && panel.handle(m, w, l))
             return TRUE;
         auto send = [&](int k, UINT msg, WPARAM a = 0, LPARAM b = 0) {
             return SendDlgItemMessageW(h, k, msg, a, b);
@@ -124,7 +104,6 @@ struct Dialog {
         };
         auto sliders = [&](bool reset) {
             CheckDlgButton(h, 35, reset || cfg.adaptive);
-            EnableWindow(GetDlgItem(h, 20), !IsDlgButtonChecked(h, 35));
             for (int i = 0; i < 9; i++) {
                 send(20 + i, TBM_SETRANGE, TRUE, MAKELONG(lo[i], hi[i]));
                 send(20 + i, TBM_CLEARTICS, FALSE);
@@ -137,11 +116,9 @@ struct Dialog {
             int i = GetDlgCtrlID(HWND(l)) - 20;
             if (i < 0 || i > 8)
                 return FALSE;
-            if (LOWORD(w) == TB_THUMBPOSITION) {
-                int v = int(send(20 + i, TBM_GETPOS));
-                if (abs(v - anchors[i]) <= (hi[i] - lo[i]) / 30)
-                    send(20 + i, TBM_SETPOS, TRUE, anchors[i]);
-            }
+            if (i == 0 && LOWORD(w) != TB_ENDTRACK && IsDlgButtonChecked(h, 35))
+                CheckDlgButton(h, 35, BST_UNCHECKED);
+            InvalidateRect(HWND(l), nullptr, FALSE);
             readout(i);
             return TRUE;
         }
@@ -166,6 +143,117 @@ struct Dialog {
             catalog.draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l), panel.theme());
             return TRUE;
         }
+        auto controls = [&] {
+            vector<int> values{panel.appearance(), selected(10), selected(12), selected(13), selected(14)};
+            for (int k : {11, 30, 31, 32, 34, 35, 36, 58})
+                values.push_back(IsDlgButtonChecked(h, k));
+            for (int k = 20; k <= 28; ++k)
+                values.push_back(int(send(k, TBM_GETPOS)));
+            return values;
+        };
+        auto loadControls = [&] {
+            auto combo = [&](int k, int i, vector<wstring> options) {
+                send(k, CB_RESETCONTENT);
+                for (auto& v : options)
+                    send(k, CB_ADDSTRING, 0, LPARAM(v.c_str()));
+                send(k, CB_SETCURSEL, i);
+            };
+            combo(10, int(cfg.mode), {L"仅在桌面显示", L"智能隐藏", L"始终显示"});
+            combo(13, cfg.side, {L"底部", L"顶部", L"左侧", L"右侧"});
+            combo(14, cfg.theme, {L"跟随系统", L"浅色", L"深色"});
+            auto list = monitors;
+            list[0] = L"主显示器";
+            list[1] = L"全部显示器";
+            int monitor = 0;
+            for (int i = 1; i < int(monitors.size()); i++)
+                if (monitors[i] == cfg.monitor)
+                    monitor = i;
+            combo(12, monitor, list);
+            draft = cfg.pins;
+            excluded = cfg.excluded;
+            panel.setPins(draft.size());
+            sliders(false);
+            CheckDlgButton(h, 34, cfg.names);
+            CheckDlgButton(h, 58, cfg.trashHint);
+            CheckDlgButton(h, 36, integration::desktopBinHidden());
+            CheckDlgButton(h, 11, cfg.edge);
+            EnableWindow(GetDlgItem(h, 11), cfg.mode == Mode::Intelligent);
+            CheckDlgButton(h, 30, cfg.motion);
+            CheckDlgButton(h, 31, cfg.eco);
+            CheckDlgButton(h, 32, startup());
+            savedControls = controls();
+        };
+        auto saveControls = [&] {
+            bool hide = IsDlgButtonChecked(h, 36), oldHide = integration::desktopBinHidden();
+            if (hide && !integration::ensureBin(draft)) {
+                MessageBoxW(h, L"固定项已满。请先取消固定一个项目，再隐藏桌面回收站。", L"设置未保存",
+                            MB_ICONWARNING);
+                return false;
+            }
+            panel.setPins(draft.size());
+            layoutChanged = cfg.side != selected(13) || cfg.monitor != monitors.at(selected(12)) ||
+                            cfg.adaptive != bool(IsDlgButtonChecked(h, 35)) ||
+                            cfg.eco != bool(IsDlgButtonChecked(h, 31)) || cfg.excluded != excluded ||
+                            draft != cfg.pins;
+            for (int i : {0, 1, 3, 6, 8})
+                layoutChanged |= cfg.*fields[i] != int(send(20 + i, TBM_GETPOS));
+            Config next = cfg;
+            for (int i = 0; i < 9; i++)
+                next.*fields[i] = int(send(20 + i, TBM_GETPOS));
+            next.names = IsDlgButtonChecked(h, 34);
+            next.trashHint = IsDlgButtonChecked(h, 58);
+            next.adaptive = IsDlgButtonChecked(h, 35);
+            next.pins = draft;
+            next.excluded = excluded;
+            next.mode = Mode(selected(10));
+            next.monitor = monitors.at(selected(12));
+            next.side = selected(13);
+            next.theme = selected(14);
+            next.appearance = panel.appearance();
+            next.edge = IsDlgButtonChecked(h, 11);
+            next.motion = IsDlgButtonChecked(h, 30);
+            next.eco = IsDlgButtonChecked(h, 31);
+            if (!next.save()) {
+                MessageBoxW(h, L"无法写入 PrismDock.ini。请检查文件夹的写入权限，再次点击保存。",
+                            L"设置未保存", MB_ICONWARNING);
+                return false;
+            }
+            bool enable = IsDlgButtonChecked(h, 32);
+            if (hide != oldHide && !integration::setDesktopBinHidden(hide)) {
+                cfg.save();
+                panel.note(L"无法更改桌面回收站");
+                return false;
+            }
+            if (enable != startup() && !startup(true, enable)) {
+                if (hide != oldHide)
+                    integration::setDesktopBinHidden(oldHide);
+                cfg.save();
+                panel.note(L"无法更改开机启动设置");
+                return false;
+            }
+            cfg = std::move(next);
+            savedControls = controls();
+            return true;
+        };
+        if (switching) {
+            if (controls() != savedControls || draft != cfg.pins || excluded != cfg.excluded) {
+                int choice =
+                    MessageBoxW(h, L"切换前保存更改吗？\n选择“否”会放弃本次修改，选择“取消”留在当前页。",
+                                L"有尚未保存的设置", MB_YESNOCANCEL | MB_ICONQUESTION);
+                if (choice == IDYES) {
+                    if (!saveControls())
+                        return TRUE;
+                    if (auto owner = GetWindow(h, GW_OWNER))
+                        SendMessageW(owner, applied, layoutChanged, 0);
+                } else if (choice == IDNO) {
+                    panel.applyStyle(savedControls.front());
+                    loadControls();
+                } else
+                    return TRUE;
+                panel.note(L"");
+            }
+            return panel.handle(m, w, l);
+        }
         if (m == WM_INITDIALOG) {
             if (GetDlgItem(h, 55)) {
                 send(55, LB_SETHORIZONTALEXTENT, 4000);
@@ -177,35 +265,7 @@ struct Dialog {
                 SetDlgItemTextW(h, 40, pin.name.c_str());
                 SetDlgItemTextW(h, 41, pin.icon.c_str());
             } else {
-                auto combo = [&](int k, int i, vector<wstring> options) {
-                    for (auto& v : options)
-                        send(k, CB_ADDSTRING, 0, LPARAM(v.c_str()));
-                    send(k, CB_SETCURSEL, i);
-                };
-                combo(10, int(cfg.mode), {L"仅在桌面显示", L"智能隐藏", L"始终显示"});
-                combo(13, cfg.side, {L"底部", L"顶部", L"左侧", L"右侧"});
-                combo(14, cfg.theme, {L"跟随系统", L"浅色", L"深色"});
-                auto list = monitors;
-                list[0] = L"主显示器";
-                list[1] = L"全部显示器";
-                int monitor = 0;
-                for (int i = 1; i < int(monitors.size()); i++)
-                    if (monitors[i] == cfg.monitor)
-                        monitor = i;
-                combo(12, monitor, list);
-                draft = cfg.pins;
-                excluded = cfg.excluded;
-                panel.setPins(draft.size());
-                sliders(false);
-                CheckDlgButton(h, 34, cfg.names);
-                CheckDlgButton(h, 58, cfg.trashHint);
-                CheckDlgButton(h, 36, desktopBin());
-                CheckDlgButton(h, 11, cfg.edge);
-                EnableWindow(GetDlgItem(h, 11), cfg.mode == Mode::Intelligent);
-                CheckDlgButton(h, 30, cfg.motion);
-                CheckDlgButton(h, 31, cfg.eco);
-                CheckDlgButton(h, 32, startup());
-                panel.note(status);
+                loadControls();
             }
             return TRUE;
         }
@@ -218,10 +278,8 @@ struct Dialog {
             catalog.filter(h);
         if (k == 50 && HIWORD(w) == LBN_SELCHANGE)
             catalog.sync(h);
-        if (k == 35) {
-            EnableWindow(GetDlgItem(h, 20), !IsDlgButtonChecked(h, 35));
+        if (k == 35)
             readout(0);
-        }
         if (k == 39) {
             sliders(true);
             for (int id : {10, 12, 13, 14})
@@ -281,8 +339,10 @@ struct Dialog {
             panel.setPins(draft.size());
             panel.note(L"保存后恢复默认固定项");
         }
-        if (k == 10 || k == 39)
+        if (k == 10 || k == 39) {
             EnableWindow(GetDlgItem(h, 11), selected(10) == 1);
+            InvalidateRect(GetDlgItem(h, 110), nullptr, FALSE);
+        }
         if (k == 42) {
             auto s = choose(h, false, true);
             if (!s.empty())
@@ -309,41 +369,8 @@ struct Dialog {
                 GetDlgItemTextW(h, 41, text, 4096);
                 pin.icon = text;
             } else {
-                bool hide = IsDlgButtonChecked(h, 36);
-                if (hide != desktopBin() && !desktopBin(true, hide)) {
-                    panel.note(L"无法更改桌面回收站");
+                if (!saveControls())
                     return TRUE;
-                }
-                bool enable = IsDlgButtonChecked(h, 32);
-                if (enable != startup() && !startup(true, enable)) {
-                    panel.note(L"无法更改开机启动设置");
-                    return TRUE;
-                }
-                layoutChanged =
-                    cfg.side != selected(13) || cfg.monitor != monitors.at(selected(12)) ||
-                    cfg.adaptive != bool(IsDlgButtonChecked(h, 35)) ||
-                    cfg.eco != bool(IsDlgButtonChecked(h, 31)) || cfg.excluded != excluded ||
-                    !std::equal(draft.begin(), draft.end(), cfg.pins.begin(), cfg.pins.end(),
-                                [](auto& a, auto& b) {
-                                    return a.path == b.path && a.icon == b.icon && a.name == b.name;
-                                });
-                for (int i : {0, 1, 3, 6, 8})
-                    layoutChanged |= cfg.*fields[i] != int(send(20 + i, TBM_GETPOS));
-                for (int i = 0; i < 9; i++)
-                    cfg.*fields[i] = int(send(20 + i, TBM_GETPOS));
-                cfg.names = IsDlgButtonChecked(h, 34);
-                cfg.trashHint = IsDlgButtonChecked(h, 58);
-                cfg.adaptive = IsDlgButtonChecked(h, 35);
-                cfg.pins = std::move(draft);
-                cfg.excluded = std::move(excluded);
-                cfg.mode = Mode(selected(10));
-                cfg.monitor = monitors.at(selected(12));
-                cfg.side = selected(13);
-                cfg.theme = selected(14);
-                cfg.appearance = panel.appearance();
-                cfg.edge = IsDlgButtonChecked(h, 11);
-                cfg.motion = IsDlgButtonChecked(h, 30);
-                cfg.eco = IsDlgButtonChecked(h, 31);
             }
             finish(h, IDOK);
         }

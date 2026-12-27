@@ -12,7 +12,7 @@ struct LabelSurface {
             DeleteObject(bitmap);
     }
     void drawLabel(HWND& label, HWND owner, const Layout& l, const Sprite& icon, const wstring& text,
-                   bool dark, int axis) {
+                   bool dark, int axis, bool trash = false) {
         if (!label)
             label = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT,
@@ -27,8 +27,9 @@ struct LabelSurface {
         if (!reuse) {
             SetWindowTextW(label, text.c_str());
 
-            auto font = CreateFontW(-px(14), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
-                                    ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
+            auto font =
+                CreateFontW(-px(trash ? 16 : 14), 0, 0, 0, trash ? FW_BOLD : FW_MEDIUM, 0, 0, 0,
+                            DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
             auto oldFont = SelectObject(dc, font);
             SIZE extent{};
             vector<wstring> lines;
@@ -39,7 +40,7 @@ struct LabelSurface {
                                       nullptr, &extent);
                 size_t end = start + std::max(1, fit);
                 auto newline = text.find(L'\n', start);
-                if (lines.size() == 2)
+                if (lines.size() == 2 || (start && text[start - 1] == L'\n'))
                     end = text.size();
                 else if (newline <= end)
                     end = newline;
@@ -75,8 +76,9 @@ struct LabelSurface {
                 int y0 = (h - content) / 2;
                 for (auto& line : lines) {
                     RECT caption{shadow + padding, y0, w - shadow - padding, y0 + row};
+                    auto ellipsis = line.find(L'\\') == wstring::npos ? DT_END_ELLIPSIS : DT_PATH_ELLIPSIS;
                     DrawTextW(dc, line.c_str(), -1, &caption,
-                              DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+                              DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX | ellipsis);
                     y0 += row;
                 }
                 GdiFlush();
@@ -139,7 +141,13 @@ struct LabelSurface {
                     float fill = cover * (.93f + .07f * ink);
                     DWORD a = DWORD(.5f + 255 * (fill + shade * (1 - cover)));
                     DWORD value = DWORD(.5f + fill * std::lerp(panel, dark ? 251.f : 27.f, ink));
-                    data[y * w + x] = (a << 24) | value * 0x010101;
+                    if (trash) {
+                        auto channel = [&](float base) {
+                            return DWORD(.5f + fill * std::lerp(base + rim * 38.f, 255.f, ink));
+                        };
+                        data[y * w + x] = (a << 24) | (channel(186) << 16) | (channel(36) << 8) | channel(46);
+                    } else
+                        data[y * w + x] = (a << 24) | value * 0x010101;
                 }
             SIZE size{w, h};
             BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};

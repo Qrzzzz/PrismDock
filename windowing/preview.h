@@ -4,7 +4,11 @@
 #include "windowing/surface.h"
 class Preview {
     HWND h = nullptr;
-    vector<HWND> items;
+    struct Item {
+        HWND handle;
+        integration::Caption caption;
+    };
+    vector<Item> items;
     vector<HTHUMBNAIL> thumbs;
     surface::Palette colors{};
     HTHEME theme{};
@@ -22,7 +26,7 @@ class Preview {
     void choose(int i) {
         if (i < 0 || i >= int(items.size()))
             return;
-        auto target = items[i];
+        auto target = items[i].handle;
         close();
         if (IsWindow(target))
             integration::activate(target);
@@ -51,10 +55,16 @@ class Preview {
             int line = on ? std::max(1, u / 7) : 1;
             InflateRect(&tile, -line, -line);
             p.fill(tile, on ? colors.highlight : colors.paper, u - line);
-            RECT title{tile.left + u, tile.bottom - 3 * u, tile.right - u, tile.bottom - u / 2};
-            wchar_t name[256]{};
-            GetWindowTextW(items[i], name, 256);
-            p.text(title, name, font, on ? colors.accent : colors.text, DT_CENTER);
+            auto& caption = items[i].caption;
+            int bottom = tile.bottom - u / 2;
+            if (!caption.detail.empty() && height > 8 * u) {
+                RECT detail{tile.left + u, bottom - 2 * u, tile.right - u, bottom};
+                p.text(detail, caption.detail.c_str(), detailFont, colors.muted,
+                       DT_CENTER | DT_PATH_ELLIPSIS);
+                bottom = detail.top;
+            }
+            RECT title{tile.left + u, bottom - 2 * u, tile.right - u, bottom};
+            p.text(title, caption.name.c_str(), font, on ? colors.accent : colors.text, DT_CENTER);
         }
         if (buffer) {
             if (!colors.acrylic)
@@ -64,7 +74,7 @@ class Preview {
         EndPaint(window, &ps);
     }
     int unit = 10;
-    HFONT font{};
+    HFONT font{}, detailFont{};
     int cell = 220, height = 155, cols = 1, hover = -1;
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (m == WM_NCCREATE)
@@ -134,14 +144,16 @@ class Preview {
             CloseThemeData(theme);
         theme = nullptr;
         DeleteObject(font);
+        DeleteObject(detailFont);
+        items.clear();
         BufferedPaintUnInit();
         PostMessageW(watch::hub, RECHECK, 0, 0);
     }
     ~Preview() { close(); }
-    void open(vector<HWND> handles, RECT work, RECT dock, int side, float dpi, bool night) {
+    void open(const vector<integration::Window>& windows, RECT work, RECT dock, int side, float dpi,
+              bool night) {
         close();
-        items = std::move(handles);
-        if (items.empty())
+        if (windows.empty())
             return;
         WNDCLASSW wc{};
         wc.hInstance = GetModuleHandleW(nullptr);
@@ -149,9 +161,14 @@ class Preview {
         wc.lpszClassName = L"PrismPreview";
         wc.hCursor = LoadCursorW(nullptr, IDC_HAND);
         RegisterClassW(&wc);
+        bool details = false;
+        for (auto& w : windows) {
+            items.push_back({w.h, integration::windowCaption(w)});
+            details |= !items.back().caption.detail.empty();
+        }
         int n = int(items.size());
-        cell = std::min(int(212 * dpi), int(work.right - work.left));
-        height = int(150 * dpi);
+        cell = std::min(int((details ? 248 : 212) * dpi), int(work.right - work.left));
+        height = int((details ? 170 : 150) * dpi);
         int width = work.right - work.left, limit = work.bottom - work.top;
         cols = std::min(n, std::max(1, width / cell));
         int rows = (n + cols - 1) / cols;
@@ -165,12 +182,16 @@ class Preview {
         y = std::clamp(y, int(work.top), std::max(int(work.top), int(work.bottom) - hgt));
         h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, wc.lpszClassName, L"窗口预览", WS_POPUP, x, y,
                             w, hgt, nullptr, nullptr, wc.hInstance, this);
-        if (!h)
+        if (!h) {
+            items.clear();
             return;
+        }
         hover = -1;
         unit = std::max(6, int(10 * dpi));
         font = CreateFontW(-int(13 * dpi), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
                            CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
+        detailFont = CreateFontW(-int(12 * dpi), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                                 CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
         BufferedPaintInit();
         int choice = night ? 3 : 2;
         colors = surface::palette(choice, surface::setBackdrop(h, choice));
@@ -179,16 +200,19 @@ class Preview {
         DwmSetWindowAttribute(h, 33, &round, sizeof round);
         for (int i = 0; i < n; i++) {
             HTHUMBNAIL thumb;
-            if (FAILED(DwmRegisterThumbnail(h, items[i], &thumb)))
+            if (FAILED(DwmRegisterThumbnail(h, items[i].handle, &thumb)))
                 continue;
             thumbs.push_back(thumb);
             SIZE sz{};
             if (FAILED(DwmQueryThumbnailSourceSize(thumb, &sz)) || sz.cx < 1 || sz.cy < 1 ||
                 height <= 6 * unit)
                 continue;
-            float scale = std::min(float(cell - 3 * unit) / sz.cx, float(height - 6 * unit) / sz.cy);
+            int footer = items[i].caption.detail.empty() ? 4 * unit : 6 * unit;
+            if (height <= footer + 2 * unit)
+                continue;
+            float scale = std::min(float(cell - 3 * unit) / sz.cx, float(height - footer - 2 * unit) / sz.cy);
             int a = int(sz.cx * scale), b = int(sz.cy * scale), left = (i % cols) * cell + (cell - a) / 2,
-                top = (i / cols) * height + (height - 4 * unit - b) / 2;
+                top = (i / cols) * height + (height - footer - b) / 2;
             DWM_THUMBNAIL_PROPERTIES p{};
             p.dwFlags = DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY;
             p.fVisible = TRUE;

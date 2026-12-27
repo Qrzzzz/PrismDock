@@ -21,6 +21,8 @@
 1. 通过 HMONITOR 匹配 DXGI 输出及对应适配器。D3D11 创建 BGRA 设备，交换链的预乘 Alpha 图像提交至 DirectComposition。WIC 将 HICON 转为预乘 BGRA，D3D11 缓存纹理并绘制图标和状态点。
 2. 启动捕获前要求 [WDA_EXCLUDEFROMCAPTURE](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity) 设置成功。该属性依赖 DWM 和捕获路径，不能单靠 API 成功判定排除有效。使用 LiveTest 复核输出。
 3. 可见时由工作线程阻塞等待 [DXGI Desktop Duplication](https://learn.microsoft.com/windows/win32/direct3ddxgi/desktop-dup-api)。跳过包括首次获取在内的[纯指针帧](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/ns-dxgi1_2-dxgi_outdupl_frame_info)。第一张实际桌面帧初始化整个程序坞表面。后续仅把与玻璃和磨砂采样范围相交的脏矩形、移动目标对应的行复制到 staging 纹理，按原始行字节计算 64 位指纹。仅保留行指纹和 GPU 纹理，避免常驻另一份 CPU 图像。指纹存在理论碰撞可能。FP16 输出根据 SDR 白电平转换，合并两次绘制之间的更新区域。节能模式将背景采样节奏限制在约 30 Hz，交互动画仍按显示器刷新率调度。捕获与渲染共享 D3D11 设备，启用 ID3D11Multithread 保护，更新纹理和提交绘制时互斥。截图模式暂停复制并临时解除捕获排除。
+
+系统截图工具可能在窗口获得焦点之前完成取帧。Dock 可见时安装 WH_KEYBOARD_LL，识别 Win + Shift + S 和 Print Screen 后只投递消息，继续传递键盘事件。UI 线程先暂停复制，再解除显示排除。选区不参与普通全屏与遮挡判定，隐藏的 Dock 保持隐藏。退出选区后按当前前台重新判定可见性，恢复采样前等待旧复制线程退出。快捷键没有打开选区时在 1.5 秒后复核。手动截图模式仍独立计时。
 4. `shaders/glass.hlsl` 从圆角矩形的有符号距离估算法线，以边缘距离衰减折射偏移，按通道改变采样位置产生色散。螺旋采样控制磨砂，鼠标方向影响高光，距离控制内阴影、轮廓抗锯齿和外部阴影。实际启用需收到桌面帧。
 5. 开始隐藏时停止捕获，退出动画复用最后纹理。完全隐藏后停止绘制，延迟释放图形设备。[桌面复制接口失效](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgioutputduplication-acquirenextframe)时清除旧帧、保留交换链和图标纹理，重新建立捕获。设备丢失时重建渲染器。捕获被拒绝时仅在可见期间隔五秒重试。旋转输出暂走降级路径。WS_EX_NOREDIRECTIONBITMAP 合成失败时改用 GDI。
 

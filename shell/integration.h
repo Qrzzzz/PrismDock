@@ -3,6 +3,9 @@
 #include <functional>
 #include <condition_variable>
 namespace integration {
+bool desktopBinHidden();
+bool setDesktopBinHidden(bool hidden);
+bool ensureBin(vector<Pin>& pins);
 struct Asset {
     HICON image{};
     wstring target, id, path;
@@ -17,22 +20,31 @@ struct Window {
     HWND h;
     wstring exe, id;
     bool tray = false;
+    wstring folder, location;
 };
-vector<Window> windows(bool needIds);
+vector<Window> windows(bool needIds, bool folders = true);
 wstring fileTarget(const wstring&);
-wstring explorerPath(HWND);
+bool samePath(std::wstring_view a, std::wstring_view b);
+struct Caption {
+    wstring name, detail;
+};
+Caption windowCaption(const Window& window);
 bool clientMatch(const wstring& path, const wstring& exe);
 bool matches(const Window&, const Pin&, const Icon&);
 void activate(HWND);
 void launch(HWND, const wstring&);
 void recycle(HWND, const vector<wstring>&);
 bool binFull();
-wstring title(const Pin&);
+wstring title(const Pin&, bool menu = false);
 struct Loader {
     HWND notify{};
     std::thread thread;
     std::mutex lock;
     std::condition_variable cv;
+    bool scanPending = false, scanIds = false, scanReady = false;
+    vector<Window> tasks;
+    void requestScan(bool ids);
+    vector<Window> takeScan();
     vector<Pin> pending;
     vector<Icon> result;
     wstring dragPath;

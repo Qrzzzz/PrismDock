@@ -4,7 +4,7 @@
 
 struct Pin {
     wstring path, name, icon;
-    HWND window{};
+    bool operator==(const Pin&) const = default;
 };
 inline const wstring bin = L"shell:RecycleBinFolder", apps = L"shell:AppsFolder\\";
 struct Config {

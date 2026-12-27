@@ -20,13 +20,13 @@ void Panel::create(HWND h, int choice) {
              {General, 111, Label, 228, 177, 190, 34, L"显示器"},
              {General, 12, Selector, 510, 177, 256, 34, L"显示器"},
              {General, 30, Toggle, 228, 246, 538, 36, L"交互动画"},
-             {General, 31, Toggle, 228, 297, 538, 36, L"节能模式（背景限至 30 帧 / 秒）"},
+             {General, 31, Toggle, 228, 297, 538, 36, L"节能模式"},
              {General, 34, Toggle, 228, 348, 538, 36, L"悬停时显示项目名称"},
              {General, 32, Toggle, 228, 420, 538, 36, L"开机时启动 PrismDock"},
 
              {Layout, 112, Label, 228, 81, 190, 34, L"停靠位置"},
              {Layout, 13, Selector, 540, 81, 226, 34, L"停靠位置"},
-             {Layout, 35, Toggle, 228, 137, 538, 36, L"根据屏幕和项目数量自动适配图标大小"},
+             {Layout, 35, Toggle, 228, 137, 538, 36, L"自动适配图标大小"},
 
              {Appearance, 113, Label, 228, 72, 180, 25, L"设置窗口"},
              {Appearance, 90, Choice, 228, 105, 127, 51, L"浅色实色"},
@@ -192,13 +192,31 @@ void Panel::layout() {
                      it.kind == Selector ? px(250) : a.bottom - a.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
+bool Panel::motionEnabled() const {
+    return !reduceMotion && (auxiliary || IsDlgButtonChecked(window, 30));
+}
+void Panel::shiftPage(int offset) {
+    pageShift = offset;
+    auto batch = BeginDeferWindowPos(16);
+    for (auto& it : items)
+        if (it.page == page)
+            batch = DeferWindowPos(batch, it.handle, nullptr, px(it.x) + offset, px(it.y), 0, 0,
+                                   SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if (batch)
+        EndDeferWindowPos(batch);
+}
 void Panel::switchPage(Page next) {
+    direction = next == page || !motionEnabled() ? 0 : next > page ? 1 : -1;
+    transitionStart = seconds();
     page = next;
+    if (direction)
+        startMotion();
+    shiftPage(direction * px(11));
     for (auto& item : items) {
         bool show = (item.page == All || item.page == page);
         if (item.id == 39 && (page == Apps || page == About))
             show = false;
-        if (item.kind == Nav)
+        if (item.kind == Nav && !direction)
             item.mark = item.id == 80 + page;
         ShowWindow(item.handle, show ? SW_SHOWNA : SW_HIDE);
     }
@@ -246,8 +264,8 @@ void Panel::change(int id) {
         if (update && update->latest && *update->latest > parseVersion(version).value()) {
             auto prompt = L"下载并安装 PrismDock v" + formatVersion(*update->latest) +
                           L"？下载完成后程序会重启，届时未保存的设置会丢失。";
-            if (MessageBoxW(window, prompt.c_str(), L"确认更新", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) ==
-                IDYES) {
+            if (MessageBoxW(window, prompt.c_str(), L"确认更新",
+                            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
                 if (installUpdate(GetWindow(window, GW_OWNER), *update->latest))
                     SetDlgItemTextW(window, 118, L"下载校验完成后会重启。更新失败时会显示原因，可重试。");
                 else

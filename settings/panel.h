@@ -22,7 +22,9 @@ class Panel {
     };
     HWND window{};
     Page page = General;
-    int style{}, dpi{};
+    int style{}, dpi{}, grabOffset{}, pageShift{};
+    double transitionStart{};
+    int direction{};
     double scale{}, lastTick{};
     Palette colors{};
     wstring status;
@@ -37,8 +39,10 @@ class Panel {
     void layout();
     void freeFonts();
     void switchPage(Page next);
-    void applyStyle(int next);
+    bool motionEnabled() const;
+    void startMotion();
     void animate();
+    void shiftPage(int offset);
     void draw(Paint& p);
     void drawItem(Paint& p, Item& item);
     void paint(HWND h, Item* item, HDC target = nullptr);
@@ -53,6 +57,8 @@ class Panel {
     bool handle(UINT message, WPARAM w, LPARAM l);
     const Palette& theme() const { return colors; }
     int appearance() const { return style; }
+    bool changingPage(int id) const { return id >= 80 && id <= 84 && id != 80 + page; }
+    void applyStyle(int next);
     void setPins(size_t count);
     void note(const wstring& text);
 };

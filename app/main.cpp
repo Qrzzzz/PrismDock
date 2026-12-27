@@ -32,7 +32,35 @@ class App {
     static constexpr UINT EDGE_MOVE = WM_APP + 9;
     inline static HWND edgeHub{};
     inline static bool edgePending = false;
-    HHOOK edgeHook{};
+    HHOOK edgeHook{}, snipHook{};
+    static constexpr UINT SNIP = WM_APP + 12;
+    bool overlaySeen = false;
+    // Only notify the UI thread. Never claim a shortcut or wait for a GPU frame in the hook.
+    static LRESULT CALLBACK screenshotKey(int code, WPARAM w, LPARAM l) {
+        if (code == HC_ACTION && (w == WM_KEYDOWN || w == WM_SYSKEYDOWN)) {
+            auto key = reinterpret_cast<KBDLLHOOKSTRUCT*>(l)->vkCode;
+            if (key == VK_SNAPSHOT || (key == 'S' && (GetAsyncKeyState(VK_SHIFT) & 0x8000) &&
+                                       ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000)))
+                PostMessageW(watch::hub, SNIP, 0, 0);
+        }
+        return CallNextHookEx(nullptr, code, w, l);
+    }
+    void monitorSnip(bool enabled) {
+        if (enabled && !snipHook)
+            snipHook = SetWindowsHookExW(WH_KEYBOARD_LL, screenshotKey, GetModuleHandleW(nullptr), 0);
+        else if (!enabled && snipHook) {
+            UnhookWindowsHookEx(snipHook);
+            snipHook = nullptr;
+        }
+    }
+    void beginSnip() {
+        if (!active() || locked || model.snipping)
+            return;
+        model.snipping = true;
+        for (auto& d : docks)
+            d->freezeForSnip();
+        SetTimer(h, 12, 1500, nullptr);
+    }
     inline static POINT edgePoint{};
     // WH_MOUSE_LL executes on this process's message thread. Never block input or inspect clicks.
     static LRESULT CALLBACK pointerEvent(int code, WPARAM w, LPARAM l) {
@@ -62,6 +90,7 @@ class App {
     vector<std::unique_ptr<Dock>> docks;
     vector<HMONITOR> monitors;
     Loader loader;
+    vector<Window> lastTasks;
     HWND h{};
     NOTIFYICONDATAW tray{};
     UINT restart = RegisterWindowMessageW(L"TaskbarCreated");
@@ -96,10 +125,10 @@ class App {
         if (!c.save())
             MessageBoxW(h, L"保存失败。请将便携程序放在当前用户可写的文件夹。", L"Prism Dock", MB_ICONERROR);
     }
-    void rebuild() {
+    void rebuild(bool applyingSettings = false) {
         logEvent(L"rebuild");
         // Settings are modeless. A session change must still release or restore the surfaces.
-        if (model.modal && !(preferences && (locked || docks.empty()))) {
+        if (!applyingSettings && model.modal && !(preferences && (locked || docks.empty()))) {
             pendingReset = true;
             return;
         }
@@ -113,8 +142,10 @@ class App {
         model.items = c.pins;
         model.running.clear();
         model.icons.clear();
+        lastTasks.clear();
         if (locked) {
             monitorEdge(false);
+            monitorSnip(false);
             return;
         }
         refreshRecent(true);
@@ -138,18 +169,16 @@ class App {
         if (docks.empty() && primary)
             docks.push_back(std::make_unique<Dock>(model, primary));
         evaluate();
-        scan();
+        if (active() || c.recent)
+            loader.requestScan(model.needIds());
     }
-    void refreshRecent(bool force = false, const vector<Window>* tasks = nullptr) {
+    void refreshRecent(bool force = false) {
         if (locked)
             return;
         if (!force && (!c.recent || removing >= 0 || model.modal || model.preview.shown() ||
                        std::any_of(docks.begin(), docks.end(), [](auto& d) { return d->interacting(); })))
             return;
-        vector<Window> local;
-        if (!tasks && c.recent)
-            local = integration::windows(false);
-        auto next = model.recent.collect(c, model.icons, tasks ? *tasks : local);
+        auto next = model.recent.collect(c, model.icons, lastTasks);
         bool changed = !std::equal(next.begin(), next.end(), model.items.begin(), model.items.end(),
                                    [](auto& a, auto& b) { return a.path == b.path; });
         model.items = std::move(next);
@@ -160,23 +189,47 @@ class App {
         }
     }
     void scan() {
+        if (active())
+            loader.requestScan(model.needIds());
+    }
+    void applyScan() {
+        lastTasks = loader.takeScan();
+        if (locked) {
+            lastTasks.clear();
+            return;
+        }
+        if (model.snipping)
+            return;
+        refreshRecent();
         if (!active())
             return;
-        auto tasks = model.tasks();
-        refreshRecent(false, &tasks);
         auto old = std::move(model.running);
-        model.scan(tasks);
+        model.scan(lastTasks);
         if (old != model.running)
             for (auto& d : docks)
                 if (d->displayed())
                     d->schedule();
     }
-    void evaluate() {
+    void evaluate(bool snipTimeout = false) {
         if (waitingIcons)
             return;
+        if (active() && watch::snippingOverlay(GetForegroundWindow())) {
+            beginSnip();
+            overlaySeen = true;
+            return;
+        }
+        if (model.snipping && !overlaySeen && !snipTimeout)
+            return;
+        bool resume = std::exchange(model.snipping, false);
+        overlaySeen = false;
         bool was = active();
-        for (auto& d : docks)
-            d->evaluate();
+        for (auto& d : docks) {
+            if (resume)
+                d->sharingChanged();
+            else
+                d->evaluate();
+        }
+        monitorSnip(active() && !locked);
         monitorEdge(!locked && c.mode == Mode::Intelligent && c.edge &&
                     std::any_of(docks.begin(), docks.end(),
                                 [](auto& d) { return !d->displayed() || d->edgeActive(); }));
@@ -212,8 +265,7 @@ class App {
             if (pin.path.empty() || c.pins.size() >= 256)
                 continue;
             if (std::none_of(c.pins.begin(), c.pins.end(),
-                             [&](auto& p) { return !_wcsicmp(p.path.c_str(), pin.path.c_str()); })) {
-                pin.window = nullptr;
+                             [&](auto& p) { return samePath(p.path, pin.path); })) {
                 c.pins.insert(c.pins.begin() + position++, std::move(pin));
                 change = true;
             }
@@ -224,10 +276,17 @@ class App {
     void move(int i, int j) {
         if (removing >= 0)
             return;
-        if (i == j || i < 0 || i >= int(c.pins.size()))
+        if (i < 0 || i >= int(model.items.size()))
+            return;
+        if (i >= int(c.pins.size())) {
+            if (j >= 0)
+                add({model.items[i]}, j);
+            return;
+        }
+        if (i == j)
             return;
         if (j < 0) {
-            if (c.pins.size() == 1)
+            if (c.pins.size() == 1 || (c.pins[i].path == bin && integration::desktopBinHidden()))
                 return;
             if (model.animate() && active()) {
                 removing = i;
@@ -264,8 +323,6 @@ class App {
                 GetMonitorInfoW(m, &mi);
                 dialog.monitors.emplace_back(mi.szDevice);
             }
-            if (!docks.empty())
-                dialog.status = docks.front()->status();
             logEvent(L"settings open");
             if (!dialog.show(h))
                 preferences.reset();
@@ -277,7 +334,7 @@ class App {
             c.excluded.push_back(model.items[index].path);
             save();
             refreshRecent(true);
-            model.scan();
+            model.scan(lastTasks);
             return;
         }
         if (id == PinRecent && index >= int(c.pins.size()) && index < int(model.items.size())) {
@@ -306,12 +363,12 @@ class App {
             add(dialog.selectedPins);
         if (id == Bin)
             add({Pin{bin, L"回收站"}});
-        if (index >= int(c.pins.size()) && index < int(model.items.size()) && id == Open) {
-            model.scan();
-            if (model.running[index].empty())
+        if (index >= 0 && index < int(model.items.size()) && id == Open) {
+            auto targets = model.targets(index);
+            if (targets.empty())
                 launch(h, model.items[index].path);
             else
-                activate(model.running[index][0]);
+                activate(targets.front().h);
             return;
         }
         if (index < 0 || index >= int(c.pins.size()))
@@ -330,16 +387,9 @@ class App {
             SHEmptyRecycleBinW(h, nullptr, 0);
         if (id == NewInstance)
             launch(h, p.path);
-        if (id >= Open && id <= Close && id != NewInstance) {
-            model.scan();
-            auto handles = model.running[index];
-            if (id == Open) {
-                if (handles.empty())
-                    launch(h, p.path);
-                else
-                    activate(handles.front());
-            }
-            for (auto win : handles) {
+        if (id >= Minimize && id <= Close) {
+            for (auto& target : model.targets(index)) {
+                HWND win = target.h;
                 if (id == Minimize)
                     ShowWindowAsync(win, SW_MINIMIZE);
                 if (id == Restore)
@@ -361,17 +411,36 @@ class App {
         model.modal = true;
         logEvent(L"menu requested");
         auto m = CreatePopupMenu();
-        auto row = [&](int id, const wchar_t* name, UINT style = 0) {
-            AppendMenuW(m, MF_STRING | style, id, name);
+        auto row = [&](UINT_PTR id, wstring label, UINT style = 0, HMENU parent = nullptr) {
+            for (size_t offset = 0; (offset = label.find(L'&', offset)) != wstring::npos; offset += 2)
+                label.insert(offset, 1, L'&');
+            AppendMenuW(parent ? parent : m, MF_STRING | style, id, label.c_str());
         };
         auto sep = [&] { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); };
+        constexpr int chooseWindow = 1000;
+        vector<Window> choices;
+        if (index >= 0 && index < int(model.items.size())) {
+            choices = model.targets(index);
+            auto name = title(model.items[index], true);
+            if (choices.size() > 1) {
+                auto submenu = CreatePopupMenu();
+                for (size_t i = 0; i < choices.size(); ++i) {
+                    auto caption = windowCaption(choices[i]);
+                    if (!caption.detail.empty())
+                        caption.name += L"  ·  " + caption.detail;
+                    row(chooseWindow + i, caption.name, 0, submenu);
+                }
+                row(UINT_PTR(submenu), name, MF_POPUP);
+            } else {
+                row(Open, name);
+                SetMenuDefaultItem(m, Open, FALSE);
+            }
+        }
         if (index >= 0 && index < int(c.pins.size())) {
             auto& pin = c.pins[index];
-            row(Open, title(pin).c_str());
-            SetMenuDefaultItem(m, Open, FALSE);
             if (pin.path == bin)
                 row(Empty, L"清空回收站…", loader.binState == 1 ? 0 : MF_GRAYED);
-            else if (index < int(model.running.size()) && !model.running[index].empty()) {
+            else if (!choices.empty()) {
                 row(NewInstance, L"新建窗口");
                 row(Minimize, L"最小化所有窗口");
                 row(Restore, L"还原所有窗口");
@@ -379,11 +448,12 @@ class App {
             }
             sep();
             row(Edit, L"编辑名称和图标…");
-            row(Unpin, L"取消固定", c.pins.size() > 1 ? 0 : MF_GRAYED);
+            bool lockedBin = pin.path == bin && integration::desktopBinHidden();
+            row(Unpin, lockedBin ? L"显示桌面回收站后可取消固定" : L"取消固定",
+                c.pins.size() > 1 && !lockedBin ? 0 : MF_GRAYED);
             sep();
         }
         if (index >= int(c.pins.size()) && index < int(model.items.size())) {
-            row(Open, title(model.items[index]).c_str());
             row(PinRecent, L"固定到程序坞");
             row(ExcludeRecent, L"不在最近使用中显示");
             sep();
@@ -406,7 +476,13 @@ class App {
         int id = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, h, nullptr);
         DestroyMenu(m);
         PostMessageW(h, WM_NULL, 0, 0);
-        command(id, index);
+        if (id >= chooseWindow && id - chooseWindow < int(choices.size())) {
+            auto& choice = choices[id - chooseWindow];
+            for (auto& current : model.targets(index))
+                if (current.h == choice.h && samePath(current.folder, choice.folder))
+                    activate(current.h);
+        } else
+            command(id, index);
         done();
     }
     LRESULT handle(UINT m, WPARAM w, LPARAM l) {
@@ -416,6 +492,9 @@ class App {
             return 0;
         }
         switch (m) {
+        case SNIP:
+            beginSnip();
+            return 0;
         case WM_CLOSE:
             logEvent(L"close");
             PostQuitMessage(0);
@@ -424,9 +503,17 @@ class App {
             if (w)
                 PostQuitMessage(0);
             return 0;
+        case settings::Dialog::applied:
+            if (w || pendingReset)
+                rebuild(true);
+            else {
+                theme();
+                for (auto& d : docks)
+                    d->schedule();
+            }
+            return 0;
         case settings::Dialog::closed:
             if (w == IDOK) {
-                save();
                 pendingReset |= preferences->layoutChanged;
                 if (!pendingReset) {
                     theme();
@@ -485,11 +572,18 @@ class App {
                 queued = true;
                 SetTimer(h, 1, 40, nullptr);
             }
+            if (w == EVENT_OBJECT_NAMECHANGE && c.recent && !active())
+                SetTimer(h, 9, 160, nullptr);
             if (w != EVENT_OBJECT_LOCATIONCHANGE && active())
                 SetTimer(h, 4, 140, nullptr);
             return 0;
         case WM_TIMER:
             KillTimer(h, w);
+            if (w == 12 && model.snipping) {
+                evaluate(true);
+                if (model.snipping)
+                    SetTimer(h, 12, 1000, nullptr);
+            }
             if (w == 11 && waitingIcons) {
                 waitingIcons = false;
                 evaluate();
@@ -504,6 +598,8 @@ class App {
             }
             if (w == 8) {
                 evaluate();
+                if (model.snipping)
+                    return 0;
                 for (auto& d : docks)
                     if (d->displayed() && !model.modal && !model.preview.shown() && !d->interacting()) {
                         auto r = d->layout().rest;
@@ -513,8 +609,8 @@ class App {
                                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     }
             }
-            if (w == 9 && !active())
-                refreshRecent();
+            if (w == 9 && !locked && c.recent && !active())
+                loader.requestScan(model.needIds());
             if (w == 10 && model.shareView)
                 command(Snapshot);
             if (w == 1) {
@@ -527,6 +623,9 @@ class App {
                 rebuild();
             if (w == 6)
                 loader.refreshBin();
+            return 0;
+        case TASKS_READY:
+            applyScan();
             return 0;
         case ICONS:
             if (w == 1) {
@@ -597,6 +696,8 @@ class App {
   public:
     int run(HINSTANCE instance, bool settings) {
         c.load();
+        if (integration::desktopBinHidden())
+            integration::ensureBin(c.pins);
         WNDCLASSW wc{};
         wc.hInstance = instance;
         wc.lpszClassName = controller;
@@ -688,6 +789,7 @@ class App {
         if (preferences && preferences->window)
             DestroyWindow(preferences->window);
         monitorEdge(false);
+        monitorSnip(false);
         model.preview.close();
         docks.clear();
         watch::stop();

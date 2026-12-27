@@ -4,6 +4,27 @@
 
 namespace settings {
 using surface::mix;
+// Keep input and drawing in the same DPI-scaled coordinate space.
+struct SliderTrack {
+    int left, right, lo, hi, value;
+    SliderTrack(HWND h, int inset) {
+        RECT r{};
+        GetClientRect(h, &r);
+        left = inset;
+        right = std::max(left + 1, int(r.right) - inset);
+        lo = int(SendMessageW(h, TBM_GETRANGEMIN, 0, 0));
+        hi = int(SendMessageW(h, TBM_GETRANGEMAX, 0, 0));
+        value = int(SendMessageW(h, TBM_GETPOS, 0, 0));
+    }
+    int x(int v) const { return left + MulDiv(right - left, v - lo, std::max(1, hi - lo)); }
+    void drag(HWND h, int cursor, bool finish) const {
+        int next = lo + MulDiv(std::clamp(cursor, left, right) - left, hi - lo, right - left);
+        if (next != value)
+            SendMessageW(h, TBM_SETPOS, FALSE, next);
+        if (finish || next != value)
+            SendMessageW(GetParent(h), WM_HSCROLL, finish ? TB_THUMBPOSITION : TB_THUMBTRACK, LPARAM(h));
+    }
+};
 void Panel::draw(Paint& p) {
     auto dc = p.dc;
     static const wchar_t* headings[] = {L"常规", L"布局与尺寸", L"外观与材质", L"应用与文件", L"关于与更新"};
@@ -34,7 +55,11 @@ void Panel::draw(Paint& p) {
     DrawIconEx(dc, px(26), px(32), logo, px(42), px(42), 0, nullptr, DI_NORMAL);
     p.text(area(79, 30, 110, 23), L"PrismDock", strong, c.text);
     p.text(area(79, 52, 110, 20), version, small, c.muted);
-    p.text(area(227, 17, 512, 42), headings[page], heading, c.text);
+    auto title = area(227, 17, 512, 42);
+    OffsetRect(&title, pageShift, 0);
+    p.text(title, headings[page], heading, c.text);
+    if (page == Layout || page == Appearance || page == Apps)
+        p.text(area(460, 17, 306, 42), L"长刻度为默认值，双击滑块恢复", small, c.muted, DT_RIGHT);
     auto group = [&](int y, int end) { frame(area(211, y, 570, end - y), 13, c.paper); };
     auto divider = [&](int y) { p.fill(area(228, y, 538, 1), mix(c.paper, c.border, .7f)); };
     if (page == General) {
@@ -61,8 +86,8 @@ void Panel::draw(Paint& p) {
         group(291, 470);
         divider(214);
         divider(359);
-        p.text(area(228, 414, 538, 31), L"仅隐藏桌面回收站图标。将文件移入回收站前仍会请求确认。", small,
-               c.muted);
+        p.text(area(228, 414, 538, 31), L"隐藏后，回收站会固定在 PrismDock 中。恢复桌面图标后可取消固定。",
+               small, c.muted);
     } else if (page == About) {
         group(64, 170);
         group(181, 296);
@@ -99,33 +124,74 @@ void Panel::drawItem(Paint& p, Item& it) {
     };
     int mid = r.bottom / 2;
     switch (it.kind) {
-    case Label:
+    case Label: {
+        static constexpr const wchar_t* help[] = {L"手动设置基准尺寸", L"相邻图标的距离", L"程序坞边角弧度",
+                                                  L"距工作区边缘",     L"玻璃整体可见度", L"边缘扭曲程度",
+                                                  L"背景模糊范围",     L"主题色覆盖程度", L"设为 0 可关闭"};
+        const wchar_t* detail = nullptr;
+        if (id >= 120 && id <= 128)
+            detail = help[id - 120];
+        if (id == 116)
+            detail = L"只影响最近使用，不影响固定项";
+        if (id == 110) {
+            auto mode = SendDlgItemMessageW(window, 10, CB_GETCURSEL, 0, 0);
+            detail = mode == 0   ? L"应用获得焦点时隐藏"
+                     : mode == 1 ? L"窗口覆盖程序坞时隐藏"
+                                 : L"全屏应用前自动隐藏";
+        }
+        if (detail) {
+            auto line = r;
+            line.bottom = px(19);
+            p.text(line, caption, body, ink);
+            r.top = line.bottom;
+            p.text(r, detail, small, c.muted);
+            break;
+        }
         p.text(r, caption, id == 118 ? small : body, id == 118 ? c.muted : ink);
         break;
+    }
     case Number:
-        p.text(r, caption, body, IsWindowEnabled(GetDlgItem(window, id - 40)) ? c.accent : c.muted, DT_RIGHT);
+        InflateRect(&r, -px(1), -px(4));
+        p.fill(r, mix(c.paper, c.accent, c.dark ? .13f : .075f), px(8));
+        p.text(r, caption, body, action, DT_CENTER);
         break;
     case Nav: {
         static constexpr const wchar_t* glyphs[] = {L"\uE713", L"\uE8A9", L"\uE790", L"\uE71D", L"\uE895"};
         bool selected = id == 80 + page;
-        if (selected) {
-            // Inset tab: a shaded upper lip and a fine reflected edge below.
-            p.fill(r, mix(c.highlight, c.text, c.dark ? .13f : .05f), px(10));
-            rect.bottom -= std::max(px(1), 1);
-            p.fill(rect, mix(c.highlight, RGB(0, 0, 0), c.dark ? .54f : .19f), px(10));
-            rect.top += std::max(px(1), 1);
+        if (it.mark > 0) {
+            InflateRect(&r, -int(px(9) * (1 - it.mark)), -int(px(4) * (1 - it.mark)));
+            rect = r;
+            auto highlight = mix(c.rail, c.highlight, it.mark);
+            // Soft contact shadow below a raised, top-lit face.
+            auto shadow = mix(c.rail, RGB(0, 0, 0), it.mark * (c.dark ? .32f : .12f));
+            rect.top += px(3);
+            p.fill(rect, shadow, px(10));
+            rect = r;
+            rect.bottom -= px(down ? 1 : 3);
+            rect.top += px(down ? 2 : 0);
+            p.fill(rect, mix(highlight, RGB(255, 255, 255), it.mark * (c.dark ? .27f : .82f)), px(10));
+            rect.top += std::max(1, px(1));
             InflateRect(&rect, -1, 0);
-            p.fill(rect, mix(c.highlight, RGB(0, 0, 0), c.dark ? .24f : .07f), px(10) - 1);
-            rect.top += px(2);
-            p.fill(rect, mix(c.highlight, c.hover, down ? .4f : 0.f), px(9));
+            p.fill(rect, mix(highlight, c.control, it.mark * (down ? .1f : .33f)), px(10) - 1);
         } else if (hover > 0)
             p.fill(r, mix(c.rail, c.hover, hover), px(10));
-        p.text(area(10, 0, 34, 42), glyphs[id - 80], symbols, selected ? c.accent : ink, DT_CENTER);
-        p.text(area(47, 0, 114, 42), caption, selected ? strong : body, selected ? c.accent : ink);
+        p.text(area(10, 0, 34, 42), glyphs[id - 80], symbols, mix(ink, c.accent, it.mark), DT_CENTER);
+        p.text(area(47, 0, 114, 42), caption, selected ? strong : body, mix(ink, c.accent, it.mark));
         break;
     }
     case Toggle: {
-        p.text(r, caption, body, ink);
+        if (id == 31 || id == 35) {
+            auto line = r;
+            line.bottom = px(20);
+            p.text(line, caption, body, ink);
+            line.top = line.bottom;
+            line.bottom = r.bottom;
+            p.text(line,
+                   id == 31 ? L"背景刷新上限为 30 帧 / 秒"
+                            : L"随屏幕和项目数量调整，拖动图标大小可切换为手动",
+                   small, c.muted);
+        } else
+            p.text(r, caption, body, ink);
         int w = px(42), hh = px(23), x = r.right - w - 1, y = mid - hh / 2;
         auto on = active ? c.accent : c.muted;
         auto face = mix(mix(c.control, c.hover, hover), on, it.mark);
@@ -147,38 +213,48 @@ void Panel::drawItem(Paint& p, Item& it) {
         break;
     }
     case Slider: {
-        RECT thumb{};
-        SendMessageW(h, TBM_GETTHUMBRECT, 0, LPARAM(&thumb));
-        int center = (thumb.left + thumb.right) / 2;
-        int a = (thumb.right - thumb.left) / 2, b = r.right - a;
-        int lo = int(SendMessageW(h, TBM_GETRANGEMIN, 0, 0)),
-            hi = int(SendMessageW(h, TBM_GETRANGEMAX, 0, 0));
+        SliderTrack track(h, px(16));
+        int center = track.x(track.value);
+        bool pressed = GetCapture() == h;
+        float emphasis = pressed || focus ? 1.f : hover;
+        int half = px(3);
+        auto rest = mix(c.border, c.muted, .14f);
+        p.fill({track.left, mid - half, track.right, mid + half}, rest, half);
+        if (center > track.left)
+            p.fill({track.left, mid - half, center, mid + half}, action, half);
         int anchor = int(SendMessageW(h, TBM_GETTIC, 0, 0));
-        if (anchor >= lo && hi > lo) {
-            int tick = a + MulDiv(b - a, anchor - lo, hi - lo);
-            p.fill({tick, mid + px(10), tick + px(2), mid + px(14)}, c.muted, 1);
+        for (int v = track.lo; v <= track.hi; ++v) {
+            int x = track.x(v);
+            bool major = v == anchor;
+            int width = major ? px(3) : 1;
+            p.fill({x - width / 2, mid + px(major ? 9 : 12), x + (width + 1) / 2, mid + px(16)},
+                   major ? action : mix(c.paper, c.muted, .48f), width / 2);
         }
-        p.fill({a, mid - px(2), b, mid + px(2)}, c.border, px(2));
-        if (center > a)
-            p.fill({a, mid - px(2), center, mid + px(2)}, action, px(2));
-        int rad = px(9);
-        box({center - rad, mid - rad, center + rad, mid + rad}, rad, c.control, c.border);
-        rad = px(5) + int(px(2) * hover);
-        p.fill({center - rad, mid - rad, center + rad, mid + rad}, action, rad);
+        auto disc = [&](int radius, COLORREF color, int dy = 0) {
+            p.fill({center - radius, mid - radius + dy, center + radius, mid + radius + dy}, color, radius);
+        };
+        int rad = px(9) + int(px(2) * emphasis);
+        if (emphasis > 0)
+            disc(rad + px(4), mix(c.paper, action, emphasis * .18f));
+        disc(rad, mix(c.paper, c.text, .16f), px(2));
+        disc(rad, action);
+        disc(rad - px(3), pressed ? c.highlight : c.control);
+        if (track.value == anchor)
+            disc(px(2), action);
         break;
     }
     case Choice: {
         bool checked = style == id - 90;
         auto face = checked ? c.highlight : mix(c.control, c.hover, hover);
         box(r, px(8), face, checked ? c.accent : c.border, checked ? px(2) : 1);
-        auto swatch = (id & 1) ? RGB(49, 55, 69) : RGB(238, 241, 246);
-        auto sw = area(10, 15, 21, 21);
-        box(sw, px(6), swatch, RGB(163, 175, 191));
-        if (id >= 92) {
-            p.fill(area(13, 21, 10, 10), RGB(83, 157, 246), px(4));
-            p.fill(area(18, 18, 10, 10), mix(swatch, RGB(168, 147, 255), .65f), px(4));
-        }
-        r.left += px(34);
+        auto swatch = (id & 1) ? RGB(45, 51, 67) : RGB(244, 247, 252);
+        auto sw = area(8, 14, 28, 23);
+        auto tint = id >= 92 ? mix(swatch, RGB(114, 160, 245), .48f) : swatch;
+        box(sw, px(5), tint, mix(swatch, c.muted, .65f));
+        p.fill(area(17, 17, 16, 17),
+               id >= 92 ? mix(swatch, RGB(170, 147, 255), .3f) : mix(swatch, c.muted, .15f), px(3));
+        p.fill(area(10, 20, 5, 3), (id & 1) ? RGB(163, 203, 255) : RGB(40, 105, 205), px(1));
+        r.left += px(37);
         r.right -= px(5);
         p.text(r, caption, body, checked ? c.accent : ink, DT_CENTER);
         break;
@@ -194,7 +270,11 @@ void Panel::drawItem(Paint& p, Item& it) {
         break;
     }
     }
-    if (focus && !(SendMessageW(h, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
+    if (focus && it.kind != Slider && !(SendMessageW(h, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
+        if (it.kind == Nav) {
+            p.fill(area(4, 12, 3, 16), c.accent, px(2));
+            return;
+        }
         GetClientRect(h, &rect);
         InflateRect(&rect, -px(3), -px(3));
         DrawFocusRect(dc, &rect);
@@ -237,11 +317,31 @@ void Panel::paint(HWND h, Item* item, HDC target) {
     if (!target)
         EndPaint(h, &ps);
 }
+void Panel::startMotion() {
+    if (!lastTick) {
+        lastTick = seconds();
+        SetTimer(window, 77, 15, nullptr);
+    }
+}
 void Panel::animate() {
     double now = seconds();
-    float step = float(1 - std::exp(-std::clamp(now - lastTick, .001, .065) * 28));
+    float step = float(1 - std::exp(-std::clamp(now - lastTick, .001, .065) * 21));
     lastTick = now;
     bool more = false;
+    bool instant = !motionEnabled();
+    if (direction) {
+        double t = instant ? 0 : std::max(0., 1. - (now - transitionStart) / .205);
+        int offset = direction * int(std::round(px(11) * t * t * t));
+        if (offset != pageShift) {
+            shiftPage(offset);
+            auto title = area(211, 16, 560, 45);
+            InvalidateRect(window, &title, FALSE);
+        }
+        if (!offset)
+            direction = 0;
+        else
+            more = true;
+    }
     for (auto& i : items) {
         bool changed = false;
         auto approach = [&](float& value, bool goal) {
@@ -249,19 +349,23 @@ void Panel::animate() {
                 return;
             changed = true;
             value += (float(goal) - value) * step;
-            if (std::abs(float(goal) - value) < .018f || reduceMotion || !IsWindowVisible(i.handle))
+            if (std::abs(float(goal) - value) < .018f || instant || !IsWindowVisible(i.handle))
                 value = float(goal);
             else
                 more = true;
         };
         approach(i.hover, i.tracking);
+        if (i.kind == Nav)
+            approach(i.mark, i.id == 80 + page);
         if (i.kind == Toggle)
             approach(i.mark, IsDlgButtonChecked(window, i.id) != 0);
         if (changed)
             InvalidateRect(i.handle, nullptr, FALSE);
     }
-    if (!more)
+    if (!more) {
         KillTimer(window, 77);
+        lastTick = 0;
+    }
 }
 LRESULT CALLBACK Panel::controlProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) {
     auto& panel = *reinterpret_cast<Panel*>(data);
@@ -278,42 +382,60 @@ LRESULT CALLBACK Panel::controlProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
         if (it.kind == Slider) {
-            RECT thumb{};
-            SendMessageW(h, TBM_GETTHUMBRECT, 0, LPARAM(&thumb));
-            int x = GET_X_LPARAM(l);
-            if (m == WM_LBUTTONDBLCLK || x < thumb.left || x >= thumb.right) {
-                RECT channel{};
-                SendMessageW(h, TBM_GETCHANNELRECT, 0, LPARAM(&channel));
-                int lo = int(SendMessageW(h, TBM_GETRANGEMIN, 0, 0)),
-                    hi = int(SendMessageW(h, TBM_GETRANGEMAX, 0, 0));
-                int a = channel.left + (thumb.right - thumb.left) / 2,
-                    b = channel.right - (thumb.right - thumb.left) / 2;
-                int value = m == WM_LBUTTONDBLCLK ? int(SendMessageW(h, TBM_GETTIC, 0, 0))
-                                                  : lo + MulDiv(x - a, hi - lo, std::max(1, b - a));
-                SendMessageW(h, TBM_SETPOS, TRUE, std::clamp(value, lo, hi));
-                SendMessageW(panel.window, WM_HSCROLL, TB_THUMBTRACK, LPARAM(h));
-                if (m == WM_LBUTTONDBLCLK)
-                    return 0;
+            SetFocus(h);
+            SliderTrack track(h, panel.px(16));
+            if (m == WM_LBUTTONDBLCLK) {
+                SendMessageW(h, TBM_SETPOS, TRUE, SendMessageW(h, TBM_GETTIC, 0, 0));
+                SendMessageW(panel.window, WM_HSCROLL, TB_THUMBPOSITION, LPARAM(h));
+                return 0;
             }
+            int delta = GET_X_LPARAM(l) - track.x(track.value);
+            RECT bounds{};
+            GetClientRect(h, &bounds);
+            int dy = GET_Y_LPARAM(l) - bounds.bottom / 2;
+            panel.grabOffset = std::hypot(delta, dy) <= panel.px(11) ? delta : 0;
+            SetCapture(h);
+            InvalidateRect(h, nullptr, FALSE);
+            if (panel.grabOffset == 0)
+                track.drag(h, GET_X_LPARAM(l), false);
+            return 0;
         }
         break;
+    case WM_LBUTTONUP:
+        if (it.kind == Slider && GetCapture() == h) {
+            SliderTrack(h, panel.px(16)).drag(h, GET_X_LPARAM(l) - panel.grabOffset, true);
+            ReleaseCapture();
+            return 0;
+        }
+        break;
+    case WM_CANCELMODE:
+        if (it.kind == Slider && GetCapture() == h)
+            ReleaseCapture();
+        break;
+    case WM_CAPTURECHANGED:
+        InvalidateRect(h, nullptr, FALSE);
+        break;
     case WM_MOUSEMOVE:
+        if (it.kind == Slider && GetCapture() == h) {
+            SliderTrack(h, panel.px(16)).drag(h, GET_X_LPARAM(l) - panel.grabOffset, false);
+            return 0;
+        }
         if (!it.tracking && it.kind != Label && it.kind != Number) {
             TRACKMOUSEEVENT e{sizeof e, TME_LEAVE, h, 0};
             it.tracking = TrackMouseEvent(&e) != FALSE;
-            SetTimer(panel.window, 77, 15, nullptr);
+            panel.startMotion();
         }
         break;
     case WM_MOUSELEAVE:
         it.tracking = false;
-        SetTimer(panel.window, 77, 15, nullptr);
+        panel.startMotion();
         break;
     case BM_SETCHECK:
         if (it.kind == Toggle) {
             if (!IsWindowVisible(h))
                 it.mark = w == BST_CHECKED;
             else
-                SetTimer(panel.window, 77, 15, nullptr);
+                panel.startMotion();
         }
         break;
     case WM_ENABLE:
