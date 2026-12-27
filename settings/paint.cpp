@@ -27,7 +27,8 @@ struct SliderTrack {
 };
 void Panel::draw(Paint& p) {
     auto dc = p.dc;
-    static const wchar_t* headings[] = {L"常规", L"布局与尺寸", L"外观与材质", L"应用与文件", L"关于与更新"};
+    static const wchar_t* headings[] = {L"常规",       L"布局与尺寸", L"外观与材质",
+                                        L"应用与文件", L"关于与更新", L"实验室"};
     auto& c = colors;
     if (auxiliary) {
         p.fill(p.clip, c.canvas);
@@ -88,6 +89,11 @@ void Panel::draw(Paint& p) {
         divider(359);
         p.text(area(228, 414, 538, 31), L"隐藏后，回收站会固定在 PrismDock 中。恢复桌面图标后可取消固定。",
                small, c.muted);
+    } else if (page == Lab) {
+        group(64, 192);
+        p.text(area(228, 118, 538, 26), L"点击程序坞中的单窗口应用时，窗口会向图标收拢或从图标展开。", small,
+               c.muted);
+        p.text(area(228, 146, 538, 26), L"需要开启交互动画。部分窗口仍会使用系统动画。", small, c.muted);
     } else if (page == About) {
         group(64, 170);
         group(181, 296);
@@ -156,27 +162,18 @@ void Panel::drawItem(Paint& p, Item& it) {
         p.text(r, caption, body, action, DT_CENTER);
         break;
     case Nav: {
-        static constexpr const wchar_t* glyphs[] = {L"\uE713", L"\uE8A9", L"\uE790", L"\uE71D", L"\uE895"};
-        bool selected = id == 80 + page;
-        if (it.mark > 0) {
-            InflateRect(&r, -int(px(9) * (1 - it.mark)), -int(px(4) * (1 - it.mark)));
-            rect = r;
-            auto highlight = mix(c.rail, c.highlight, it.mark);
-            // Soft contact shadow below a raised, top-lit face.
-            auto shadow = mix(c.rail, RGB(0, 0, 0), it.mark * (c.dark ? .32f : .12f));
-            rect.top += px(3);
-            p.fill(rect, shadow, px(10));
-            rect = r;
-            rect.bottom -= px(down ? 1 : 3);
-            rect.top += px(down ? 2 : 0);
-            p.fill(rect, mix(highlight, RGB(255, 255, 255), it.mark * (c.dark ? .27f : .82f)), px(10));
-            rect.top += std::max(1, px(1));
-            InflateRect(&rect, -1, 0);
-            p.fill(rect, mix(highlight, c.control, it.mark * (down ? .1f : .33f)), px(10) - 1);
-        } else if (hover > 0)
-            p.fill(r, mix(c.rail, c.hover, hover), px(10));
-        p.text(area(10, 0, 34, 42), glyphs[id - 80], symbols, mix(ink, c.accent, it.mark), DT_CENTER);
-        p.text(area(47, 0, 114, 42), caption, selected ? strong : body, mix(ink, c.accent, it.mark));
+        static constexpr const wchar_t* glyphs[] = {L"\uE154", L"\uE12C", L"\uE1DD",
+                                                    L"\uE0CF", L"\uE0F9", L"\uE0D5"};
+        float mark = it.mark;
+        float wash = (down ? .13f : .075f) * hover;
+        auto face = mix(mix(c.rail, c.text, wash), c.accent, mark * (c.dark ? .21f : .11f));
+        InflateRect(&r, 0, -px(2));
+        int alpha = c.dark ? 38 : 119;
+        p.fill(r, face, px(8), c.acrylic ? alpha + int((255 - alpha) * (.36f * mark + wash)) : 255);
+        if (mark > .01f)
+            p.fill(area(4, 12, 3, 18), mix(face, c.accent, mark), px(2));
+        p.text(area(10, 0, 34, 42), glyphs[id - 80], symbols, mix(c.muted, c.accent, mark), DT_CENTER);
+        p.text(area(47, 0, 114, 42), caption, body, mix(ink, c.accent, mark));
         break;
     }
     case Toggle: {
@@ -209,7 +206,7 @@ void Panel::drawItem(Paint& p, Item& it) {
         p.text(rect, caption, body, ink);
         rect.left = r.right - px(34);
         rect.right = r.right - px(6);
-        p.text(rect, L"\uE70D", symbols, c.muted, DT_CENTER);
+        p.text(rect, L"\uE06D", symbols, c.muted, DT_CENTER);
         break;
     }
     case Slider: {
@@ -271,10 +268,6 @@ void Panel::drawItem(Paint& p, Item& it) {
     }
     }
     if (focus && it.kind != Slider && !(SendMessageW(h, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
-        if (it.kind == Nav) {
-            p.fill(area(4, 12, 3, 16), c.accent, px(2));
-            return;
-        }
         GetClientRect(h, &rect);
         InflateRect(&rect, -px(3), -px(3));
         DrawFocusRect(dc, &rect);

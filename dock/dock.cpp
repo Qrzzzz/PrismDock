@@ -493,7 +493,7 @@ void Dock::showLabel() {
         previewWindows(over, handles, true);
         return;
     }
-    model.preview.close();
+    model.preview.fade();
     if (!c.names)
         return;
     auto text = integration::title(model.items[over]);
@@ -520,17 +520,28 @@ void Dock::previewWindows(int i, const vector<integration::Window>& handles, boo
             anchor.bottom = std::max<LONG>(anchor.bottom, y + r);
         }
     }
-    model.preview.open(handles, l.mi.rcWork, anchor, c.side, l.dpi, h, passive ? i : -1);
+    model.preview.open(handles, l.mi.rcWork, anchor, c.side, l.dpi, h, passive ? i : -1, model.animate());
 }
 void Dock::invoke(int i) {
+    KillTimer(h, Genie::timer);
+    genie.stop();
     auto handles = model.targets(i);
     logEvent(L"invoke matches " + std::to_wstring(handles.size()));
     if (handles.size() > 1)
         previewWindows(i, handles, false);
     else if (!handles.empty()) {
         auto target = handles.front().h;
-        if (target == GetForegroundWindow() && !IsIconic(target) &&
-            (GetWindowLongPtrW(target, GWL_STYLE) & WS_MINIMIZEBOX))
+        bool restore = IsIconic(target);
+        bool minimize = !restore && target == GetForegroundWindow() &&
+                        (GetWindowLongPtrW(target, GWL_STYLE) & WS_MINIMIZEBOX);
+        if (c.genie && model.animate() && !model.snipping && !handles.front().tray && (restore || minimize) &&
+            i < int(sprites.size())) {
+            auto& icon = sprites[i];
+            int x = l.area.left + int(icon.x), y = l.area.top + int(icon.y), r = int(icon.size / 2);
+            if (r > 0 && genie.begin(h, target, {x - r, y - r, x + r, y + r}, c.side, restore) && restore)
+                return;
+        }
+        if (minimize)
             ShowWindowAsync(target, SW_MINIMIZE);
         else
             integration::activate(target);
@@ -624,6 +635,8 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
         d->schedule();
         return 0;
     case WM_TIMER:
+        if (w == Genie::timer)
+            d->genie.tick(h);
         if (w == 6) {
             KillTimer(h, 6);
             d->showLabel();

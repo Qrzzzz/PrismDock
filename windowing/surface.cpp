@@ -68,7 +68,7 @@ COLORREF mix(COLORREF a, COLORREF b, float t) {
 }
 // GDI does not preserve alpha on rounded shapes. Write the small DIB spans in
 // premultiplied BGRA, then let UxTheme compose antialiased text on the same surface.
-void Paint::fill(RECT r, COLORREF color, int radius) {
+void Paint::fill(RECT r, COLORREF color, int radius, int opacity) {
     if (!bits) {
         SelectObject(dc, GetStockObject(NULL_PEN));
         SelectObject(dc, GetStockObject(DC_BRUSH));
@@ -88,6 +88,8 @@ void Paint::fill(RECT r, COLORREF color, int radius) {
         else if (color == colors.paper)
             a = colors.dark ? 159 : 193;
     }
+    if (opacity >= 0)
+        a = opacity;
     RGBQUAD p{BYTE(GetBValue(color) * a / 255), BYTE(GetGValue(color) * a / 255),
               BYTE(GetRValue(color) * a / 255), BYTE(a)};
     radius = std::min<int>({radius, int(r.right - r.left) / 2, int(r.bottom - r.top) / 2});

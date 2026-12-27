@@ -7,12 +7,19 @@ static constexpr int width = 800, height = 552;
 
 void Panel::create(HWND h, int choice) {
     window = h;
+    auto resource = FindResourceW(nullptr, MAKEINTRESOURCEW(201), RT_RCDATA);
+    DWORD count{};
+    if (resource)
+        iconFont = AddFontMemResourceEx(LockResource(LoadResource(nullptr, resource)),
+                                        SizeofResource(nullptr, resource), nullptr, &count);
     BufferedPaintInit();
     textTheme = OpenThemeData(h, L"Window");
     items = {{All, 80, Nav, 14, 100, 168, 42, L"常规"},
              {All, 81, Nav, 14, 148, 168, 42, L"布局与尺寸"},
              {All, 82, Nav, 14, 196, 168, 42, L"外观与材质"},
              {All, 83, Nav, 14, 244, 168, 42, L"应用与文件"},
+             {All, 85, Nav, 14, 292, 168, 42, L"实验室"},
+             {Lab, 59, Toggle, 228, 78, 538, 36, L"窗口收放动画（Genie Beta）"},
              {All, 84, Nav, 14, 488, 168, 42, L"关于与更新"},
              {General, 110, Label, 228, 78, 190, 34, L"显示模式"},
              {General, 10, Selector, 510, 78, 256, 34, L"显示模式"},
@@ -149,6 +156,8 @@ Panel::~Panel() {
         CloseThemeData(textTheme);
     if (window) {
         freeFonts();
+        if (iconFont)
+            RemoveFontMemResourceEx(iconFont);
         BufferedPaintUnInit();
     }
 }
@@ -178,7 +187,7 @@ void Panel::layout() {
     small = font(12, FW_NORMAL);
     strong = font(15, FW_SEMIBOLD);
     heading = font(24, FW_SEMIBOLD);
-    symbols = font(17, FW_NORMAL, L"Segoe MDL2 Assets");
+    symbols = font(18, FW_NORMAL, L"PrismLucide");
     logo = HICON(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, px(48), px(48), 0));
     SendMessageW(window, WM_SETICON, ICON_SMALL, LPARAM(logo));
     for (auto& it : items) {
@@ -214,7 +223,7 @@ void Panel::switchPage(Page next) {
     shiftPage(direction * px(11));
     for (auto& item : items) {
         bool show = (item.page == All || item.page == page);
-        if (item.id == 39 && (page == Apps || page == About))
+        if (item.id == 39 && (page == Apps || page == About || page == Lab))
             show = false;
         if (item.kind == Nav && !direction)
             item.mark = item.id == 80 + page;
@@ -254,7 +263,7 @@ void Panel::note(const wstring& text) {
     InvalidateRect(window, &r, FALSE);
 }
 void Panel::change(int id) {
-    if (id >= 80 && id <= 84)
+    if (id >= 80 && id <= 85)
         switchPage(Page(id - 80));
     else if (id >= 90 && id <= 93)
         applyStyle(id - 90);

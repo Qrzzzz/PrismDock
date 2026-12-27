@@ -12,7 +12,7 @@ struct Config {
     int side = 0, size = 50, gap = 9, radius = 24, margin = 10, opacity = 96, bend = 18, blur = 4, tint = 22,
         theme = 0, appearance = -1;
     bool edge = true, motion = true, eco = false, names = true, adaptive = false;
-    bool trashHint = true;
+    bool trashHint = true, genie = false;
     int recent = 0, recentFiles = 8;
     wstring monitor;
     vector<Pin> pins;
@@ -44,6 +44,7 @@ struct Config {
         theme = n(L"theme", 0, 0, 2);
         appearance = n(L"appearance", -1, -1, 3);
         edge = n(L"edge", 1, 0, 1);
+        genie = n(L"genie", 0, 0, 1);
         trashHint = n(L"trashHint", 1, 0, 1);
         names = n(L"names", 1, 0, 1);
         recent = n(L"recent", 3, 0, 8);
@@ -110,6 +111,7 @@ struct Config {
             num(L"appearance", appearance);
         num(L"edge", edge);
         num(L"names", names);
+        num(L"genie", genie);
         num(L"trashHint", trashHint);
         num(L"recent", recent);
         num(L"recentFiles", recentFiles);

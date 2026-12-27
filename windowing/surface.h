@@ -19,7 +19,7 @@ struct Paint {
     RGBQUAD* bits{};
     int pitch{};
 
-    void fill(RECT r, COLORREF color, int radius = 0);
+    void fill(RECT r, COLORREF color, int radius = 0, int opacity = -1);
     void text(RECT r, LPCWSTR s, HFONT font, COLORREF color, int align = DT_LEFT);
 };
 } // namespace surface

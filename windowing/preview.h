@@ -2,12 +2,23 @@
 #include "windowing/watch.h"
 #include "shell/integration.h"
 #include "windowing/surface.h"
-class Preview {
+class PreviewPanel {
     HWND h = nullptr, source = nullptr, peek = nullptr;
     HTHUMBNAIL large{};
     int hoverTile = -1;
-    static constexpr UINT_PTR dismiss = 1, reveal = 2;
+    static constexpr UINT_PTR dismiss = 1, reveal = 2, frame = 3;
+    bool animate{}, retiring{}, fadingPeek{};
+    float opacity{}, peekAlpha{};
+    double last{};
+    void schedule() {
+        if (!last)
+            last = seconds();
+        if (!SetTimer(h, frame, 15, nullptr))
+            tick(true);
+    }
     void hidePeek() {
+        peekAlpha = 0;
+        fadingPeek = false;
         if (large)
             DwmUnregisterThumbnail(std::exchange(large, nullptr));
         if (peek)
@@ -16,6 +27,7 @@ class Preview {
     void showPeek() {
         if (hover < 0 || hover >= int(items.size()))
             return;
+        hidePeek();
         auto target = items[hover].handle;
         if (!IsWindowVisible(target) || target == GetForegroundWindow())
             return;
@@ -38,7 +50,10 @@ class Preview {
                                nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         if (!peek)
             return;
-        SetLayeredWindowAttributes(peek, 0, 255, LWA_ALPHA);
+        peekAlpha = animate ? 0 : 1;
+        SetLayeredWindowAttributes(peek, 0, BYTE(peekAlpha * 255), LWA_ALPHA);
+        if (animate)
+            schedule();
         DWM_THUMBNAIL_PROPERTIES props{};
         props.dwFlags = DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION;
         props.fVisible = TRUE;
@@ -56,24 +71,59 @@ class Preview {
         integration::Caption caption;
         HTHUMBNAIL thumbnail{};
         SIZE size{};
+        float highlight{};
     };
     vector<Item> items;
     surface::Palette colors{};
     HTHEME theme{};
+    void tick(bool instant = false) {
+        double now = seconds();
+        float dt = instant ? 1.f : float(now - last);
+        last = now;
+        bool more = false;
+        auto step = [&](float& v, bool show, float duration) {
+            float next = std::clamp(v + (show ? dt : -dt) / duration, 0.f, 1.f);
+            more |= next != float(show);
+            return std::exchange(v, next) != next;
+        };
+        if (step(opacity, !retiring, retiring ? .10f : .12f))
+            SetLayeredWindowAttributes(h, 0, BYTE(opacity * 255), LWA_ALPHA);
+        if (retiring && opacity == 0) {
+            close();
+            return;
+        }
+        if (peek && step(peekAlpha, !fadingPeek, .13f)) {
+            SetLayeredWindowAttributes(peek, 0, BYTE(peekAlpha * 255), LWA_ALPHA);
+        }
+        if (fadingPeek && !peekAlpha)
+            hidePeek();
+        for (int i = 0; i < int(items.size()); ++i) {
+            if (!step(items[i].highlight, i == hover, .095f))
+                continue;
+            int x = i % cols * cell, bottom = (i / cols + 1) * height;
+            RECT r{x, bottom - footer, x + cell, bottom};
+            InvalidateRect(h, &r, FALSE);
+        }
+        if (!more) {
+            KillTimer(h, frame);
+            last = 0;
+        }
+    }
     void select(int index) {
         if (index == hover)
             return;
-        for (auto i : {hover, index})
-            if (i >= 0) {
-                int x = i % cols * cell, y = i / cols * height;
-                RECT r{x, y, x + cell, y + height};
-                InvalidateRect(h, &r, FALSE);
-            }
         KillTimer(h, reveal);
-        hidePeek();
+        bool switching = peek && index >= 0;
         hover = index;
+        if (animate) {
+            fadingPeek = peek != nullptr;
+            schedule();
+        } else {
+            hidePeek();
+            tick(true);
+        }
         if (hover >= 0)
-            SetTimer(h, reveal, 240, nullptr);
+            SetTimer(h, reveal, switching ? 135 : 240, nullptr);
     }
     void choose(int i) {
         if (i < 0 || i >= int(items.size()))
@@ -95,12 +145,16 @@ class Preview {
         surface::Paint p{dc, theme, colors, r};
         if (buffer)
             GetBufferedPaintBits(buffer, &p.bits, &p.pitch);
-        p.fill(r, colors.paper);
+        p.fill(r, colors.paper, 0, colors.acrylic ? 237 : 255);
         for (int i = 0; i < int(items.size()); i++) {
             int x = i % cols * cell, bottom = (i / cols + 1) * height;
             RECT title{x, bottom - footer, x + cell, bottom};
-            if (i == hover)
-                p.fill(title, colors.highlight);
+            if (float hot = items[i].highlight; hot > 0) {
+                RECT chip = title;
+                InflateRect(&chip, -footer / 7, -footer / 10);
+                p.fill(chip, surface::mix(colors.paper, colors.highlight, hot), footer / 4,
+                       colors.acrylic ? 237 : 255);
+            }
             InflateRect(&title, -footer / 4, 0);
             auto& caption = items[i].caption;
             p.text(title, caption.name.c_str(), font, colors.text,
@@ -119,7 +173,7 @@ class Preview {
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (m == WM_NCCREATE)
             SetWindowLongPtrW(h, GWLP_USERDATA, LONG_PTR(((CREATESTRUCTW*)l)->lpCreateParams));
-        auto s = (Preview*)GetWindowLongPtrW(h, GWLP_USERDATA);
+        auto s = (PreviewPanel*)GetWindowLongPtrW(h, GWLP_USERDATA);
         if (!s)
             return DefWindowProcW(h, m, w, l);
         if (m == WM_ERASEBKGND)
@@ -128,6 +182,12 @@ class Preview {
             s->paint(h);
             return 0;
         }
+        if (m == WM_TIMER && w == frame) {
+            s->tick();
+            return 0;
+        }
+        if (s->retiring)
+            return DefWindowProcW(h, m, w, l);
         if (m == WM_TIMER) {
             KillTimer(h, w);
             if (w == dismiss) {
@@ -136,7 +196,7 @@ class Preview {
                 GetCursorPos(&p);
                 auto under = WindowFromPoint(p);
                 if (under != h && under != s->source)
-                    s->close();
+                    s->fade();
             } else if (w == reveal)
                 s->showPeek();
             return 0;
@@ -186,11 +246,24 @@ class Preview {
     }
 
   public:
+    void fade() {
+        if (!h || retiring)
+            return;
+        if (!animate || hoverTile < 0) {
+            close();
+            return;
+        }
+        retiring = true;
+        KillTimer(h, reveal);
+        fadingPeek = peek != nullptr;
+        SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
+        schedule();
+    }
     bool shown() const { return h != nullptr; }
 
     bool sourceIs(HWND dock) const { return h && source == dock; }
     bool returnTo(HWND dock, int index) {
-        if (!sourceIs(dock) || index < 0 || index != hoverTile)
+        if (retiring || !sourceIs(dock) || index < 0 || index != hoverTile)
             return false;
         KillTimer(h, dismiss);
         return true;
@@ -204,6 +277,7 @@ class Preview {
         if (!old)
             return;
         hidePeek();
+        last = 0;
         for (auto& item : items)
             if (item.thumbnail)
                 DwmUnregisterThumbnail(item.thumbnail);
@@ -216,12 +290,14 @@ class Preview {
         BufferedPaintUnInit();
         PostMessageW(watch::hub, RECHECK, 0, 0);
     }
-    ~Preview() { close(); }
+    ~PreviewPanel() { close(); }
     void open(const vector<integration::Window>& windows, RECT work, RECT anchor, int side, float dpi,
-              HWND dock = nullptr, int tile = -1) {
+              HWND dock, int tile, bool motion) {
         close();
         if (windows.empty())
             return;
+        retiring = false;
+        animate = motion;
         source = dock;
         hoverTile = tile;
         WNDCLASSW wc{};
@@ -230,8 +306,8 @@ class Preview {
         wc.lpszClassName = L"PrismPreview";
         wc.hCursor = LoadCursorW(nullptr, IDC_HAND);
         RegisterClassW(&wc);
-        h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, wc.lpszClassName, L"窗口预览", WS_POPUP, 0, 0,
-                            1, 1, nullptr, nullptr, wc.hInstance, this);
+        h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | (motion ? WS_EX_LAYERED : 0), wc.lpszClassName,
+                            L"窗口预览", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, wc.hInstance, this);
         if (!h)
             return;
         // Measure the actual DWM sources before showing the popup to avoid wide side gutters.
@@ -242,10 +318,14 @@ class Preview {
                 SUCCEEDED(DwmQueryThumbnailSourceSize(item.thumbnail, &item.size)) && item.size.cy > 0)
                 aspect = std::max(aspect, float(item.size.cx) / item.size.cy);
         }
-        // Prefer the immediate parent. Keep the path when identical parents need disambiguation.
+        // Compare original names before adding a parent to duplicate folder captions.
+        vector<wstring> titles;
         for (auto& item : items) {
-            auto& path = item.caption.detail;
-            if (path.empty())
+            auto path = item.caption.detail;
+            titles.push_back(item.caption.name);
+            if (path.empty() || std::none_of(items.begin(), items.end(), [&](const auto& other) {
+                    return &other != &item && other.caption.name == item.caption.name;
+                }))
                 continue;
             auto parent = fs::path(path).filename();
             if (!parent.empty() && std::none_of(items.begin(), items.end(), [&](auto& other) {
@@ -253,12 +333,14 @@ class Preview {
                            fs::path(other.caption.detail).filename() == parent;
                 }))
                 path = parent.wstring();
-            item.caption.name = (fs::path(path) / item.caption.name).wstring();
+            titles.back() = (fs::path(path) / item.caption.name).wstring();
         }
+        for (size_t i = 0; i < items.size(); ++i)
+            items[i].caption.name = std::move(titles[i]);
         int n = int(items.size());
-        int pad = std::max(1, int(2 * dpi));
+        int pad = std::max(1, int(4 * dpi));
         footer = int(28 * dpi);
-        int picture = int(106 * dpi);
+        int picture = int(110 * dpi) - 2 * pad;
         cell = std::min({int(224 * dpi), int(picture * aspect) + 2 * pad, int(work.right - work.left)});
         height = picture + footer + 2 * pad;
         int width = work.right - work.left, limit = work.bottom - work.top;
@@ -278,15 +360,15 @@ class Preview {
         SetWindowPos(h, HWND_TOPMOST, x, y, w, hgt, SWP_NOACTIVATE);
         hover = -1;
         footer = std::min(footer, height);
-        font = CreateFontW(-int(13 * dpi), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+        font = CreateFontW(-int(12 * dpi), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
                            CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
         BufferedPaintInit();
         colors = surface::palette(3, surface::setBackdrop(h, 3));
         if (colors.dark) {
-            colors.paper = colors.acrylic ? RGB(12, 12, 14) : RGB(35, 35, 37);
-            colors.highlight = RGB(56, 56, 59);
-            constexpr COLORREF border = 0xfffffffe; // DWMWA_COLOR_NONE
-            colors.text = RGB(250, 250, 251);
+            colors.paper = RGB(35, 35, 35);
+            colors.highlight = RGB(53, 53, 53);
+            constexpr COLORREF border = RGB(74, 74, 74);
+            colors.text = RGB(237, 237, 239);
             DwmSetWindowAttribute(h, 34, &border, sizeof border);
         }
         theme = OpenThemeData(h, L"Window");
@@ -310,8 +392,39 @@ class Preview {
         logEvent(L"thumbnail handles " +
                  std::to_wstring(std::count_if(items.begin(), items.end(),
                                                [](auto& i) { return i.thumbnail != nullptr; })));
+        opacity = animate ? 0 : 1;
+        if (animate) {
+            SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA);
+            schedule();
+        }
         ShowWindow(h, hoverTile >= 0 ? SW_SHOWNOACTIVATE : SW_SHOW);
         if (hoverTile < 0)
             SetForegroundWindow(h);
+    }
+};
+
+// Keep at most one outgoing panel alive during an icon-to-icon transition.
+class Preview {
+    PreviewPanel panels[2];
+    int active{};
+
+  public:
+    bool shown() const { return panels[active].shown(); }
+    bool sourceIs(HWND dock) const { return panels[active].sourceIs(dock); }
+    bool returnTo(HWND dock, int index) { return panels[active].returnTo(dock, index); }
+    void leave() { panels[active].leave(); }
+    void fade() { panels[active].fade(); }
+    void close() {
+        for (auto& panel : panels)
+            panel.close();
+    }
+    void open(const vector<integration::Window>& windows, RECT work, RECT anchor, int side, float dpi,
+              HWND dock, int tile, bool motion) {
+        if (motion && tile >= 0)
+            fade();
+        else
+            close();
+        active = 1 - active;
+        panels[active].open(windows, work, anchor, side, dpi, dock, tile, motion);
     }
 };

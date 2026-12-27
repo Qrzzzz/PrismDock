@@ -2,6 +2,8 @@
 
 项目自有源代码及程序图标按 MIT 授权。没有复制参考项目的源码、着色器、图标或其他资产。未引入 LiquiDock、Electron、WebView 或第三方运行服务。
 
+设置界面使用 [Lucide](https://lucide.dev/) 图标（lucide-static 1.96.0 字体子集，由 fontTools 提取并重命名为 PrismLucide）。许可见 [licenses/Lucide.txt](licenses/Lucide.txt)。
+
 本地 x64 包由 LLVM-MinGW 20261215 UCRT x86_64 编译，静态链接 C++ 运行库和 MinGW 启动代码。随包提供该工具链中的原始许可文件。
 
 * LLVM、libc++ 和相关运行库适用 [Apache 2.0 with LLVM Exceptions](licenses/LLVM.txt)。

@@ -165,7 +165,7 @@ struct Dialog {
         auto controls = [&] {
             vector<int> values{panel.appearance(), fileLimit,    selected(10),
                                selected(12),       selected(13), selected(14)};
-            for (int k : {11, 30, 31, 32, 34, 35, 36, 58})
+            for (int k : {11, 30, 31, 32, 34, 35, 36, 58, 59})
                 values.push_back(IsDlgButtonChecked(h, k));
             for (int k = 20; k <= 28; ++k)
                 values.push_back(int(send(k, TBM_GETPOS)));
@@ -194,6 +194,7 @@ struct Dialog {
             panel.setPins(draft.size());
             sliders(false);
             CheckDlgButton(h, 34, cfg.names);
+            CheckDlgButton(h, 59, cfg.genie);
             CheckDlgButton(h, 58, cfg.trashHint);
             CheckDlgButton(h, 36, integration::desktopBinHidden());
             CheckDlgButton(h, 11, cfg.edge);
@@ -222,6 +223,7 @@ struct Dialog {
                 next.*fields[i] = int(send(20 + i, TBM_GETPOS));
             next.recentFiles = fileLimit;
             next.names = IsDlgButtonChecked(h, 34);
+            next.genie = IsDlgButtonChecked(h, 59);
             next.trashHint = IsDlgButtonChecked(h, 58);
             next.adaptive = IsDlgButtonChecked(h, 35);
             next.pins = draft;

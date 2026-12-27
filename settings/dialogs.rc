@@ -1,5 +1,6 @@
 #include <windows.h>
 #pragma code_page(65001)
+201 RCDATA "settings/lucide.ttf"
 1 ICON "app/prism.ico"
 LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 #ifndef _MSC_VER

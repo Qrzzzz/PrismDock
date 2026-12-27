@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://github.com/Qrzzzz/PrismDock/releases/latest"><strong>下载最新版</strong></a> ·
-  <a href="./docs/releases/v1.2.1.md">发布说明</a> ·
+  <a href="./docs/releases/v1.2.2.md">发布说明</a> ·
   <a href="#features">主要功能</a> ·
   <a href="./docs/BUILD.md">本地开发</a> ·
   <a href="https://github.com/Qrzzzz/PrismDock/issues">反馈问题</a>
@@ -30,7 +30,7 @@ PrismDock 是一款独立的 Windows 悬浮程序坞。你可以把常用软件�
 
 ## 📦 下载与安装
 
-**[下载 PrismDock 1.2.1 · Windows x64 便携版](https://github.com/Qrzzzz/PrismDock/releases/download/v1.2.1/PrismDock-1.2.1-win-x64.zip)**
+**[下载 PrismDock 1.2.2 · Windows x64 便携版](https://github.com/Qrzzzz/PrismDock/releases/download/v1.2.2/PrismDock-1.2.2-win-x64.zip)**
 
 1. 解压到当前用户可写的文件夹，双击 `PrismDock.exe`。无需管理员权限，开机启动默认关闭。
 2. 按 **Win + D** 返回桌面。默认模式下，当你切换到应用窗口时，程序坞会自动收起。
@@ -63,7 +63,9 @@ PrismDock 是一款独立的 Windows 悬浮程序坞。你可以把常用软件�
 
 悬停运行中的应用图标可查看窗口缩略图。停在缩略图上可临时查看对应窗口，移开后收起，单击才切换窗口。再次单击当前应用的单窗口图标可最小化支持该操作的窗口。单击多窗口图标打开选择器，可用方向键或 Tab 切换、Enter 确认、Esc 关闭。右键可以新建、最小化、还原或关闭窗口，也可修改固定项名称和图标。
 
-打开多个文件夹时，资源管理器预览以单行显示父目录和文件夹名。同名目录的父目录也相同时保留更长路径。单击固定的文件夹会优先定位到对应窗口。Windows 11 同一窗口里的多个标签页仍共用一个预览。
+预览面板采用半透明深色背景，切换图标时交叉淡化。文件夹优先显示名称，遇到同名目录时才补充父目录，仍有重名时保留更长路径。单击固定的文件夹会优先定位到对应窗口。Windows 11 同一窗口里的多个标签页仍共用一个预览。
+
+**实验室 · 窗口收放动画（Genie Beta）**　默认关闭。在「设置 → 实验室」开启并保存，保持「常规 → 交互动画」和 Windows 动画开启。点击程序坞上的单窗口应用，当前窗口向图标收拢，最小化的窗口从图标展开。跨屏、托盘唤起、多窗口选择和无法创建动画的窗口沿用原流程。动画依赖 Windows 缓存的画面，部分应用可能出现短暂空白或边缘阶梯。关闭开关即可恢复系统行为。
 
 QQ 和微信收至托盘后，PrismDock 会尝试通过托盘唤起已有窗口。系统隐藏图标面板可能短暂展开。客户端更新或托盘图标缺失时，可手动从系统托盘打开。
 

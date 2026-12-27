@@ -1,5 +1,6 @@
 #pragma once
 #include "label.h"
+#include "animation/genie.h"
 #include "recent.h"
 #include "windowing/watch.h"
 #include "windowing/preview.h"
@@ -91,6 +92,7 @@ class Dock {
     Motion opening;
     HWND label{};
     LabelSurface floating;
+    Genie genie;
     int slide = 0;
     int labelAxis = 0;
     wstring labelText;

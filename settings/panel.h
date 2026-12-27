@@ -9,7 +9,7 @@ using surface::initialAppearance;
 using surface::Paint;
 using surface::Palette;
 class Panel {
-    enum Page { General, Layout, Appearance, Apps, About, All };
+    enum Page { General, Layout, Appearance, Apps, About, Lab, All };
     enum Kind { Nav, Action, Toggle, Choice, Selector, Slider, Label, Number };
     struct Item {
         int page, id;
@@ -31,7 +31,7 @@ class Panel {
     bool reduceMotion{}, transparent{}, auxiliary{};
     HFONT body{}, small{}, strong{}, heading{}, symbols{};
     HICON logo{};
-    HANDLE textTheme{};
+    HANDLE iconFont{}, textTheme{};
     std::shared_ptr<UpdateCheck> update;
     vector<Item> items;
     int px(int n) const { return int(std::round(scale * n)); }
@@ -57,7 +57,7 @@ class Panel {
     bool handle(UINT message, WPARAM w, LPARAM l);
     const Palette& theme() const { return colors; }
     int appearance() const { return style; }
-    bool changingPage(int id) const { return id >= 80 && id <= 84 && id != 80 + page; }
+    bool changingPage(int id) const { return id >= 80 && id <= 85 && id != 80 + page; }
     void applyStyle(int next);
     void setPins(size_t count);
     void note(const wstring& text);
