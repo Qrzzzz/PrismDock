@@ -20,6 +20,8 @@ public static class IdleDock {
 $dir=New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("PrismIdle-"+[guid]::NewGuid()))
 Copy-Item $Exe "$dir/PrismDock.exe"
 $changed=$false
+# A disposable test copy must never trigger first-run startup registration.
+"[Prism]`nmode=$(if($Grid){2}else{0})"|Set-Content "$dir/PrismDock.ini" -Encoding unicode
 if($Grid){
  $gridJob=Start-ThreadJob -ScriptBlock {
  Add-Type -AssemblyName System.Windows.Forms,System.Drawing
@@ -38,7 +40,6 @@ if($Grid){
  while(!$f.IsDisposed){[Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 20}
  }
  Start-Sleep -Seconds 2
- "[Prism]`nmode=2"|Set-Content "$dir/PrismDock.ini" -Encoding unicode
 }
 $p=Start-Process "$dir/PrismDock.exe" -ArgumentList '--trace' -PassThru
 try{

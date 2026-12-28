@@ -1,5 +1,6 @@
 #pragma once
 #include "label.h"
+#include <future>
 #include "animation/genie.h"
 #include "recent.h"
 #include "windowing/watch.h"
@@ -69,7 +70,7 @@ struct Model {
     }
 };
 struct Tile {
-    wstring path;
+    wstring path, arguments;
     Motion center, zoom, entry;
     double bounce = -1;
     integration::Icon icon;
@@ -79,6 +80,7 @@ class Dock {
     Config& c;
     HWND h{};
     Layout l;
+    std::future<std::unique_ptr<Glass>> prepared;
     std::unique_ptr<Glass> glass;
     vector<Tile> tiles;
     vector<Sprite> sprites;
@@ -112,6 +114,7 @@ class Dock {
         return axis <= divider ? slot(p) : -1;
     }
     enum class Material { Cold, Real, Flat, Software } material = Material::Cold;
+    bool keepWarm() const { return c.mode == Mode::Intelligent && c.edge; }
     void initRenderer();
     void background();
     void paint();

@@ -1,6 +1,7 @@
 #pragma once
 #include "base.h"
 #include "windowing/policy.h"
+#include <unordered_map>
 
 struct Pin {
     wstring path, name, icon, arguments, directory;
@@ -24,10 +25,27 @@ struct Config {
     }
     fs::path file = folder() / L"PrismDock.ini";
     void load() {
-        auto get = [&](const wstring& key) {
-            wchar_t v[8192]{};
-            GetPrivateProfileStringW(L"Prism", key.c_str(), L"", v, 8192, file.c_str());
-            return wstring(v);
+        // Read the pin and exclusion strings in one pass, including large UTF-16 profiles.
+        vector<wchar_t> section(8192);
+        while (GetPrivateProfileSectionW(L"Prism", section.data(), DWORD(section.size()), file.c_str()) ==
+               section.size() - 2)
+            section.resize(section.size() * 2);
+        std::unordered_map<std::wstring_view, std::wstring_view> strings;
+        for (auto line = section.data(); *line; line += wcslen(line) + 1) {
+            auto sep = wcschr(line, L'=');
+            if (!sep)
+                continue;
+            CharLowerBuffW(line, DWORD(sep - line));
+            std::wstring_view value(sep + 1);
+            // Match GetPrivateProfileStringW's handling of quoted values in older profiles.
+            if (value.size() >= 2 && (value.front() == L'"' || value.front() == L'\'') &&
+                value.back() == value.front())
+                value = value.substr(1, value.size() - 2);
+            strings.emplace(std::wstring_view(line, sep - line), value);
+        }
+        auto get = [&](std::wstring_view key) {
+            auto found = strings.find(key);
+            return found == strings.end() ? wstring{} : wstring(found->second);
         };
         auto n = [&](const wchar_t* k, int d, int a, int b) {
             return std::clamp(int(GetPrivateProfileIntW(L"Prism", k, d, file.c_str())), a, b);
@@ -62,7 +80,8 @@ struct Config {
                 excluded.push_back(path);
         }
         pins.clear();
-        for (int i = 0; i < n(L"count", 0, 0, 256); i++) {
+        count = n(L"count", 0, 0, 256);
+        for (int i = 0; i < count; i++) {
             auto k = std::to_wstring(i);
             auto path = get(L"path" + k);
             if (!path.empty()) {
@@ -96,12 +115,12 @@ struct Config {
         tmp += L".new";
 
         std::wstring text = L"\xfeff[Prism]\r\n";
-        auto write = [&](wstring k, wstring v) {
+        auto write = [&](const wstring& k, wstring v) {
             std::replace(v.begin(), v.end(), L'\n', L' ');
             std::replace(v.begin(), v.end(), L'\r', L' ');
             text += k + L"=" + v + L"\r\n";
         };
-        auto num = [&](wstring k, int v) { write(k, std::to_wstring(v)); };
+        auto num = [&](const wstring& k, int v) { write(k, std::to_wstring(v)); };
         num(L"mode", int(mode));
         num(L"side", side);
         num(L"size", size);

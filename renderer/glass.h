@@ -15,7 +15,7 @@ struct Sprite {
     float x, y, size;
     bool running;
     float opacity = 1;
-    std::weak_ptr<void> owner;
+    std::shared_ptr<void> owner;
 };
 class Glass {
     friend struct OpticalTest;
@@ -49,10 +49,27 @@ class Glass {
         ComPtr<ID3D11ShaderResourceView> view;
     };
     vector<Bitmap> cache;
+    // The UI hands off only the latest frame; never queue a backlog behind Present.
+    struct Frame {
+        Params params{};
+        vector<Sprite> sprites;
+        bool dump{};
+    } queued;
+    std::thread presenter;
+    std::mutex frameLock;
+    std::condition_variable frameReady;
+    bool dirtyFrame{}, closing{};
+    enum class Sampling { Paused, AwaitFrame, Requested, Running };
+    Sampling sampling = Sampling::Paused;
+    bool excluded{}; // Window-thread state, retained while an exit animation can still reverse.
+    RECT nextArea{};
+    bool nextEco{};
+    void captureLoop();
+    void openCapture();
+    void render();
     RECT samples{}, pending{};
     bool limitCapture = false;
     std::condition_variable resume;
-    std::mutex clockLock;
     RECT region{};
     std::thread capture;
     std::atomic<bool> stopping{}, posted{};
@@ -67,11 +84,14 @@ class Glass {
     void save(ID3D11Texture2D*, const wchar_t*);
 
   public:
-    ~Glass() { stop(); }
+    ~Glass();
+    void prepare(HMONITOR, RECT);
     void init(HWND, HMONITOR, RECT);
     bool start(RECT area = {}, bool eco = false);
     bool ready() const { return live.load(); }
     void pause() {
+        std::lock_guard lock(frameLock);
+        sampling = Sampling::Paused;
         stopping = true;
         resume.notify_one();
     }
@@ -81,5 +101,6 @@ class Glass {
         live = false;
         posted = false;
     }
+    void submit(const Params&, const vector<Sprite>&, bool dump);
     void draw(Params, const vector<Sprite>&, bool dump = false, bool debug = false);
 };

@@ -126,14 +126,20 @@ bool clientMatch(const wstring& path, const wstring& exe) {
     int app = client(path);
     return app && app == client(exe);
 }
+static std::wstring_view cleanPath(std::wstring_view path) {
+    while (path.size() > 3 && path.back() == L'\\')
+        path.remove_suffix(1);
+    return path;
+}
+PinKey pinKey(const Pin& pin) {
+    auto path = fileTarget(pin.path);
+    path.resize(cleanPath(path).size());
+    CharLowerBuffW(path.data(), DWORD(path.size()));
+    return {std::move(path), pin.arguments};
+}
 bool samePath(std::wstring_view a, std::wstring_view b) {
-    auto clean = [](std::wstring_view path) {
-        while (path.size() > 3 && path.back() == L'\\')
-            path.remove_suffix(1);
-        return path;
-    };
-    a = clean(a);
-    b = clean(b);
+    a = cleanPath(a);
+    b = cleanPath(b);
     return a.size() == b.size() && !_wcsnicmp(a.data(), b.data(), a.size());
 }
 

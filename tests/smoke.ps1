@@ -19,7 +19,7 @@ Copy-Item $Exe "$dir/PrismDock.exe"
 function Wait-PrismWindow($c,$title){
  for($i=0;$i -lt 60;$i++){
  $handle=[PrismSmoke]::FindWindow($c,$title)
- if($handle -ne 0){return $handle}
+ if($handle -ne [IntPtr]::Zero){return $handle}
  Start-Sleep -Milliseconds 100
  }
  throw "No $c $title"

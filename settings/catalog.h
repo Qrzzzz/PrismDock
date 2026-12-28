@@ -51,11 +51,13 @@ struct Catalog {
         list = GetDlgItem(h, 50);
         SendDlgItemMessageW(h, 51, EM_SETCUEBANNER, FALSE, LPARAM(L"应用名称或 Steam"));
         SendMessageW(list, LB_SETITEMHEIGHT, 0, MulDiv(48, GetDpiForWindow(h), 96));
-        EnableWindow(GetDlgItem(h, IDOK), FALSE);
-        SetDlgItemTextW(h, 53, L"正在读取应用…");
-        for (auto& pin : pins)
-            entries.push_back({pin, false, true, true});
+        // Allow immediate selection while the Shell resolves the full list and display names.
+        for (auto& pin : pins) {
+            auto label = pin.name.empty() ? fs::path(pin.path).filename().wstring() : pin.name;
+            entries.push_back({pin, false, true, true, label.empty() ? pin.path : label});
+        }
         start(h, {});
+        filter(h);
     }
     static constexpr UINT loaded = WM_APP + 65;
     static constexpr UINT loadIcons = 82;
@@ -78,9 +80,11 @@ struct Catalog {
             auto& rows = job->rows;
             if (job->indices.empty()) {
                 auto pinned = rows.size();
+                std::set<integration::PinKey> seen;
+                for (auto& row : rows)
+                    seen.insert(integration::pinKey(row.pin));
                 auto append = [&](Pin p) {
-                    if (std::any_of(rows.begin(), rows.end(),
-                                    [&](const Entry& e) { return integration::samePin(e.pin, p); }))
+                    if (!seen.insert(integration::pinKey(p)).second)
                         return;
                     bool extra = auxiliary(p.name + L" " + p.path);
                     rows.push_back({std::move(p), extra});
@@ -105,7 +109,9 @@ struct Catalog {
                 for (auto& e : rows) {
                     if (job.use_count() == 1)
                         break;
-                    if (!e.pin.path.starts_with(apps) || !(e.icon = batch.resolve(e.pin)))
+                    if (e.pin.path.starts_with(apps))
+                        e.icon = batch.resolve(e.pin);
+                    if (!e.icon)
                         e.icon = integration::load(e.pin);
                 }
             if (SUCCEEDED(com))
@@ -135,6 +141,8 @@ struct Catalog {
             return;
         auto job = std::move(task);
         if (job->indices.empty()) {
+            for (size_t i = 0; i < entries.size(); ++i)
+                job->rows[i].checked = entries[i].checked;
             entries = std::move(job->rows);
             filter(h);
         } else {

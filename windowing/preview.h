@@ -7,7 +7,11 @@ class PreviewPanel {
     HTHUMBNAIL large{};
     int hoverTile = -1, pressed = -1;
     bool closeHot{};
+    int first{}, rows{}, pad{}, wheel{};
+    int totalRows() const { return (int(items.size()) + cols - 1) / cols; }
+    int end() const { return std::min(int(items.size()), first + rows * cols); }
     RECT closeBox(int index) const {
+        index -= first;
         int right = (index % cols + 1) * cell, bottom = (index / cols + 1) * height;
         return {right - footer, bottom - footer, right, bottom};
     }
@@ -34,7 +38,7 @@ class PreviewPanel {
             return;
         hidePeek();
         auto target = items[hover].handle;
-        if (!IsWindowVisible(target) || target == GetForegroundWindow())
+        if (!items[hover].valid() || target == GetForegroundWindow())
             return;
         RECT r{};
         if (IsIconic(target)) {
@@ -74,6 +78,10 @@ class PreviewPanel {
     struct Item {
         HWND handle;
         integration::Caption caption;
+        DWORD thread = GetWindowThreadProcessId(handle, nullptr);
+        bool valid() const {
+            return thread && GetWindowThreadProcessId(handle, nullptr) == thread && IsWindowVisible(handle);
+        }
         HTHUMBNAIL thumbnail{};
         SIZE size{};
         float highlight{};
@@ -101,16 +109,57 @@ class PreviewPanel {
         }
         if (fadingPeek && !peekAlpha)
             hidePeek();
-        for (int i = 0; i < int(items.size()); ++i) {
+        for (int i = first; i < end(); ++i) {
             if (!step(items[i].highlight, i == hover, .095f))
                 continue;
-            int x = i % cols * cell, bottom = (i / cols + 1) * height;
+            int x = i % cols * cell, bottom = ((i - first) / cols + 1) * height;
             RECT r{x, bottom - footer, x + cell, bottom};
             InvalidateRect(h, &r, FALSE);
         }
         next = more ? (now - next < interval * .25 ? next : now) + interval : 0;
     }
+    void placeThumbnails() {
+        for (int i = 0; i < int(items.size()); i++) {
+            auto& item = items[i];
+            auto sz = item.size;
+            if (!item.thumbnail || sz.cx < 1 || sz.cy < 1 || height <= footer + 2 * pad || cell <= 2 * pad)
+                continue;
+            if (i < first || i >= end()) {
+                DWM_THUMBNAIL_PROPERTIES hidden{};
+                hidden.dwFlags = DWM_TNP_VISIBLE;
+                DwmUpdateThumbnailProperties(item.thumbnail, &hidden);
+                continue;
+            }
+            float scale = std::min(float(cell - 2 * pad) / sz.cx, float(height - footer - 2 * pad) / sz.cy);
+            int a = int(sz.cx * scale), b = int(sz.cy * scale), left = (i % cols) * cell + (cell - a) / 2,
+                top = ((i - first) / cols) * height + (height - footer - b) / 2;
+            DWM_THUMBNAIL_PROPERTIES p{};
+            p.dwFlags = DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY;
+            p.fVisible = TRUE;
+            p.opacity = 255;
+            p.rcDestination = {left, top, left + a, top + b};
+            DwmUpdateThumbnailProperties(item.thumbnail, &p);
+        }
+    }
+    void scroll(int row) {
+        int offset = std::clamp(row, 0, totalRows() - rows) * cols;
+        if (offset == first)
+            return;
+        KillTimer(h, reveal);
+        hidePeek();
+        if (hover >= 0)
+            items[hover].highlight = 0;
+        hover = pressed = -1;
+        closeHot = false;
+        first = offset;
+        placeThumbnails();
+        InvalidateRect(h, nullptr, FALSE);
+    }
     void select(int index) {
+        if (index >= 0 && index < first)
+            scroll(index / cols);
+        else if (index >= end())
+            scroll(index / cols - rows + 1);
         if (index == hover)
             return;
         KillTimer(h, reveal);
@@ -131,7 +180,7 @@ class PreviewPanel {
             return;
         auto target = items[i].handle;
         // Transfer focus while the chooser still owns the foreground. WM_ACTIVATE may close it.
-        if (IsWindow(target))
+        if (items[i].valid())
             integration::activate(target);
         close();
     }
@@ -147,8 +196,8 @@ class PreviewPanel {
         if (buffer)
             GetBufferedPaintBits(buffer, &p.bits, &p.pitch);
         p.fill(r, colors.paper, 0, colors.acrylic ? 237 : 255);
-        for (int i = 0; i < int(items.size()); i++) {
-            int x = i % cols * cell, bottom = (i / cols + 1) * height;
+        for (int i = first; i < end(); ++i) {
+            int x = i % cols * cell, bottom = ((i - first) / cols + 1) * height;
             RECT title{x, bottom - footer, x + cell, bottom};
             if (float hot = items[i].highlight; hot > 0) {
                 RECT chip = title;
@@ -174,6 +223,12 @@ class PreviewPanel {
             auto& caption = items[i].caption;
             p.text(title, caption.name.c_str(), font, colors.text,
                    DT_CENTER | (caption.detail.empty() ? 0 : DT_PATH_ELLIPSIS));
+        }
+        if (rows < totalRows()) {
+            int track = height * rows - 2 * pad;
+            int thumb = std::max(2 * pad, MulDiv(track, rows, totalRows()));
+            int top = pad + MulDiv(track - thumb, first / cols, totalRows() - rows);
+            p.fill({cell * cols - pad, top, cell * cols - 1, top + thumb}, colors.muted, pad / 2);
         }
         if (buffer) {
             if (!colors.acrylic)
@@ -212,9 +267,21 @@ class PreviewPanel {
                 s->showPeek();
             return 0;
         }
+        if (m == WM_MOUSEWHEEL && s->rows < s->totalRows()) {
+            s->wheel += GET_WHEEL_DELTA_WPARAM(w);
+            s->scroll(s->first / s->cols - s->wheel / WHEEL_DELTA);
+            s->wheel %= WHEEL_DELTA;
+            POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            ScreenToClient(h, &p);
+            RECT client{};
+            GetClientRect(h, &client);
+            if (PtInRect(&client, p))
+                SendMessageW(h, WM_MOUSEMOVE, 0, MAKELPARAM(p.x, p.y));
+            return 0;
+        }
         if (m == WM_MOUSEMOVE || m == WM_LBUTTONDOWN || m == WM_LBUTTONUP) {
             KillTimer(h, dismiss);
-            int i = GET_X_LPARAM(l) / s->cell + GET_Y_LPARAM(l) / s->height * s->cols;
+            int i = s->first + GET_X_LPARAM(l) / s->cell + GET_Y_LPARAM(l) / s->height * s->cols;
             auto box = s->closeBox(i);
             bool hit =
                 i >= 0 && i < int(s->items.size()) && PtInRect(&box, {GET_X_LPARAM(l), GET_Y_LPARAM(l)});
@@ -223,10 +290,9 @@ class PreviewPanel {
             } else if (m == WM_LBUTTONUP) {
                 int pressed = std::exchange(s->pressed, -1);
                 if (hit && pressed == i) {
-                    HWND target = s->items[i].handle;
+                    if (s->items[i].valid())
+                        PostMessageW(s->items[i].handle, WM_CLOSE, 0, 0);
                     s->close();
-                    if (IsWindow(target))
-                        PostMessageW(target, WM_CLOSE, 0, 0);
                 } else if (pressed < 0 && !hit)
                     s->choose(i);
             } else {
@@ -256,7 +322,7 @@ class PreviewPanel {
         }
         if (m == WM_KEYDOWN) {
             if (w == VK_RETURN || w == VK_SPACE) {
-                s->choose(std::max(0, s->hover));
+                s->choose(std::max(s->first, s->hover));
                 return 0;
             }
             int step = w == VK_LEFT    ? -1
@@ -267,7 +333,8 @@ class PreviewPanel {
                                        : 0;
             if (step) {
                 int n = int(s->items.size());
-                s->select(s->hover < 0 ? (step < 0 ? n - 1 : 0) : (s->hover + step + n) % n);
+                s->closeHot = false;
+                s->select(s->hover < 0 ? (step < 0 ? s->end() - 1 : s->first) : (s->hover + step + n) % n);
                 return 0;
             }
         }
@@ -379,17 +446,27 @@ class PreviewPanel {
         for (size_t i = 0; i < items.size(); ++i)
             items[i].caption.name = std::move(titles[i]);
         int n = int(items.size());
-        int pad = std::max(1, int(4 * dpi));
+        first = wheel = 0;
+        pad = std::max(1, int(4 * dpi));
         footer = int(28 * dpi);
         int picture = int(110 * dpi) - 2 * pad;
-        cell = std::min({int(224 * dpi), int(picture * aspect) + 2 * pad, int(work.right - work.left)});
-        height = picture + footer + 2 * pad;
-        int width = work.right - work.left, limit = work.bottom - work.top;
-        cols = std::min(n, std::max(1, width / cell));
-        int rows = (n + cols - 1) / cols;
-        height = std::min(height, std::max(1, limit / rows));
-        int w = cell * cols, hgt = rows * height;
         int gap = int(10 * dpi);
+        // Keep the source icon accessible, even for a large group on a small display.
+        int width = side == 2   ? work.right - anchor.right - gap
+                    : side == 3 ? anchor.left - work.left - gap
+                                : work.right - work.left;
+        int limit = side == 0   ? anchor.top - work.top - gap
+                    : side == 1 ? work.bottom - anchor.bottom - gap
+                                : work.bottom - work.top;
+        if (width < int(96 * dpi))
+            width = work.right - work.left;
+        if (limit < int(72 * dpi))
+            limit = work.bottom - work.top;
+        cell = std::max(1, std::min({int(224 * dpi), int(picture * aspect) + 2 * pad, width}));
+        cols = std::min(n, std::max(1, width / cell));
+        rows = std::min(totalRows(), std::max(1, limit / int(92 * dpi)));
+        height = std::max(1, std::min(picture + footer + 2 * pad, limit / rows));
+        int w = cell * cols, hgt = rows * height;
         int x = side < 2    ? (anchor.left + anchor.right - w) / 2
                 : side == 2 ? anchor.right + gap
                             : anchor.left - w - gap;
@@ -417,21 +494,7 @@ class PreviewPanel {
         theme = OpenThemeData(h, L"Window");
         int round = 2;
         DwmSetWindowAttribute(h, 33, &round, sizeof round);
-        for (int i = 0; i < n; i++) {
-            auto& item = items[i];
-            auto sz = item.size;
-            if (!item.thumbnail || sz.cx < 1 || sz.cy < 1 || height <= footer + 2 * pad || cell <= 2 * pad)
-                continue;
-            float scale = std::min(float(cell - 2 * pad) / sz.cx, float(height - footer - 2 * pad) / sz.cy);
-            int a = int(sz.cx * scale), b = int(sz.cy * scale), left = (i % cols) * cell + (cell - a) / 2,
-                top = (i / cols) * height + (height - footer - b) / 2;
-            DWM_THUMBNAIL_PROPERTIES p{};
-            p.dwFlags = DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY;
-            p.fVisible = TRUE;
-            p.opacity = 255;
-            p.rcDestination = {left, top, left + a, top + b};
-            DwmUpdateThumbnailProperties(item.thumbnail, &p);
-        }
+        placeThumbnails();
         logEvent(L"thumbnail handles " +
                  std::to_wstring(std::count_if(items.begin(), items.end(),
                                                [](auto& i) { return i.thumbnail != nullptr; })));

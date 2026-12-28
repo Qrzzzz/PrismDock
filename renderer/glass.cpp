@@ -22,8 +22,7 @@ static float sdrScale(const wchar_t* name) {
     }
     return 1;
 }
-void Glass::init(HWND h, HMONITOR monitor, RECT rect) {
-    window = h;
+void Glass::prepare(HMONITOR monitor, RECT rect) {
     width = rect.right - rect.left;
     height = rect.bottom - rect.top;
     ComPtr<IDXGIFactory2> factory;
@@ -56,14 +55,6 @@ void Glass::init(HWND h, HMONITOR monitor, RECT rect) {
     s.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     s.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     check(factory->CreateSwapChainForComposition(dev.Get(), &s, nullptr, &swap));
-    ComPtr<IDXGIDevice> dx;
-    check(dev.As(&dx));
-    check(DCompositionCreateDevice(dx.Get(), IID_PPV_ARGS(&comp)));
-    check(comp->CreateTargetForHwnd(h, TRUE, &target));
-    check(comp->CreateVisual(&visual));
-    check(visual->SetContent(swap.Get()));
-    check(target->SetRoot(visual.Get()));
-    check(comp->Commit());
     check(swap->GetBuffer(0, IID_PPV_ARGS(&back)));
     check(dev->CreateRenderTargetView(back.Get(), nullptr, &rtv));
     D3D11_TEXTURE2D_DESC t{};
@@ -97,74 +88,117 @@ void Glass::init(HWND h, HMONITOR monitor, RECT rect) {
     check(dev->CreateSamplerState(&sd, &sampler));
     b.ByteWidth=32;
     check(dev->CreateBuffer(&b,nullptr,&spriteConstants));
-    if (desc.Rotation != DXGI_MODE_ROTATION_IDENTITY)
+    // Duplication and rendering share the immediate context, including implicit driver calls.
+    ComPtr<ID3D11Multithread> guard;
+    if (desc.Rotation == DXGI_MODE_ROTATION_IDENTITY && SUCCEEDED(ctx.As(&guard)))
+        guard->SetMultithreadProtected(TRUE);
+    if (!guard || !guard->GetMultithreadProtected())
         output.Reset();
 }
+void Glass::init(HWND h, HMONITOR monitor, RECT rect) {
+    if (!dev)
+        prepare(monitor, rect);
+    window = h;
+    ComPtr<IDXGIDevice> dx;
+    check(dev.As(&dx));
+    check(DCompositionCreateDevice(dx.Get(), IID_PPV_ARGS(&comp)));
+    check(comp->CreateTargetForHwnd(h, TRUE, &target));
+    check(comp->CreateVisual(&visual));
+    check(visual->SetContent(swap.Get()));
+    check(target->SetRoot(visual.Get()));
+    check(comp->Commit());
+}
 bool Glass::start(RECT area, bool eco) {
-    if(stopping&&capture.joinable())stop();
-    if (capture.joinable())
-        return true;
-    live = false;
-    limitCapture = eco;
-    pending = {};
-    OffsetRect(&area, region.left, region.top);
-    if (!IntersectRect(&samples, &area, &region))
-        samples = region;
-    ComPtr<IDXGIOutputDuplication> dup;
-    if (!output || !SetWindowDisplayAffinity(window, 0x11)) {
+    {
+        std::lock_guard lock(frameLock);
+        if (sampling != Sampling::Paused)
+            return true;
+    }
+    if (!output || (!excluded && !SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE))) {
         logEvent(L"affinity/rotation fallback " + std::to_wstring(GetLastError()));
         return false;
     }
-    // Protect the implicit driver calls that DXGI may issue from the capture thread, too.
-    ComPtr<ID3D11Multithread> guard;
-    auto sourceDevice=dev;auto copy=ctx;
+    excluded = true;
+    if (!capture.joinable())
+        capture = std::thread(&Glass::captureLoop, this);
+    std::lock_guard lock(frameLock);
+    nextArea = area;
+    nextEco = eco;
+    sampling = Sampling::AwaitFrame;
+    return true;
+}
+void Glass::captureLoop() {
+    for (;;) {
+        {
+            std::unique_lock lock(frameLock);
+            resume.wait(lock, [&] { return closing || sampling == Sampling::Requested; });
+            if (closing)
+                return;
+            sampling = Sampling::Running;
+            stopping = false;
+            limitCapture = nextEco;
+            OffsetRect(&nextArea, region.left, region.top);
+            if (!IntersectRect(&samples, &nextArea, &region))
+                samples = region;
+        }
+        // Only this thread creates and releases duplication sessions. A quick reversal
+        // can keep drawing the frozen texture while the previous session finishes.
+        {
+            std::lock_guard lock(pixels);
+            posted = false;
+            pending = {};
+        }
+        if (!stopping)
+            openCapture();
+    }
+}
+void Glass::openCapture() {
+    ComPtr<IDXGIOutputDuplication> dup;
     ComPtr<ID3D11Texture2D> staging;
     D3D11_TEXTURE2D_DESC desc{};
     scene->GetDesc(&desc);
-    desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-    auto hr=ctx.As(&guard);
-    if(SUCCEEDED(hr)){
-        guard->SetMultithreadProtected(TRUE);
-        if(!guard->GetMultithreadProtected())hr=E_FAIL;
-    }
-    if(SUCCEEDED(hr)){
-        ComPtr<IDXGIOutput5> modern;
-        DXGI_FORMAT formats[]={DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_R16G16B16A16_FLOAT};
-        hr=output.As(&modern);
-        if(SUCCEEDED(hr))hr=modern->DuplicateOutput1(sourceDevice.Get(),0,2,formats,&dup);
-        if(SUCCEEDED(hr)){
-            DXGI_OUTDUPL_DESC d{};dup->GetDesc(&d);desc.Format=d.ModeDesc.Format;
-        }else if(hr!=E_ACCESSDENIED){
-            hr=output->DuplicateOutput(sourceDevice.Get(),&dup);
-        }
-        desc.Width = samples.right - samples.left;
-        desc.Height = samples.bottom - samples.top;
-        if(SUCCEEDED(hr))hr=sourceDevice->CreateTexture2D(&desc,nullptr,&staging);
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<IDXGIOutput5> modern;
+    DXGI_FORMAT formats[]{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT};
+    auto hr = output.As(&modern);
+    if (SUCCEEDED(hr))
+        hr = modern->DuplicateOutput1(dev.Get(), 0, 2, formats, &dup);
+    if (SUCCEEDED(hr)) {
+        DXGI_OUTDUPL_DESC d{};
+        dup->GetDesc(&d);
+        desc.Format = d.ModeDesc.Format;
+    } else if (hr != E_ACCESSDENIED)
+        hr = output->DuplicateOutput(dev.Get(), &dup);
+    desc.Width = samples.right - samples.left;
+    desc.Height = samples.bottom - samples.top;
+    if (SUCCEEDED(hr))
+        hr = dev->CreateTexture2D(&desc, nullptr, &staging);
+    fp16 = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+    if (SUCCEEDED(hr) && fp16 && !linearView) {
         desc.Width = width;
         desc.Height = height;
-        if(SUCCEEDED(hr)&&desc.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&!linearView){
-            desc.Usage=D3D11_USAGE_DEFAULT;desc.CPUAccessFlags=0;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-            hr=dev->CreateTexture2D(&desc,nullptr,linear.ReleaseAndGetAddressOf());
-            if(SUCCEEDED(hr))hr=dev->CreateShaderResourceView(linear.Get(),nullptr,&linearView);
-        }
-        if(SUCCEEDED(hr))logEvent(L"capture format "+std::to_wstring(desc.Format)+L" SDR scale "+std::to_wstring(white));
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.CPUAccessFlags = 0;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        hr = dev->CreateTexture2D(&desc, nullptr, linear.ReleaseAndGetAddressOf());
+        if (SUCCEEDED(hr))
+            hr = dev->CreateShaderResourceView(linear.Get(), nullptr, &linearView);
     }
+    if (stopping)
+        return;
     if (FAILED(hr)) {
-        SetWindowDisplayAffinity(window, WDA_NONE);
         logEvent(L"duplication failed " + std::to_wstring(hr));
-        return false;
+        PostMessageW(window, LOST, WPARAM(hr), CaptureFailed);
+        return;
     }
-    stopping = false;
-    posted = false;
-    fp16=desc.Format==DXGI_FORMAT_R16G16B16A16_FLOAT;
-    capture = std::thread(&Glass::worker, this, dup, copy, staging);
-    return true;
+    logEvent(L"capture format " + std::to_wstring(desc.Format) + L" SDR scale " + std::to_wstring(white));
+    worker(dup, ctx, staging);
 }
 void Glass::stop() {
     pause();
-    if (capture.joinable())
-        capture.join();
-    if (window)
+    if (std::exchange(excluded, false))
         SetWindowDisplayAffinity(window, WDA_NONE);
 }
 void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContext> copy,
@@ -243,7 +277,7 @@ void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContex
                     changed |= std::exchange(rows[top - samples.top + j], key) != key;
                 }
                 copy->Unmap(staging.Get(), 0);
-                if (changed) {
+                if (changed && !stopping) {
                     std::lock_guard lock(pixels);
                     if (first)
                         box = {UINT(region.left),  UINT(region.top),    0,
@@ -264,7 +298,7 @@ void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContex
                 // Hold the current frame while DXGI accumulates the next set of dirty rectangles.
                 double now = seconds();
                 nextSample = std::max(nextSample + 1. / 30, now);
-                std::unique_lock lock(clockLock);
+                std::unique_lock lock(frameLock);
                 resume.wait_for(lock, std::chrono::duration<double>(nextSample - now),
                                 [this] { return stopping.load(); });
             }
@@ -272,7 +306,7 @@ void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContex
         }
     } catch (HRESULT hr) {
         if (!stopping)
-            PostMessageW(window, LOST, WPARAM(hr), 0);
+            PostMessageW(window, LOST, WPARAM(hr), hr == DXGI_ERROR_ACCESS_LOST ? CaptureLost : DeviceLost);
     }
 }
 ID3D11ShaderResourceView* Glass::bitmap(const Sprite& sprite) {
@@ -327,6 +361,60 @@ void Glass::upload(const Params& u){
     ctx->OMSetRenderTargets(1,converted.GetAddressOf(),nullptr);
     ctx->PSSetShader(convert.Get(),nullptr,0);ctx->PSSetShaderResources(0,1,linearView.GetAddressOf());
     ctx->Draw(3,0);
+}
+Glass::~Glass() {
+    {
+        std::lock_guard lock(frameLock);
+        closing = true;
+    }
+    frameReady.notify_one();
+    stop();
+    if (presenter.joinable())
+        presenter.join();
+    if (capture.joinable())
+        capture.join();
+}
+void Glass::submit(const Params& params, const vector<Sprite>& sprites, bool dump) {
+    if (!presenter.joinable())
+        presenter = std::thread(&Glass::render, this);
+    {
+        std::lock_guard lock(frameLock);
+        queued.params = params;
+        queued.sprites = sprites;
+        queued.dump |= dump;
+        dirtyFrame = true;
+    }
+    frameReady.notify_one();
+}
+void Glass::render() {
+    auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    Frame frame;
+    for (;;) {
+        {
+            std::unique_lock lock(frameLock);
+            frameReady.wait(lock, [&] { return dirtyFrame || closing; });
+            if (closing)
+                break;
+            std::swap(frame, queued);
+            queued.dump = dirtyFrame = false;
+        }
+        try {
+            draw(frame.params, frame.sprites, frame.dump, frame.dump);
+        } catch (HRESULT hr) {
+            PostMessageW(window, LOST, WPARAM(hr), DeviceLost);
+            break;
+        }
+        frame.sprites.clear();
+        // Present the reveal before DuplicateOutput can occupy the graphics driver.
+        std::lock_guard lock(frameLock);
+        if (sampling == Sampling::AwaitFrame) {
+            sampling = Sampling::Requested;
+            resume.notify_one();
+        }
+    }
+    imaging.Reset();
+    if (SUCCEEDED(com))
+        CoUninitialize();
 }
 void Glass::draw(Params u,const vector<Sprite>& icons,bool dump,bool debug){
     std::unique_lock lock(pixels);

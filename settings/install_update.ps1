@@ -47,9 +47,11 @@ try {
     $backup = Join-Path $stage 'previous.exe'
     $payload = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
-        $entry = $payload.GetEntry("PrismDock-$version-win-x64/PrismDock.exe")
-        if (!$entry) { throw '发布包中缺少 PrismDock.exe。' }
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $next)
+        $entry = @($payload.Entries | Where-Object {
+            $_.FullName.Replace('\','/') -ceq "PrismDock-$version-win-x64/PrismDock.exe"
+        })
+        if ($entry.Count -ne 1) { throw '发布包中应有且仅有一个 PrismDock.exe。' }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry[0], $next)
     } finally {
         $payload.Dispose()
     }
@@ -63,23 +65,42 @@ using System;
 using System.Runtime.InteropServices;
 public static class PrismDockUpdater {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+    public static bool Request(IntPtr h, uint process, uint message) {
+        uint pid;
+        IntPtr result;
+        return h != IntPtr.Zero && GetWindowThreadProcessId(h, out pid) != 0 && pid == process &&
+               SendMessageTimeout(h, message, IntPtr.Zero, IntPtr.Zero, 2, 1500, out result) != IntPtr.Zero &&
+               result != IntPtr.Zero;
+    }
 }
 '@
-    if (!$owner.HasExited) {
-        $windowPid = [uint32]0
-        $window = [IntPtr]$controller
-        [void][PrismDockUpdater]::GetWindowThreadProcessId($window, [ref]$windowPid)
-        if ($windowPid -ne $owner.Id -or
-            ![PrismDockUpdater]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) -or
-            !$owner.WaitForExit(10000)) {
-            throw '无法关闭正在运行的 PrismDock。'
-        }
+    # WM_APP + 13 asks the running instance to exit only if there is no unsaved draft.
+    if ($owner.HasExited -or ![PrismDockUpdater]::Request([IntPtr]$controller, $owner.Id, 0x800D)) {
+        throw '无法安全重启 PrismDock。请保存设置并关闭其他对话框后重试。'
     }
+    if (!$owner.WaitForExit(10000)) { throw '等待 PrismDock 退出超时。' }
     $stopped = $true
     [IO.File]::Replace($next, $exe, $backup)
     $restarted = Start-Process -FilePath $exe -PassThru
-    if ($restarted.WaitForExit(2500)) { throw '新版启动后意外退出。' }
+    # WM_APP + 14 confirms a functioning message loop, including a start during screen lock.
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($restarted.WaitForExit(150)) { throw '新版启动后意外退出。' }
+        $hub = [PrismDockUpdater]::FindWindow('PrismDock.Controller', 'Prism Dock')
+        $ready = [PrismDockUpdater]::Request($hub, $restarted.Id, 0x800E)
+    } until ($ready -or $clock.Elapsed.TotalSeconds -ge 12)
+    if (!$ready) {
+        if (![PrismDockUpdater]::Request($hub, $restarted.Id, 0x800D) -or !$restarted.WaitForExit(5000)) {
+            $reason = "新版尚未就绪，已保留更新备份 $stage"
+            $stage = $null
+            $stopped = $false
+            throw $reason
+        }
+        throw '新版未能就绪。'
+    }
+    if ($restarted.WaitForExit(1200)) { throw '新版启动后意外退出。' }
 } catch {
     $reason = $_.Exception.Message
     if ($stopped) {

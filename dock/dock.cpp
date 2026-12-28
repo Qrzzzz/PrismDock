@@ -16,8 +16,15 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
                         nullptr, nullptr, wc.hInstance, this);
     if (!h)
         throw HRESULT_FROM_WIN32(GetLastError());
+    // Warm the graphics device without attaching the window or starting capture.
+    if (keepWarm())
+        prepared = std::async(std::launch::async, [monitor, r] {
+            auto renderer = std::make_unique<Glass>();
+            renderer->prepare(monitor, r);
+            return renderer;
+        });
     auto drop = new integration::DropTarget;
-    drop->allow = [this]() { return !model.modal; };
+    drop->allow = [this]() { return !model.modal && removing < 0; };
     drop->preview = [this](wstring path) {
         dragPath = std::move(path);
         if (!dragIcon || dragIcon->path != dragPath) {
@@ -98,12 +105,14 @@ void Dock::reorder() {
     vector<Tile> ordered;
     ordered.reserve(model.items.size());
     for (auto& pin : model.items) {
-        auto it = std::find_if(tiles.begin(), tiles.end(), [&](auto& t) { return t.path == pin.path; });
+        auto it = std::find_if(tiles.begin(), tiles.end(),
+                               [&](auto& t) { return t.path == pin.path && t.arguments == pin.arguments; });
         if (it != tiles.end())
-            ordered.push_back(*it);
+            ordered.push_back(std::move(*it));
         else {
             Tile t{};
             t.path = pin.path;
+            t.arguments = pin.arguments;
             if (tiles.empty())
                 t.entry.value = 1.f;
             if (!external && dragPath == pin.path) {
@@ -117,15 +126,15 @@ void Dock::reorder() {
             }
             t.center.value = l.span / 2 + (ordered.size() + .5f - model.items.size() * .5f) * l.step +
                              (ordered.size() < c.pins.size() ? -.5f : .5f) * l.divider;
-            ordered.push_back(t);
+            ordered.push_back(std::move(t));
         }
     }
     tiles = std::move(ordered);
     schedule();
 }
 void Dock::initRenderer() {
-    glass = std::make_unique<Glass>();
     try {
+        glass = prepared.valid() ? prepared.get() : std::make_unique<Glass>();
         glass->init(h, l.monitor, l.area);
         material = Material::Flat;
     } catch (HRESULT e) {
@@ -154,9 +163,7 @@ void Dock::background() {
 void Dock::freezeForSnip() {
     if (wanted && glass) {
         // Stop accepting desktop frames before making the surface capturable.
-        // Glass::start joins the paused worker when sampling resumes.
-        glass->pause();
-        SetWindowDisplayAffinity(h, WDA_NONE);
+        glass->stop();
     }
 }
 void Dock::sharingChanged() {
@@ -176,7 +183,8 @@ int Dock::slot(POINT p) const {
 void Dock::evaluate() {
     if (model.snipping || watch::snippingOverlay(GetForegroundWindow()))
         return;
-    auto state = watch::inspect(l.rest, l.mi.rcMonitor, c.mode, desktop);
+    // The edge override still respects fullscreen and task switching, but needs no overlap scan.
+    auto state = watch::inspect(l.rest, l.mi.rcMonitor, edge ? Mode::Always : c.mode, desktop);
     desktop = state.desktop;
     state.interaction = ((held >= 0 && desktop) ||
                          ((model.modal || model.preview.shown()) && wanted && own(GetForegroundWindow())));
@@ -193,6 +201,11 @@ void Dock::evaluate() {
                          SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
             schedule();
         }
+        return;
+    }
+    // A reveal during startup must not wait for the driver on the message loop.
+    if (show && prepared.valid() && prepared.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        SetTimer(h, 5, 16, nullptr);
         return;
     }
     wanted = show;
@@ -217,10 +230,11 @@ void Dock::evaluate() {
         over = -1;
         if (state.fullscreen || state.switching) {
             if (glass)
-                glass->stop();
+                glass->discardCapture();
             reveal = {};
             ShowWindow(h, SW_HIDE);
-            SetTimer(h, 4, 15000, nullptr);
+            if (!keepWarm())
+                SetTimer(h, 4, 15000, nullptr);
             refresh = false;
         } else
             schedule();
@@ -248,13 +262,16 @@ void Dock::checkEdge(POINT p) {
             corridor.left = l.mi.rcMonitor.left;
         if (c.side == 3)
             corridor.right = l.mi.rcMonitor.right;
-        bool now = at || PtInRect(&corridor, p) || seconds() < edgeUntil || model.preview.sourceIs(h);
+        bool within = at || PtInRect(&corridor, p) || model.preview.sourceIs(h);
+        double remaining = edgeUntil - seconds();
+        bool now = within || remaining > 0;
         if (now != edge) {
             edge = now;
-            evaluate();
+            // Update the controller's scan and screenshot subscriptions along with visibility.
+            PostMessageW(model.hub, RECHECK, 0, 0);
         }
         if (edge)
-            SetTimer(h, 3, 400, nullptr);
+            SetTimer(h, 3, within ? 400 : UINT(std::ceil(remaining * 1000)), nullptr);
     }
 }
 void Dock::tick(double now) {
@@ -268,13 +285,14 @@ void Dock::tick(double now) {
     bool anim = model.animate();
     bool moving = reveal.step(wanted ? 1.f : 0.f, dt, anim, wanted ? 17.f : 16.f, wanted ? 13.f : 9.f);
     if (!wanted && reveal.value <= .001f) {
-        if (!IsWindowVisible(h) && !glass)
+        if (!IsWindowVisible(h))
             return;
         reveal = {};
         if (glass)
-            glass->stop();
+            glass->discardCapture();
         ShowWindow(h, SW_HIDE);
-        SetTimer(h, 4, 15000, nullptr);
+        if (!keepWarm())
+            SetTimer(h, 4, 15000, nullptr);
         return;
     }
     // Translate the complete surface, keeping its contents inside the swap chain.
@@ -415,15 +433,11 @@ void Dock::tick(double now) {
     p.separator = dividerPos;
     p.vertical = l.vertical ? 1.f : 0.f;
     if (glass) {
-        try {
-            bool save = snapshot && wanted && shown > .999f && !moving &&
-                        model.icons.size() == tiles.size() && (glass->ready() || material == Material::Flat);
-            glass->draw(p, sprites, save, save);
-            if (save)
-                snapshot = false;
-        } catch (HRESULT hr) {
-            PostMessageW(h, LOST, hr, 0);
-        }
+        bool save = snapshot && wanted && shown > .999f && !moving && model.icons.size() == tiles.size() &&
+                    (glass->ready() || material == Material::Flat);
+        glass->submit(p, sprites, save);
+        if (save)
+            snapshot = false;
     } else
         InvalidateRect(h, nullptr, FALSE);
     // Eco throttles desktop capture, independently of pointer and animation frames.
@@ -439,7 +453,7 @@ void Dock::paint() {
         auto brush = CreateSolidBrush(model.dark ? RGB(29, 35, 44) : RGB(235, 241, 249));
         FillRect(dc, &hit, brush);
         DeleteObject(brush);
-        for (auto s : sprites)
+        for (const auto& s : sprites)
             if (s.icon)
                 DrawIconEx(dc, int(s.x - s.size / 2), int(s.y - s.size / 2), s.icon, int(s.size), int(s.size),
                            0, nullptr, DI_NORMAL);
@@ -457,7 +471,7 @@ void Dock::hover(POINT p) {
     over = l.index(p, int(tiles.size()));
     float best = 1e9f;
     for (int i = 0; i < int(std::min(tiles.size(), sprites.size())); i++) {
-        auto s = sprites[i];
+        const auto& s = sprites[i];
         float d = fabsf(l.vertical ? s.y - p.y : s.x - p.x);
         if (d < best) {
             over = i;
@@ -641,6 +655,10 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
             KillTimer(h, 6);
             d->showLabel();
         }
+        if (w == 5) {
+            KillTimer(h, 5);
+            PostMessageW(d->model.hub, RECHECK, 0, 0);
+        }
         if (w == 4) {
             KillTimer(h, 4);
             if (!d->wanted && d->glass) {
@@ -652,9 +670,9 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
             d->background();
         if (w == 3) {
             KillTimer(h, 3);
-            POINT p;
-            GetCursorPos(&p);
-            d->checkEdge(p);
+            POINT p{};
+            if (GetCursorPos(&p))
+                d->checkEdge(p);
         }
         return 0;
     case FRAME:
@@ -666,7 +684,7 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
         }
         return 0;
     case LOST:
-        if (HRESULT(w) == DXGI_ERROR_ACCESS_LOST && d->glass) {
+        if (lp != DeviceLost && d->glass) {
             // Only the desktop duplication interface is invalid. Keep the swap chain and icon cache.
             logEvent(L"capture lost");
             d->glass->discardCapture();
@@ -677,7 +695,7 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
             d->material = Material::Cold;
         }
         if (d->wanted) {
-            SetTimer(h, 2, 1500, nullptr);
+            SetTimer(h, 2, lp == CaptureFailed ? 5000 : 1500, nullptr);
             d->schedule();
         }
         return 0;

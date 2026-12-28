@@ -38,6 +38,23 @@ struct Dialog {
     bool layoutChanged = false;
     HWND window{};
     static constexpr UINT closed = WM_APP + 64, applied = WM_APP + 66;
+    vector<int> controls(HWND h) const {
+        vector<int> values{panel.appearance(), fileLimit};
+        for (int k : {10, 12, 13, 14})
+            values.push_back(int(SendDlgItemMessageW(h, k, CB_GETCURSEL, 0, 0)));
+        for (int k : {11, 30, 31, 32, 34, 35, 36, 58, 59})
+            values.push_back(IsDlgButtonChecked(h, k));
+        for (int k = 20; k <= 28; ++k)
+            values.push_back(int(SendDlgItemMessageW(h, k, TBM_GETPOS, 0, 0)));
+        return values;
+    }
+    bool modified(HWND h) const {
+        auto focus = GetFocus();
+        int field = GetDlgCtrlID(focus);
+        return (field >= 60 && field <= 69 && GetParent(focus) == h &&
+                SendMessageW(focus, EM_GETMODIFY, 0, 0)) ||
+               controls(h) != savedControls || draft != cfg.pins || excluded != cfg.excluded;
+    }
     void finish(HWND h, int result) {
         if (window) {
             auto owner = GetWindow(h, GW_OWNER);
@@ -177,17 +194,8 @@ struct Dialog {
             catalog.draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l), panel.theme());
             return TRUE;
         }
-        auto controls = [&] {
-            vector<int> values{panel.appearance(), fileLimit,    selected(10),
-                               selected(12),       selected(13), selected(14)};
-            for (int k : {11, 30, 31, 32, 34, 35, 36, 58, 59})
-                values.push_back(IsDlgButtonChecked(h, k));
-            for (int k = 20; k <= 28; ++k)
-                values.push_back(int(send(k, TBM_GETPOS)));
-            return values;
-        };
         auto loadControls = [&] {
-            auto combo = [&](int k, int i, vector<wstring> options) {
+            auto combo = [&](int k, int i, const vector<wstring>& options) {
                 send(k, CB_RESETCONTENT);
                 for (auto& v : options)
                     send(k, CB_ADDSTRING, 0, LPARAM(v.c_str()));
@@ -205,6 +213,10 @@ struct Dialog {
             for (int i = 1; i < int(monitors.size()); i++)
                 if (monitors[i] == cfg.monitor)
                     monitor = i;
+            if (!monitor && !cfg.monitor.empty()) {
+                monitor = int(monitors.size());
+                list.push_back(cfg.monitor.substr(0, CCHDEVICENAME) + L"（未连接）");
+            }
             combo(12, monitor, list);
             draft = cfg.pins;
             excluded = cfg.excluded;
@@ -219,7 +231,7 @@ struct Dialog {
             CheckDlgButton(h, 30, cfg.motion);
             CheckDlgButton(h, 31, cfg.eco);
             CheckDlgButton(h, 32, startup());
-            savedControls = controls();
+            savedControls = controls(h);
         };
         auto saveControls = [&] {
             bool hide = IsDlgButtonChecked(h, 36), oldHide = integration::desktopBinHidden();
@@ -229,7 +241,10 @@ struct Dialog {
                 return false;
             }
             panel.setPins(draft.size());
-            layoutChanged = cfg.side != selected(13) || cfg.monitor != monitors.at(selected(12)) ||
+            int display = selected(12);
+            const auto& monitor = display == int(monitors.size()) ? cfg.monitor : monitors.at(display);
+            layoutChanged = cfg.mode != Mode(selected(10)) || cfg.edge != bool(IsDlgButtonChecked(h, 11)) ||
+                            cfg.side != selected(13) || cfg.monitor != monitor ||
                             cfg.adaptive != bool(IsDlgButtonChecked(h, 35)) ||
                             cfg.eco != bool(IsDlgButtonChecked(h, 31)) || cfg.excluded != excluded ||
                             cfg.recentFiles != fileLimit || draft != cfg.pins;
@@ -246,7 +261,7 @@ struct Dialog {
             next.pins = draft;
             next.excluded = excluded;
             next.mode = Mode(selected(10));
-            next.monitor = monitors.at(selected(12));
+            next.monitor = monitor;
             next.side = selected(13);
             next.theme = selected(14);
             next.appearance = panel.appearance();
@@ -277,11 +292,11 @@ struct Dialog {
                 return false;
             }
             cfg = std::move(next);
-            savedControls = controls();
+            savedControls = controls(h);
             return true;
         };
         if (switching) {
-            if (controls() != savedControls || draft != cfg.pins || excluded != cfg.excluded) {
+            if (modified(h)) {
                 int choice =
                     MessageBoxW(h, L"切换前保存更改吗？\n选择“否”会放弃本次修改，选择“取消”留在当前页。",
                                 L"有尚未保存的设置", MB_YESNOCANCEL | MB_ICONQUESTION);

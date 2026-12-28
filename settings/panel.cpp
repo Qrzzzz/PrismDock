@@ -264,11 +264,11 @@ void Panel::change(int id) {
             return;
         if (update && update->latest && *update->latest > parseVersion(version).value()) {
             auto prompt = L"下载并安装 PrismDock v" + formatVersion(*update->latest) +
-                          L"？下载完成后程序会重启，届时未保存的设置会丢失。";
+                          L"？下载并校验后会重启程序。若有未保存的设置，本次更新会取消。";
             if (MessageBoxW(window, prompt.c_str(), L"确认更新",
                             MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
                 if (installUpdate(GetWindow(window, GW_OWNER), *update->latest))
-                    SetDlgItemTextW(window, 118, L"下载校验完成后会重启。更新失败时会显示原因，可重试。");
+                    SetDlgItemTextW(window, 118, L"正在下载并校验，完成后将重启。请先保存正在编辑的设置。");
                 else
                     SetDlgItemTextW(window, 118, L"无法启动更新程序，请重试或打开发布说明。");
             }

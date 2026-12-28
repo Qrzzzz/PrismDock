@@ -1,6 +1,7 @@
 #pragma once
 #include "core/config.h"
 #include <functional>
+#include <set>
 #include <condition_variable>
 namespace integration {
 bool desktopBinHidden();
@@ -35,9 +36,8 @@ void activate(HWND);
 bool launch(HWND, const Pin&);
 bool resolveShortcut(Pin&);
 vector<Pin> steamApps();
-inline bool samePin(const Pin& a, const Pin& b) {
-    return samePath(fileTarget(a.path), fileTarget(b.path)) && a.arguments == b.arguments;
-}
+using PinKey = std::pair<wstring, wstring>;
+PinKey pinKey(const Pin& pin);
 void recycle(HWND, const vector<wstring>&);
 bool binFull();
 wstring title(const Pin&, bool menu = false);

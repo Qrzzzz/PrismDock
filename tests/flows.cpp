@@ -195,6 +195,22 @@ int wmain(int argc, wchar_t** argv) {
         if (pointer)
             expect(cls(GetForegroundWindow()) == L"PrismFlowProbe", "preview activates selected application");
         expect(!find(L"PrismPreview"), "selection closes chooser");
+        if (!pointer) {
+            // Retry the same gesture after a failed write. A premature in-memory reorder reverses it.
+            auto blocked = temp / L"PrismDock.ini.new";
+            HANDLE file = CreateFileW(blocked.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+            expect(file != INVALID_HANDLE_VALUE, "lock temporary profile");
+            send(0, 1);
+            HWND error = FindWindowW(L"#32770", L"设置未保存");
+            DWORD pid{};
+            GetWindowThreadProcessId(error, &pid);
+            expect(pid == child.dwProcessId, "save error surfaced");
+            PostMessageW(error, WM_CLOSE, 0, 0);
+            for (int i = 0; i < 50 && IsWindow(error); ++i)
+                Sleep(40);
+            CloseHandle(file);
+        }
         send(0, 1);
         c.load();
         expect(c.pins[1].path == probe.wstring(), "drag reorders and persists");

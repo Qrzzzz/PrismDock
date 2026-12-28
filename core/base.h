@@ -62,6 +62,8 @@ inline void logEvent(const wstring& msg) {
 }
 constexpr UINT RECHECK = WM_APP + 1, FRAME = WM_APP + 2, LOST = WM_APP + 3, TRAY = WM_APP + 4,
                ICONS = WM_APP + 5, RESETDOCK = WM_APP + 6, TASKS_READY = WM_APP + 10;
+// LOST carries the HRESULT in wParam and the failing operation in lParam.
+enum GlassFailure : LPARAM { DeviceLost, CaptureFailed, CaptureLost };
 inline void check(HRESULT hr) {
     if (FAILED(hr))
         throw hr;

@@ -18,12 +18,12 @@ class Recent {
             history.resize(24);
     }
     vector<Pin> collect(const Config& cfg, const vector<integration::Icon>& icons,
-                        const vector<integration::Window>& windows) {
+                        const vector<integration::Window>& windows, int limit) {
         auto out = cfg.pins;
-        if (!cfg.recent) {
+        if (!cfg.recent)
             history.clear();
+        if (!limit)
             return out;
-        }
         auto fg = GetForegroundWindow();
         vector<Entry> opened;
         for (auto& w : windows) {
@@ -45,7 +45,9 @@ class Recent {
                     continue;
                 bool pinned = false;
                 for (size_t i = 0; i < cfg.pins.size(); i++) {
-                    if (integration::matches(w, cfg.pins[i], i < icons.size() ? icons[i] : nullptr)) {
+                    auto icon = i < icons.size() && icons[i] && icons[i]->path == cfg.pins[i].path ? icons[i]
+                                                                                                   : nullptr;
+                    if (integration::matches(w, cfg.pins[i], icon)) {
                         pinned = true;
                         break;
                     }
@@ -74,13 +76,14 @@ class Recent {
             const auto& p = candidate.pin;
             if (cfg.excludes(p.path))
                 return;
-            if (int(out.size() - cfg.pins.size()) >= cfg.recent)
+            if (int(out.size() - cfg.pins.size()) >= limit)
                 return;
             if (std::any_of(out.begin(), out.end(), [&](auto& x) { return same(x, p); }))
                 return;
             for (size_t i = 0; i < cfg.pins.size() && i < icons.size(); i++)
-                if (icons[i] && (integration::samePath(icons[i]->target, p.path) ||
-                                 integration::clientMatch(icons[i]->target, p.path)))
+                if (icons[i] && icons[i]->path == cfg.pins[i].path &&
+                    (integration::samePath(icons[i]->target, p.path) ||
+                     integration::clientMatch(icons[i]->target, p.path)))
                     return;
             if (!p.path.starts_with(apps) &&
                 std::none_of(opened.begin(), opened.end(), [&](auto& x) { return same(p, x.pin); }) &&

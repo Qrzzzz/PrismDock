@@ -6,6 +6,8 @@
 using namespace integration;
 constexpr auto controller = L"PrismDock.Controller";
 constexpr UINT BINCHANGE = WM_APP + 7, SETTINGS = WM_APP + 8;
+// Matched by settings/install_update.ps1 after it verifies the owner process.
+constexpr UINT UPDATE_EXIT = WM_APP + 13, UPDATE_READY = WM_APP + 14;
 enum Command {
     Open = 100,
     NewInstance,
@@ -31,8 +33,9 @@ enum Command {
 class App {
     static constexpr UINT EDGE_MOVE = WM_APP + 9;
     inline static HWND edgeHub{};
-    inline static bool edgePending = false;
-    HHOOK edgeHook{}, snipHook{};
+    inline static std::atomic<bool> edgePending{};
+    std::jthread edgeThread;
+    HHOOK snipHook{};
     static constexpr UINT SNIP = WM_APP + 12;
     bool overlaySeen = false;
     // Only notify the UI thread. Never claim a shortcut or wait for a GPU frame in the hook.
@@ -62,28 +65,39 @@ class App {
             d->freezeForSnip();
         SetTimer(h, 12, 1500, nullptr);
     }
-    inline static POINT edgePoint{};
-    // WH_MOUSE_LL executes on this process's message thread. Never block input or inspect clicks.
+    inline static std::atomic<POINT> edgePoint{};
+    // The hook must never wait for the UI thread to create a device or present a frame.
     static LRESULT CALLBACK pointerEvent(int code, WPARAM w, LPARAM l) {
         if (code == HC_ACTION && w == WM_MOUSEMOVE && edgeHub) {
             edgePoint = reinterpret_cast<MSLLHOOKSTRUCT*>(l)->pt;
-            if (!edgePending)
-                edgePending = PostMessageW(edgeHub, EDGE_MOVE, 0, 0) != FALSE;
+            if (!edgePending.exchange(true) && !PostMessageW(edgeHub, EDGE_MOVE, 0, 0))
+                edgePending = false;
         }
         return CallNextHookEx(nullptr, code, w, l);
     }
     void monitorEdge(bool enabled) {
-        if (enabled && !edgeHook) {
-            edgeHub = h;
-            edgeHook = SetWindowsHookExW(WH_MOUSE_LL, pointerEvent, GetModuleHandleW(nullptr), 0);
-            if (!edgeHook)
-                logEvent(L"edge hook unavailable");
-        } else if (!enabled && edgeHook) {
-            UnhookWindowsHookEx(edgeHook);
-            edgeHook = nullptr;
-            edgeHub = nullptr;
+        if (enabled == edgeThread.joinable())
+            return;
+        if (!enabled) {
+            edgeThread = {};
             edgePending = false;
+            return;
         }
+        edgeHub = h;
+        edgeThread = std::jthread([](std::stop_token stop) {
+            MSG msg{};
+            PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE); // Create the queue before allowing a stop.
+            std::stop_callback quit(stop,
+                                    [id = GetCurrentThreadId()] { PostThreadMessageW(id, WM_QUIT, 0, 0); });
+            auto hook = SetWindowsHookExW(WH_MOUSE_LL, pointerEvent, GetModuleHandleW(nullptr), 0);
+            if (!hook) {
+                logEvent(L"edge hook unavailable");
+                return;
+            }
+            while (GetMessageW(&msg, nullptr, 0, 0) > 0)
+                DispatchMessageW(&msg);
+            UnhookWindowsHookEx(hook);
+        });
     }
     Model model;
     std::unique_ptr<settings::Dialog> preferences;
@@ -121,9 +135,16 @@ class App {
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0);
         model.systemMotion = enabled != FALSE;
     }
-    void save() {
-        if (!c.save())
-            MessageBoxW(h, L"保存失败。请将便携程序放在当前用户可写的文件夹。", L"Prism Dock", MB_ICONERROR);
+    bool commit(Config next) {
+        if (!next.save()) {
+            bool modal = std::exchange(model.modal, true);
+            MessageBoxW(h, L"无法写入 PrismDock.ini，已保留原设置。请检查文件夹的写入权限后重试。",
+                        L"设置未保存", MB_ICONERROR);
+            model.modal = modal;
+            return false;
+        }
+        c = std::move(next);
+        return true;
     }
     void rebuild(bool applyingSettings = false) {
         logEvent(L"rebuild");
@@ -155,18 +176,16 @@ class App {
         for (auto m : selected)
             docks.push_back(std::make_unique<Dock>(model, m));
         evaluate();
-        if (active() || c.recent)
+        if (active() || recentLimit)
             loader.requestScan(model.needIds());
     }
     void refreshRecent(bool force = false) {
         if (locked)
             return;
-        if (!force && (!c.recent || removing >= 0 || model.modal || model.preview.shown() ||
+        if (!force && (!recentLimit || removing >= 0 || model.modal || model.preview.shown() ||
                        std::any_of(docks.begin(), docks.end(), [](auto& d) { return d->interacting(); })))
             return;
-        auto next = model.recent.collect(c, model.icons, model.lastTasks);
-        if (next.size() > c.pins.size() + recentLimit)
-            next.resize(c.pins.size() + recentLimit);
+        auto next = model.recent.collect(c, model.icons, model.lastTasks, recentLimit);
         bool changed = !std::equal(next.begin(), next.end(), model.items.begin(), model.items.end(),
                                    [](auto& a, auto& b) { return a.path == b.path; });
         model.items = std::move(next);
@@ -225,7 +244,6 @@ class App {
             SetTimer(h, 4, 60, nullptr);
     }
     void update(bool resize) {
-        save();
         model.items = c.pins;
         if (resize)
             recentLimit = Layout::limits(c, Layout::displays(c)).recent;
@@ -256,17 +274,18 @@ class App {
             MessageBoxW(h, L"请为已隐藏的桌面回收站保留一个固定位置。", L"无法保存固定项", MB_ICONWARNING);
             return;
         }
-        if (pins.size() > c.pins.size()) {
-            Config next = c;
-            next.pins = pins;
-            if (!Layout::confirm(h, next))
-                return;
-        }
-        c.pins = std::move(pins);
-        update(true);
+        Config next = c;
+        next.pins = std::move(pins);
+        if (next.pins.size() > c.pins.size() && !Layout::confirm(h, next))
+            return;
+        if (commit(std::move(next)))
+            update(true);
     }
     void add(vector<Pin> pins, int position = -1) {
         auto next = c.pins;
+        std::set<PinKey> seen;
+        for (auto& pin : next)
+            seen.insert(pinKey(pin));
         if (position < 0 || position > int(next.size()))
             position = int(next.size());
         for (auto& pin : pins) {
@@ -277,7 +296,7 @@ class App {
                             MB_ICONWARNING);
                 return;
             }
-            if (std::any_of(next.begin(), next.end(), [&](auto& p) { return samePin(p, pin); }))
+            if (!seen.insert(pinKey(pin)).second)
                 continue;
             if (next.size() >= 256) {
                 MessageBoxW(h, L"最多可固定 256 项。请先取消固定部分项目。", L"未添加固定项", MB_ICONWARNING);
@@ -286,6 +305,15 @@ class App {
             next.insert(next.begin() + position++, std::move(pin));
         }
         replacePins(std::move(next));
+    }
+    void removePin(int i) {
+        Config next = c;
+        next.pins.erase(next.pins.begin() + i);
+        if (commit(std::move(next)))
+            update(true);
+        else
+            for (auto& d : docks)
+                d->reorder(); // Restore the tile after a failed animated removal.
     }
     void move(int i, int j) {
         if (removing >= 0)
@@ -307,10 +335,8 @@ class App {
                 for (auto& d : docks)
                     d->unpin(i);
                 SetTimer(h, 7, 275, nullptr);
-            } else {
-                c.pins.erase(c.pins.begin() + i);
-                update(true);
-            }
+            } else
+                removePin(i);
             return;
         }
         if (j >= int(c.pins.size()))
@@ -322,7 +348,10 @@ class App {
             items.erase(items.begin() + i);
             items.insert(items.begin() + j, std::move(item));
         };
-        shift(c.pins);
+        Config next = c;
+        shift(next.pins);
+        if (!commit(std::move(next)))
+            return;
         shift(model.icons);
         shift(model.running);
         update(false);
@@ -345,8 +374,10 @@ class App {
         }
         settings::Dialog dialog{c};
         if (id == ExcludeRecent && index >= int(c.pins.size()) && index < int(model.items.size())) {
-            c.excluded.push_back(model.items[index].path);
-            save();
+            Config next = c;
+            next.excluded.push_back(model.items[index].path);
+            if (!commit(std::move(next)))
+                return;
             refreshRecent(true);
             model.scan(model.lastTasks);
             return;
@@ -367,9 +398,10 @@ class App {
         if (id == Quit)
             PostMessageW(h, WM_CLOSE, 0, 0);
         if (id >= Desktop && id <= Always) {
-            c.mode = Mode(id - Desktop);
-            save();
-            pendingReset = true;
+            Config next = c;
+            next.mode = Mode(id - Desktop);
+            if (commit(std::move(next)))
+                pendingReset = true;
         }
         if (id == Add || id == AddFolder)
             add({Pin{settings::choose(h, id == AddFolder)}});
@@ -391,8 +423,10 @@ class App {
         if (id == Edit) {
             dialog.pin = p;
             if (dialog.open(h, 102)) {
-                c.pins[index] = dialog.pin;
-                update(false);
+                Config next = c;
+                next.pins[index] = std::move(dialog.pin);
+                if (commit(std::move(next)))
+                    update(false);
             }
         }
         if (id == Unpin)
@@ -509,6 +543,15 @@ class App {
         case SNIP:
             beginSnip();
             return 0;
+        case UPDATE_READY:
+            return locked || (!waitingIcons && !docks.empty());
+        case UPDATE_EXIT:
+            if (GetCapture() || removing >= 0 ||
+                (model.modal && (!preferences || !IsWindowEnabled(preferences->window) ||
+                                 preferences->modified(preferences->window))))
+                return FALSE;
+            PostQuitMessage(0);
+            return TRUE;
         case WM_CLOSE:
             logEvent(L"close");
             PostQuitMessage(0);
@@ -580,13 +623,13 @@ class App {
                             model.lastWeixin = fg;
                     }
                 }
-                if (w == EVENT_SYSTEM_FOREGROUND && c.recent)
+                if (w == EVENT_SYSTEM_FOREGROUND && recentLimit)
                     SetTimer(h, 9, 220, nullptr);
             } else if (!queued) {
                 queued = true;
                 SetTimer(h, 1, 40, nullptr);
             }
-            if (w == EVENT_OBJECT_NAMECHANGE && c.recent && !active())
+            if (w == EVENT_OBJECT_NAMECHANGE && recentLimit && !active())
                 SetTimer(h, 9, 160, nullptr);
             if (w != EVENT_OBJECT_LOCATIONCHANGE && active())
                 SetTimer(h, 4, 140, nullptr);
@@ -605,10 +648,8 @@ class App {
             }
             if (w == 7 && removing >= 0) {
                 int i = std::exchange(removing, -1);
-                if (i < int(c.pins.size())) {
-                    c.pins.erase(c.pins.begin() + i);
-                    update(true);
-                }
+                if (i < int(c.pins.size()))
+                    removePin(i);
             }
             if (w == 8) {
                 evaluate();
@@ -623,7 +664,7 @@ class App {
                                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     }
             }
-            if (w == 9 && !locked && c.recent && !active())
+            if (w == 9 && !locked && recentLimit && !active())
                 loader.requestScan(model.needIds());
             if (w == 10 && model.shareView)
                 command(Snapshot);
@@ -669,9 +710,9 @@ class App {
                 return 0;
             }
             if (l == WM_RBUTTONUP) {
-                POINT p;
-                GetCursorPos(&p);
-                menu(-1, p);
+                POINT p{};
+                if (GetCursorPos(&p))
+                    menu(-1, p);
             }
             if (l == WM_LBUTTONUP)
                 PostMessageW(h, SETTINGS, 0, 0);
@@ -679,8 +720,9 @@ class App {
         }
         case EDGE_MOVE: {
             edgePending = false;
-            POINT p = edgePoint;
-
+            if (!edgeThread.joinable() || locked)
+                return 0;
+            POINT p = edgePoint.load();
             for (auto& d : docks)
                 if (!d->displayed() || d->edgeActive())
                     d->checkEdge(p);
@@ -736,19 +778,20 @@ class App {
                 MessageBoxW(h, L"无法开启自启动，可在「设置 → 常规」中重试。", L"PrismDock", MB_ICONWARNING);
         }
         model.move = [this](int i, int j) {
-            if (!preferences)
+            if (!model.modal)
                 move(i, j);
         };
         model.drop = [this](vector<wstring> paths, bool trash, int position) {
-            if (preferences)
+            if (model.modal || removing >= 0)
                 return;
             model.modal = true;
             if (trash) {
                 recycle(h, paths);
             } else {
                 vector<Pin> pins;
+                pins.reserve(paths.size());
                 for (auto& path : paths)
-                    pins.push_back({path});
+                    pins.push_back({std::move(path)});
                 add(std::move(pins), position);
             }
             done();
