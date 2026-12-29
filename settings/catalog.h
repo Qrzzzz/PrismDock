@@ -178,6 +178,8 @@ struct Catalog {
                 continue;
             if (*q) {
                 auto text = e.pin.path.starts_with(L"steam://") ? e.label + L" Steam" : e.label;
+                if (integration::isWeb(e.pin.path))
+                    text += L" 网页 " + e.pin.path;
                 if (FindNLSStringEx(LOCALE_NAME_USER_DEFAULT, FIND_FROMSTART | NORM_IGNORECASE, text.c_str(),
                                     -1, q, -1, nullptr, nullptr, nullptr, 0) < 0)
                     continue;
@@ -238,12 +240,21 @@ struct Catalog {
         r.right -= 4 * unit;
         auto font = (HFONT)SendMessageW(list, WM_GETFONT, 0, 0);
         bool steam = e.pin.path.starts_with(L"steam://");
-        if (e.pinned || steam) {
+        bool web = integration::isWeb(e.pin.path);
+        if (e.pinned || steam || web) {
             auto tag = r;
-            tag.left = tag.right - (steam && e.pinned ? 10 : 6) * unit;
+            tag.left = tag.right - ((steam || web) && e.pinned ? 10 : 6) * unit;
             r.right = tag.left - unit / 2;
-            p.text(tag, steam ? (e.pinned ? L"Steam · 已固定" : L"Steam") : L"已固定", font, colors.muted,
-                   DT_RIGHT);
+            auto caption = web     ? (e.pinned ? L"网页 · 已固定" : L"网页")
+                           : steam ? (e.pinned ? L"Steam · 已固定" : L"Steam")
+                                   : L"已固定";
+            p.text(tag, caption, font, colors.muted, DT_RIGHT);
+        }
+        if (web) {
+            auto detail = r;
+            detail.top = r.bottom = (r.top + r.bottom) / 2;
+            auto address = e.pin.path.substr(0, e.pin.path.find_first_of(L"?#"));
+            p.text(detail, address.c_str(), font, colors.muted);
         }
         p.text(r, e.label.c_str(), font, colors.text);
         if ((d.itemState & ODS_FOCUS) && !(d.itemState & ODS_NOFOCUSRECT))

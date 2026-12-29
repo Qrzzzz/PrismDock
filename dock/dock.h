@@ -47,7 +47,7 @@ struct Model {
     // Resolve the clicked target again. Explorer may have navigated in the same HWND.
     vector<integration::Window> targets(size_t i) const {
         auto pin = items[i];
-        if (!pin.arguments.empty())
+        if (!pin.arguments.empty() || integration::isWeb(pin.path))
             return {};
         auto icon = iconFor(i);
         fs::path target(icon ? icon->target : pin.path);

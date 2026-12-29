@@ -136,18 +136,28 @@ struct Layout {
         float a = vertical ? p.y : p.x;
         return std::clamp(int(floorf((a - span / 2) / step + n * .5f)), 0, n - 1);
     }
-    bool onEdge(POINT p, int side) const {
-        auto r = mi.rcMonitor;
-        if (!PtInRect(&r, p))
-            return false;
-        float a = vertical ? p.y - area.top : p.x - area.left;
-        if (fabsf(a - span * .5f) > std::min(length * .5f, 160 * dpi))
-            return false;
+    static RECT edgeZone(const MONITORINFO& mi, float dpi, int side, int width) {
+        auto r = mi.rcMonitor, w = mi.rcWork;
+        int half = int((80 << width) * dpi);
         int band = std::max(4, int(dpi * 10));
-        auto w = mi.rcWork;
-        return side == 0   ? p.y >= w.bottom - band
-               : side == 1 ? p.y < w.top + band
-               : side == 2 ? p.x < w.left + band
-                           : p.x >= w.right - band;
+        if (side < 2) {
+            int center = w.left + (w.right - w.left) / 2;
+            r.left = center - half;
+            r.right = center + half;
+            if (side == 0)
+                r.top = w.bottom - band;
+            else
+                r.bottom = w.top + band;
+        } else {
+            int center = w.top + (w.bottom - w.top) / 2;
+            r.top = center - half;
+            r.bottom = center + half;
+            if (side == 2)
+                r.right = w.left + band;
+            else
+                r.left = w.right - band;
+        }
+        IntersectRect(&r, &r, &mi.rcMonitor);
+        return r;
     }
 };

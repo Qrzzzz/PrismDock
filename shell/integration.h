@@ -34,6 +34,9 @@ bool clientMatch(const wstring& path, const wstring& exe);
 bool matches(const Window&, const Pin&, const Icon&);
 void activate(HWND);
 bool launch(HWND, const Pin&);
+wstring droppedWebLink(IDataObject*);
+bool isWeb(const wstring&);
+wstring webHost(const wstring&);
 bool resolveShortcut(Pin&);
 vector<Pin> steamApps();
 using PinKey = std::pair<wstring, wstring>;
@@ -68,6 +71,7 @@ struct Loader {
 class DropTarget final : public IDropTarget {
     ULONG refs = 1;
     bool accepted = false;
+    wstring web;
 
   public:
     std::function<bool()> allow;

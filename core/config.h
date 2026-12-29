@@ -12,7 +12,7 @@ struct Config {
     Mode mode = Mode::Desktop;
     // Appearance bits: dark, acrylic, follow system (overrides dark). Values 0–3 preserve legacy choices.
     int side = 0, size = 50, gap = 9, radius = 24, margin = 10, opacity = 96, bend = 18, blur = 4, tint = 22,
-        theme = 0, appearance = 6;
+        theme = 0, appearance = 6, edgeWidth = 1;
     bool edge = true, motion = true, eco = false, names = true, adaptive = false;
     bool trashHint = true, genie = false;
     int recent = 0, recentFiles = 8;
@@ -63,6 +63,7 @@ struct Config {
         theme = n(L"theme", 0, 0, 2);
         appearance = n(L"appearance", 6, 0, 6);
         edge = n(L"edge", 1, 0, 1);
+        edgeWidth = n(L"edgeWidth", 1, 0, 2);
         genie = n(L"genie", 0, 0, 1);
         trashHint = n(L"trashHint", 1, 0, 1);
         names = n(L"names", 1, 0, 1);
@@ -135,6 +136,7 @@ struct Config {
         if (appearance >= 0)
             num(L"appearance", appearance);
         num(L"edge", edge);
+        num(L"edgeWidth", edgeWidth);
         num(L"names", names);
         num(L"genie", genie);
         num(L"trashHint", trashHint);

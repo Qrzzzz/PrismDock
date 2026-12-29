@@ -133,8 +133,17 @@ static std::wstring_view cleanPath(std::wstring_view path) {
 }
 PinKey pinKey(const Pin& pin) {
     auto path = fileTarget(pin.path);
-    path.resize(cleanPath(path).size());
-    CharLowerBuffW(path.data(), DWORD(path.size()));
+    if (isWeb(path)) {
+        // HTTP paths, query values and fragments can all be case sensitive.
+        auto split = path.find(L"://");
+        auto end = split == wstring::npos ? 0 : path.find_first_of(L"/?#", split + 3);
+        CharLowerBuffW(path.data(), DWORD(std::min(end, path.size())));
+        if (end == wstring::npos)
+            path += L"/";
+    } else {
+        path.resize(cleanPath(path).size());
+        CharLowerBuffW(path.data(), DWORD(path.size()));
+    }
     return {std::move(path), pin.arguments};
 }
 bool samePath(std::wstring_view a, std::wstring_view b) {
@@ -220,69 +229,11 @@ static wstring appid(IPropertyStore* store) {
     PropVariantClear(&v);
     return id;
 }
-bool resolveShortcut(Pin& pin) {
-    auto original = fs::path(pin.path);
-    auto ext = original.extension();
-    if (_wcsicmp(ext.c_str(), L".lnk") && _wcsicmp(ext.c_str(), L".url"))
-        return true;
-    if (!original.is_absolute())
-        return true;
-    Pin result{L"", original.stem().wstring()};
-    wchar_t value[8192]{};
-    if (!_wcsicmp(ext.c_str(), L".url")) {
-        auto read = [&](LPCWSTR key) {
-            GetPrivateProfileStringW(L"InternetShortcut", key, L"", value, 8192, original.c_str());
-            return wstring(value);
-        };
-        result.path = read(L"URL");
-        if (result.path.empty())
-            return false;
-        result.icon = read(L"IconFile");
-        if (result.path.starts_with(L"steam://rungameid/"))
-            for (const auto& game : steamApps())
-                if (samePath(game.path, result.path)) {
-                    result.directory = game.directory;
-                    if (result.icon.empty())
-                        result.icon = game.icon;
-                    break;
-                }
-    } else {
-        ComPtr<IShellLinkW> link;
-        ComPtr<IPersistFile> file;
-        if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) ||
-            FAILED(link.As(&file)) || FAILED(file->Load(original.c_str(), STGM_READ)))
-            return false;
-        if (SUCCEEDED(link->GetPath(value, 8192, nullptr, 0)))
-            result.path = value;
-        if (result.path.empty()) {
-            PIDLIST_ABSOLUTE pidl{};
-            PWSTR target{};
-            if (SUCCEEDED(link->GetIDList(&pidl)) && pidl &&
-                SUCCEEDED(SHGetNameFromIDList(pidl, SIGDN_DESKTOPABSOLUTEPARSING, &target))) {
-                result.path = target;
-                CoTaskMemFree(target);
-            }
-            CoTaskMemFree(pidl);
-        }
-        if (result.path.empty() || samePath(result.path, pin.path))
-            return false;
-        if (link->GetArguments(value, 8192) == S_OK)
-            result.arguments = value;
-        if (link->GetWorkingDirectory(value, 8192) == S_OK)
-            result.directory = value;
-        int index{};
-        if (link->GetIconLocation(value, 8192, &index) == S_OK && *value && index == 0 &&
-            !samePath(value, pin.path))
-            result.icon = value;
-    }
-    if (result.arguments.size() >= 8190 || result.path.size() >= 8191)
-        return false;
-    pin = std::move(result);
-    return true;
-}
 wstring title(const Pin& p, bool menu) {
     if (p.path == bin)
         return p.name.empty() ? L"回收站" : p.name;
+    if (isWeb(p.path))
+        return p.name.empty() ? webHost(p.path) : p.name;
     fs::path path(fileTarget(p.path));
     auto attr = GetFileAttributesW(path.c_str());
     if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
@@ -316,7 +267,7 @@ Icon load(const Pin& p, int binState) {
             }
         }
     }
-    if (!_wcsicmp(fs::path(p.path).extension().c_str(), L".lnk")) {
+    if (!isWeb(p.path) && !_wcsicmp(fs::path(p.path).extension().c_str(), L".lnk")) {
         ComPtr<IShellLinkW> l;
         ComPtr<IPersistFile> file;
         ComPtr<IPropertyStore> store;
@@ -336,15 +287,36 @@ Icon load(const Pin& p, int binState) {
         wstring path = wstring(dll) + L"\\shell32.dll";
         SHDefExtractIconW(path.c_str(), binState ? 32 : 31, 0, &a->image, nullptr, MAKELONG(96, 32));
     }
-    auto path = p.icon.empty() ? fileTarget(p.path) : p.icon;
-    if (p.path.starts_with(L"steam://") && fs::path(path).extension() == L".jpg")
+    bool web = isWeb(p.path);
+    auto path = p.icon.empty() ? (web ? wstring{} : fileTarget(p.path)) : p.icon;
+    int index = 0;
+    if (!p.icon.empty()) {
+        auto comma = path.rfind(L',');
+        if (comma != wstring::npos) {
+            wchar_t* end{};
+            auto value = wcstol(path.c_str() + comma + 1, &end, 10);
+            if (!*end && end != path.c_str() + comma + 1) {
+                index = int(value);
+                path.resize(comma);
+            }
+        }
+    }
+    auto ext = fs::path(path).extension();
+    if (p.path.starts_with(L"steam://") && ext == L".jpg")
         a->image = steamIcon(path);
     // Prefer the embedded, high-resolution application icon without opening Shell image lists.
-    if (!a->image && !_wcsicmp(fs::path(path).extension().c_str(), L".exe"))
-        SHDefExtractIconW(path.c_str(), 0, 0, &a->image, nullptr, MAKELONG(96, 32));
-    if (!a->image && !_wcsicmp(fs::path(path).extension().c_str(), L".ico"))
+    if (!a->image && (!_wcsicmp(ext.c_str(), L".exe") || !_wcsicmp(ext.c_str(), L".dll")))
+        SHDefExtractIconW(path.c_str(), index, 0, &a->image, nullptr, MAKELONG(96, 32));
+    if (!a->image && !_wcsicmp(ext.c_str(), L".ico"))
         a->image = (HICON)LoadImageW(nullptr, path.c_str(), IMAGE_ICON, 96, 96, LR_LOADFROMFILE);
-    if (!a->image) {
+    if (!a->image && web) {
+        // Use the registered Internet Shortcut icon without resolving a URL or fetching a favicon.
+        SHFILEINFOW info{};
+        if (SHGetFileInfoW(L"link.url", FILE_ATTRIBUTE_NORMAL, &info, sizeof info,
+                           SHGFI_USEFILEATTRIBUTES | SHGFI_ICON | SHGFI_LARGEICON))
+            a->image = info.hIcon;
+    }
+    if (!a->image && !web) {
         PIDLIST_ABSOLUTE pidl = nullptr;
         SHParseDisplayName(path.c_str(), nullptr, &pidl, 0, nullptr);
         SHFILEINFOW info{};
@@ -562,6 +534,8 @@ vector<Window> windows(bool needIds, bool folders) {
     return std::move(scan.result);
 }
 bool matches(const Window& v, const Pin& p, const Icon& a) {
+    if (isWeb(p.path) || !p.arguments.empty())
+        return false;
     auto& target = a ? a->target : p.path;
     if (p.path.starts_with(L"steam://rungameid/") && !p.directory.empty() &&
         v.exe.size() > p.directory.size() && v.exe[p.directory.size()] == L'\\' &&
@@ -666,6 +640,11 @@ bool launch(HWND owner, const Pin& pin) {
     SHELLEXECUTEINFOW s{sizeof s};
     s.hwnd = owner;
     s.lpFile = path.c_str();
+    if (isWeb(path)) {
+        s.lpVerb = L"open";
+        s.nShow = SW_SHOWNORMAL;
+        return !webHost(path).empty() && ShellExecuteExW(&s);
+    }
     if (!pin.arguments.empty())
         s.lpParameters = pin.arguments.c_str();
     if (!pin.directory.empty() && fs::path(path).is_absolute())
@@ -720,7 +699,15 @@ void recycle(HWND h, const vector<wstring>& paths) {
 }
 static FORMATETC format{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
 HRESULT DropTarget::DragEnter(IDataObject* o, DWORD k, POINTL p, DWORD* effect) {
-    accepted = (!allow || allow()) && o->QueryGetData(&format) == S_OK;
+    web.clear();
+    accepted = !allow || allow();
+    if (accepted && o->QueryGetData(&format) != S_OK) {
+        web = droppedWebLink(o);
+        accepted = !web.empty();
+        if (accepted && preview)
+            preview(web);
+        return DragOver(k, p, effect);
+    }
     STGMEDIUM medium{};
     if (accepted && preview && SUCCEEDED(o->GetData(&format, &medium))) {
         wchar_t path[32768]{};
@@ -732,19 +719,27 @@ HRESULT DropTarget::DragEnter(IDataObject* o, DWORD k, POINTL p, DWORD* effect) 
 }
 HRESULT DropTarget::DragOver(DWORD, POINTL p, DWORD* effect) {
     bool bin = hover({p.x, p.y}, accepted);
-    *effect = accepted ? (*effect & (bin ? DROPEFFECT_MOVE : DROPEFFECT_COPY)) : DROPEFFECT_NONE;
+    if (!accepted || (bin && !web.empty()))
+        *effect = DROPEFFECT_NONE;
+    else if (bin)
+        *effect &= DROPEFFECT_MOVE;
+    else
+        *effect = (*effect & DROPEFFECT_COPY) ? DROPEFFECT_COPY : (*effect & DROPEFFECT_LINK);
     return S_OK;
 }
 HRESULT DropTarget::DragLeave() {
     hover({}, false);
     accepted = false;
+    web.clear();
     return S_OK;
 }
 HRESULT DropTarget::Drop(IDataObject* o, DWORD k, POINTL p, DWORD* effect) {
     DragOver(k, p, effect);
     STGMEDIUM medium{};
     vector<wstring> paths;
-    if (*effect && SUCCEEDED(o->GetData(&format, &medium))) {
+    if (*effect && !web.empty())
+        paths.push_back(web);
+    else if (*effect && SUCCEEDED(o->GetData(&format, &medium))) {
         auto hd = (HDROP)medium.hGlobal;
         UINT count = DragQueryFileW(hd, 0xffffffff, nullptr, 0);
         for (UINT i = 0; i < count; i++) {

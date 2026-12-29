@@ -36,7 +36,7 @@ void Panel::draw(Paint& p) {
     auto& c = colors;
     if (auxiliary) {
         p.fill(p.clip, c.canvas);
-        for (int id : {40, 41, 50, 51, 55}) {
+        for (int id : {40, 41, 44, 50, 51, 55}) {
             auto child = GetDlgItem(window, id);
             if (!child)
                 continue;
@@ -69,8 +69,8 @@ void Panel::draw(Paint& p) {
         p.text(content(460, 17, 306, 42), L"点击数值输入，双击滑块恢复默认值", small, c.muted, DT_RIGHT);
     auto divider = [&](int y) { p.fill(content(228, y, 538, 1), mix(c.paper, c.border, .7f)); };
     if (page == General) {
-        divider(222);
-        divider(402);
+        divider(269);
+        divider(413);
     } else if (page == Layout) {
         divider(186);
     } else if (page == Appearance) {
@@ -129,6 +129,8 @@ void Panel::drawItem(Paint& p, Item& it) {
         const wchar_t* detail = nullptr;
         if (id >= 120 && id <= 129)
             detail = help[id - 120];
+        if (id == 130)
+            detail = L"拖动滑块，在屏幕边缘预览范围";
         if (id == 116)
             detail = L"只影响最近使用，不影响固定项";
         if (id == 110) {
@@ -205,6 +207,8 @@ void Panel::drawItem(Paint& p, Item& it) {
     }
     case Slider: {
         SliderTrack track(h, px(16));
+        if (id == 17)
+            mid = px(16);
         int center = track.x(track.value);
         bool pressed = GetCapture() == h;
         float emphasis = pressed || focus ? 1.f : hover;
@@ -216,6 +220,16 @@ void Panel::drawItem(Paint& p, Item& it) {
         int anchor = id == 29 ? track.hi : int(SendMessageW(h, TBM_GETTIC, 0, 0));
         for (int v = track.lo; v <= track.hi; ++v) {
             int x = track.x(v);
+            if (id == 17) {
+                static constexpr const wchar_t* labels[] = {L"窄", L"标准", L"宽"};
+                if (v != track.value)
+                    p.fill({x - px(2), mid - px(2), x + px(2), mid + px(2)},
+                           v < track.value ? c.onAccent : c.muted, px(2));
+                if (v < 3)
+                    p.text({x - px(16), px(30), x + px(16), r.bottom}, labels[v], small,
+                           v == track.value ? action : c.muted, DT_CENTER);
+                continue;
+            }
             bool major = v == anchor;
             int width = major ? px(3) : 1;
             p.fill({x - width / 2, mid + px(major ? 9 : 12), x + (width + 1) / 2, mid + px(16)},
@@ -389,7 +403,7 @@ LRESULT CALLBACK Panel::controlProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR
             int delta = GET_X_LPARAM(l) - track.x(track.value);
             RECT bounds{};
             GetClientRect(h, &bounds);
-            int dy = GET_Y_LPARAM(l) - bounds.bottom / 2;
+            int dy = GET_Y_LPARAM(l) - (id == 17 ? panel.px(16) : bounds.bottom / 2);
             panel.grabOffset = std::hypot(delta, dy) <= panel.px(11) ? delta : 0;
             SetCapture(h);
             InvalidateRect(h, nullptr, FALSE);
@@ -420,6 +434,8 @@ LRESULT CALLBACK Panel::controlProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR
         if (!it.tracking && it.kind != Label && it.kind != Number) {
             TRACKMOUSEEVENT e{sizeof e, TME_LEAVE, h, 0};
             it.tracking = TrackMouseEvent(&e) != FALSE;
+            if (id == 17)
+                SendMessageW(panel.window, WM_HSCROLL, TB_THUMBTRACK, LPARAM(h));
             panel.startMotion();
         }
         break;

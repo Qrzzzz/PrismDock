@@ -19,6 +19,7 @@ enum Command {
     Empty,
     Add,
     AddFolder,
+    AddWeb,
     Apps,
     Bin,
     Settings,
@@ -403,6 +404,8 @@ class App {
             if (commit(std::move(next)))
                 pendingReset = true;
         }
+        if (id == AddWeb && dialog.open(h, 105))
+            add({std::move(dialog.pin)});
         if (id == Add || id == AddFolder)
             add({Pin{settings::choose(h, id == AddFolder)}});
         if (id == Apps && dialog.open(h, 103))
@@ -422,7 +425,9 @@ class App {
         auto p = c.pins[index];
         if (id == Edit) {
             dialog.pin = p;
-            if (dialog.open(h, 102)) {
+            // Detach older shortcuts from their source files on save.
+            resolveShortcut(dialog.pin);
+            if (dialog.open(h, isWeb(dialog.pin.path) ? 105 : 102)) {
                 Config next = c;
                 next.pins[index] = std::move(dialog.pin);
                 if (commit(std::move(next)))
@@ -495,7 +500,7 @@ class App {
                 row(Close, L"关闭所有窗口");
             }
             sep();
-            row(Edit, L"编辑名称和图标…");
+            row(Edit, isWeb(pin.path) ? L"编辑网页…" : L"编辑名称和图标…");
             bool lockedBin = pin.path == bin && integration::desktopBinHidden();
             row(Unpin, lockedBin ? L"显示桌面回收站后可取消固定" : L"取消固定",
                 c.pins.size() > 1 && !lockedBin ? 0 : MF_GRAYED);
@@ -509,6 +514,7 @@ class App {
         row(Apps, L"管理固定项…");
         row(Add, L"固定文件或快捷方式…");
         row(AddFolder, L"固定文件夹…");
+        row(AddWeb, L"固定网页…");
         if (std::none_of(c.pins.begin(), c.pins.end(), [](auto& a) { return a.path == bin; }))
             row(Bin, L"固定回收站");
         sep();

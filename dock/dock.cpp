@@ -56,8 +56,8 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
         int nearest =
             std::clamp(int(floorf((axis - l.span * .5f + l.divider * .5f) / l.step + n * .5f)), 0, n - 1);
         float binPos = l.span * .5f + (nearest + .5f - n * .5f) * l.step - l.divider * .5f;
-        trashHover = nearest < int(c.pins.size()) && c.pins[nearest].path == bin &&
-                     fabsf(axis - binPos) < l.icon * .46f;
+        trashHover = !integration::isWeb(dragPath) && nearest < int(c.pins.size()) &&
+                     c.pins[nearest].path == bin && fabsf(axis - binPos) < l.icon * .46f;
         insertion = slot(p);
         lastInsert = insertion;
         over = trashHover ? nearest : -1;
@@ -243,7 +243,8 @@ void Dock::evaluate() {
 void Dock::checkEdge(POINT p) {
     if (c.mode != Mode::Intelligent || !c.edge)
         return;
-    bool at = l.onEdge(p, c.side);
+    auto zone = Layout::edgeZone(l.mi, l.dpi, c.side, c.edgeWidth);
+    bool at = PtInRect(&zone, p);
     if (at || edge) {
         if (at && !edge)
             edgeUntil = seconds() + .2;

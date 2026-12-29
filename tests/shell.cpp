@@ -23,7 +23,41 @@ static void CALLBACK chooseApp(HWND, UINT, UINT_PTR id, DWORD) {
     if (count)
         KillTimer(nullptr, id);
 }
+static bool shortcuts() {
+    auto dir = fs::temp_directory_path() / (L"PrismLinks-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                                            std::to_wstring(GetTickCount64()));
+    if (!fs::create_directory(dir))
+        return false;
+    auto url = dir / L"网页.url", lnk = dir / L"入口.lnk";
+    std::ofstream(url, std::ios::binary)
+        << "\xef\xbb\xbf[InternetShortcut]\r\nURL=https://Example.org/中文?ID=Ab#X\r\n";
+    ComPtr<IShellLinkW> link;
+    ComPtr<IPersistFile> save;
+    check(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)));
+    check(link->SetPath(url.c_str()));
+    check(link.As(&save));
+    check(save->Save(lnk.c_str(), TRUE));
+    Pin p{lnk.wstring()};
+    Config cfg;
+    cfg.file = dir / L"pins.ini";
+    if (!resolveShortcut(p))
+        return false;
+    cfg.pins = {p};
+    if (!cfg.save())
+        return false;
+    fs::remove(lnk);
+    fs::remove(url);
+    cfg.load();
+    fs::remove(cfg.file);
+    fs::remove(dir);
+    return cfg.pins == vector<Pin>{p} && p.name == L"入口" && p.path == L"https://Example.org/中文?ID=Ab#X" &&
+           pinKey(p) == pinKey({L"https://example.org/中文?ID=Ab#X"}) &&
+           pinKey(p) != pinKey({L"https://example.org/中文?ID=ab#X"}) && load(p)->image;
+}
 static int run() {
+    if (!shortcuts())
+        return 6;
+    puts("PASS nested Shell and UTF-8 web shortcuts survive source removal");
     Config cfg;
     settings::Dialog d{cfg};
     auto timer = SetTimer(nullptr, 0, 700, chooseApp);
@@ -58,6 +92,24 @@ static int run() {
     if (action != DROPEFFECT_NONE || result.size() != 1 || _wcsicmp(filename.c_str(), result[0].c_str()))
         return 4;
     puts("PASS Shell IDataObject file drop and no source deletion request");
+    ComPtr<IDataObject> browser;
+    check(SHCreateDataObject(nullptr, 0, nullptr, nullptr, IID_PPV_ARGS(&browser)));
+    FORMATETC format{CLIPFORMAT(RegisterClipboardFormatW(L"UniformResourceLocatorW")), nullptr,
+                     DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    constexpr wchar_t url[] = L"https://example.org/Docs?topic=Dock#Home";
+    STGMEDIUM medium{TYMED_HGLOBAL};
+    medium.hGlobal = GlobalAlloc(GMEM_MOVEABLE, sizeof url);
+    memcpy(GlobalLock(medium.hGlobal), url, sizeof url);
+    GlobalUnlock(medium.hGlobal);
+    check(browser->SetData(&format, &medium, TRUE));
+    action = DROPEFFECT_LINK;
+    check(receiver.DragEnter(browser.Get(), 0, {0, 0}, &action));
+    if (action != DROPEFFECT_LINK)
+        return 7;
+    check(receiver.Drop(browser.Get(), 0, {0, 0}, &action));
+    if (result != vector<wstring>{url} || action != DROPEFFECT_NONE)
+        return 8;
+    puts("PASS browser URL link drop");
     return 0;
 }
 int wmain() {

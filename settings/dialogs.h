@@ -38,8 +38,66 @@ struct Dialog {
     bool layoutChanged = false;
     HWND window{};
     static constexpr UINT closed = WM_APP + 64, applied = WM_APP + 66;
+    vector<HWND> guides;
+    static constexpr UINT guideTimer = 78;
+    void hideGuides(HWND h) {
+        KillTimer(h, guideTimer);
+        for (auto guide : guides)
+            DestroyWindow(guide);
+        guides.clear();
+    }
+    void previewEdge(HWND h, const wstring& monitor, int side, int width) {
+        Config selection;
+        selection.monitor = monitor;
+        auto targets = Layout::displays(selection);
+        if (guides.size() != targets.size())
+            hideGuides(h);
+        for (size_t i = 0; i < targets.size(); ++i) {
+            MONITORINFO info{sizeof info};
+            if (!GetMonitorInfoW(targets[i], &info))
+                break;
+            UINT x = 96, y = 96;
+            GetDpiForMonitor(targets[i], MDT_EFFECTIVE_DPI, &x, &y);
+            auto r = Layout::edgeZone(info, x / 96.f, side, width);
+            if (i == guides.size()) {
+                auto guide = CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                    L"STATIC", nullptr, WS_POPUP, 0, 0, 0, 0, h, nullptr, GetModuleHandleW(nullptr), nullptr);
+                if (!guide)
+                    break;
+                guides.push_back(guide);
+            }
+            POINT dest{r.left, r.top}, origin{};
+            SIZE size{r.right - r.left, r.bottom - r.top};
+            BITMAPINFO bi{{sizeof(BITMAPINFOHEADER), size.cx, -size.cy, 1, 32, BI_RGB}};
+            auto dc = CreateCompatibleDC(nullptr);
+            void* bits{};
+            auto bitmap = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+            if (bitmap) {
+                auto old = SelectObject(dc, bitmap);
+                RECT box{0, 0, size.cx, size.cy};
+                auto& colors = panel.theme();
+                Paint p{dc, nullptr, colors, box, static_cast<RGBQUAD*>(bits), int(size.cx)};
+                int stroke = MulDiv(1, x, 96), radius = MulDiv(8, x, 96);
+                p.fill(box, colors.accent, radius, 220);
+                InflateRect(&box, -stroke, -stroke);
+                p.fill(box, colors.accent, radius - stroke, 64);
+                int cx = size.cx / 2, cy = size.cy / 2, length = MulDiv(22, x, 96);
+                int dx = side < 2 ? length : stroke, dy = side < 2 ? stroke : length;
+                p.fill({cx - dx, cy - dy, cx + dx, cy + dy},
+                       surface::mix(colors.accent, RGB(255, 255, 255), .55f), stroke, 245);
+                BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+                UpdateLayeredWindow(guides[i], nullptr, &dest, &size, dc, &origin, 0, &blend, ULW_ALPHA);
+                ShowWindow(guides[i], SW_SHOWNOACTIVATE);
+                SelectObject(dc, old);
+                DeleteObject(bitmap);
+            }
+            DeleteDC(dc);
+        }
+        SetTimer(h, guideTimer, 1200, nullptr);
+    }
     vector<int> controls(HWND h) const {
-        vector<int> values{panel.appearance(), fileLimit};
+        vector<int> values{panel.appearance(), fileLimit, int(SendDlgItemMessageW(h, 17, TBM_GETPOS, 0, 0))};
         for (int k : {10, 12, 13, 14})
             values.push_back(int(SendDlgItemMessageW(h, k, CB_GETCURSEL, 0, 0)));
         for (int k : {11, 30, 31, 32, 34, 35, 36, 58, 59})
@@ -97,6 +155,19 @@ struct Dialog {
             panel.decorate(h, parentStyle < 0 ? cfg.appearance : parentStyle);
         bool switching =
             id == 101 && m == WM_COMMAND && HIWORD(w) == BN_CLICKED && panel.changingPage(LOWORD(w));
+        if (!guides.empty()) {
+            if (m == WM_TIMER && w == guideTimer) {
+                POINT pt{};
+                GetCursorPos(&pt);
+                auto slider = GetDlgItem(h, 17);
+                if (GetCapture() != slider && WindowFromPoint(pt) != slider)
+                    hideGuides(h);
+                return TRUE;
+            }
+            if (switching || m == WM_DESTROY || (m == WM_ACTIVATE && LOWORD(w) == WA_INACTIVE) ||
+                (m == WM_COMMAND && LOWORD(w) != 17))
+                hideGuides(h);
+        }
         if (!switching && panel.handle(m, w, l))
             return TRUE;
         auto send = [&](int k, UINT msg, WPARAM a = 0, LPARAM b = 0) {
@@ -129,7 +200,17 @@ struct Dialog {
             send(29, TBM_SETPOS, TRUE, std::min(fileLimit, total));
             SetDlgItemTextW(h, 69, total ? std::to_wstring(std::min(fileLimit, total)).c_str() : L"—");
         };
+        auto syncEdge = [&] {
+            bool smart = selected(10) == int(Mode::Intelligent);
+            EnableWindow(GetDlgItem(h, 11), smart);
+            for (int k : {17, 130})
+                EnableWindow(GetDlgItem(h, k), smart && IsDlgButtonChecked(h, 11));
+        };
         auto sliders = [&](bool reset) {
+            send(17, TBM_SETRANGE, TRUE, MAKELONG(0, 2));
+            send(17, TBM_CLEARTICS, FALSE);
+            send(17, TBM_SETTIC, 0, 1);
+            send(17, TBM_SETPOS, TRUE, reset ? 1 : cfg.edgeWidth);
             fileLimit = reset ? 8 : cfg.recentFiles;
             CheckDlgButton(h, 35, reset || cfg.adaptive);
             for (int i = 0; i < 9; i++) {
@@ -155,6 +236,14 @@ struct Dialog {
             return TRUE;
         }
         if (m == WM_HSCROLL && l) {
+            if (GetDlgCtrlID(HWND(l)) == 17) {
+                InvalidateRect(HWND(l), nullptr, FALSE);
+                int display = selected(12);
+                if (display >= 0 && IsWindowEnabled(HWND(l)))
+                    previewEdge(h, display == int(monitors.size()) ? cfg.monitor : monitors.at(display),
+                                selected(13), int(send(17, TBM_GETPOS)));
+                return TRUE;
+            }
             int i = GetDlgCtrlID(HWND(l)) - 20;
             if (i == 9) {
                 fileLimit = int(send(29, TBM_GETPOS));
@@ -227,7 +316,7 @@ struct Dialog {
             CheckDlgButton(h, 58, cfg.trashHint);
             CheckDlgButton(h, 36, integration::desktopBinHidden());
             CheckDlgButton(h, 11, cfg.edge);
-            EnableWindow(GetDlgItem(h, 11), cfg.mode == Mode::Intelligent);
+            syncEdge();
             CheckDlgButton(h, 30, cfg.motion);
             CheckDlgButton(h, 31, cfg.eco);
             CheckDlgButton(h, 32, startup());
@@ -266,6 +355,7 @@ struct Dialog {
             next.theme = selected(14);
             next.appearance = panel.appearance();
             next.edge = IsDlgButtonChecked(h, 11);
+            next.edgeWidth = int(send(17, TBM_GETPOS));
             next.motion = IsDlgButtonChecked(h, 30);
             next.eco = IsDlgButtonChecked(h, 31);
             if ((next.size != cfg.size || next.gap != cfg.gap || next.side != cfg.side ||
@@ -322,6 +412,14 @@ struct Dialog {
             } else if (GetDlgItem(h, 50)) {
                 catalog.init(h, cfg.pins);
             } else if (GetDlgItem(h, 40)) {
+                if (id == 105) {
+                    if (!pin.path.empty())
+                        SetWindowTextW(h, L"编辑网页");
+                    send(44, EM_SETLIMITTEXT, 8190);
+                    send(44, EM_SETCUEBANNER, FALSE, LPARAM(L"https://example.com"));
+                    send(40, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用网站域名"));
+                    SetDlgItemTextW(h, 44, pin.path.c_str());
+                }
                 SetDlgItemTextW(h, 40, pin.name.c_str());
                 SetDlgItemTextW(h, 41, pin.icon.c_str());
             } else {
@@ -378,6 +476,17 @@ struct Dialog {
             EndDialog(h, IDOK);
             return TRUE;
         }
+        if (k == 45) {
+            Config preview = cfg;
+            preview.pins = draft;
+            Dialog editor{preview};
+            editor.parentStyle = panel.appearance();
+            if (editor.open(h, 105)) {
+                draft.push_back(std::move(editor.pin));
+                panel.setPins(draft.size());
+                panel.note(L"保存后固定网页");
+            }
+        }
         if (k == 37) {
             Config preview = cfg;
             preview.pins = draft;
@@ -397,8 +506,8 @@ struct Dialog {
             panel.setPins(draft.size());
             panel.note(L"保存后恢复默认固定项");
         }
-        if (k == 10 || k == 39) {
-            EnableWindow(GetDlgItem(h, 11), selected(10) == 1);
+        if (k == 10 || k == 11 || k == 39) {
+            syncEdge();
             InvalidateRect(GetDlgItem(h, 110), nullptr, FALSE);
         }
         if (k == 42) {
@@ -423,11 +532,36 @@ struct Dialog {
                 if (selectedPins.empty() || selectedPins.size() > 256)
                     return TRUE;
             } else if (GetDlgItem(h, 40)) {
-                wchar_t text[4096]{};
-                GetDlgItemTextW(h, 40, text, 4096);
+                wchar_t text[8192]{};
+                if (id == 105) {
+                    GetDlgItemTextW(h, 44, text, 8192);
+                    wstring url = text;
+                    url.erase(0, url.find_first_not_of(L" \t\r\n"));
+                    url.erase(url.find_last_not_of(L" \t\r\n") + 1);
+                    if (integration::webHost(url).empty()) {
+                        MessageBoxW(h, L"请输入完整的 http:// 或 https:// 网址。", L"请检查网址",
+                                    MB_ICONWARNING);
+                        SetFocus(GetDlgItem(h, 44));
+                        return TRUE;
+                    }
+                    auto key = integration::pinKey(Pin{url});
+                    for (auto& other : cfg.pins)
+                        if (other.path != pin.path && integration::pinKey(other) == key) {
+                            MessageBoxW(h, L"该网页已固定。", L"请检查网址", MB_ICONINFORMATION);
+                            return TRUE;
+                        }
+                    if (pin.path.empty() && cfg.pins.size() >= 256) {
+                        MessageBoxW(h, L"最多可固定 256 项。", L"未添加固定项", MB_ICONWARNING);
+                        return TRUE;
+                    }
+                    pin.path = std::move(url);
+                }
+                GetDlgItemTextW(h, 40, text, 8192);
                 pin.name = text;
-                GetDlgItemTextW(h, 41, text, 4096);
+                GetDlgItemTextW(h, 41, text, 8192);
                 pin.icon = text;
+                if (id == 105 && pin.name.empty())
+                    pin.name = integration::webHost(pin.path);
             } else {
                 if (!saveControls())
                     return TRUE;
