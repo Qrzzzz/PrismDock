@@ -1,5 +1,7 @@
 #include "dock/dock.h"
+#include "shell/context_menu.h"
 #include "shell/icon_batch.h"
+#include "shell/jump_list.h"
 #include "settings/dialogs.h"
 #include <commctrl.h>
 #include <wtsapi32.h>
@@ -463,7 +465,12 @@ class App {
             return;
         model.modal = true;
         logEvent(L"menu requested");
-        auto m = CreatePopupMenu();
+        auto root = CreatePopupMenu();
+        auto m = root;
+        ShellMenu native;
+        jump::List jumps;
+        bool icon = index >= 0 && index < int(model.items.size());
+        bool pinned = icon && index < int(c.pins.size());
         auto row = [&](UINT_PTR id, wstring label, UINT style = 0, HMENU parent = nullptr) {
             for (size_t offset = 0; (offset = label.find(L'&', offset)) != wstring::npos; offset += 2)
                 label.insert(offset, 1, L'&');
@@ -472,7 +479,7 @@ class App {
         auto sep = [&] { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); };
         constexpr int chooseWindow = 1000;
         vector<Window> choices;
-        if (index >= 0 && index < int(model.items.size())) {
+        if (icon) {
             choices = model.targets(index);
             auto name = title(model.items[index], true);
             if (choices.size() > 1) {
@@ -489,7 +496,7 @@ class App {
                 SetMenuDefaultItem(m, Open, FALSE);
             }
         }
-        if (index >= 0 && index < int(c.pins.size())) {
+        if (pinned) {
             auto& pin = c.pins[index];
             if (pin.path == bin)
                 row(Empty, L"清空回收站…", loader.binState == 1 ? 0 : MF_GRAYED);
@@ -499,14 +506,27 @@ class App {
                 row(Restore, L"还原所有窗口");
                 row(Close, L"关闭所有窗口");
             }
+        }
+        if (icon && c.compactMenu) {
             sep();
+            const auto& pin = model.items[index];
+            auto target = jumps.append(root, loader.jumpAppId(pin, model.iconFor(index), choices));
+            native.append(target, pin);
+            auto dockMenu = CreatePopupMenu();
+            row(UINT_PTR(dockMenu), L"PrismDock", MF_POPUP);
+            m = dockMenu;
+        } else if (pinned) {
+            sep();
+        }
+        if (pinned) {
+            auto& pin = c.pins[index];
             row(Edit, isWeb(pin.path) ? L"编辑网页…" : L"编辑名称和图标…");
             bool lockedBin = pin.path == bin && integration::desktopBinHidden();
             row(Unpin, lockedBin ? L"显示桌面回收站后可取消固定" : L"取消固定",
                 c.pins.size() > 1 && !lockedBin ? 0 : MF_GRAYED);
             sep();
         }
-        if (index >= int(c.pins.size()) && index < int(model.items.size())) {
+        if (icon && !pinned) {
             row(PinRecent, L"固定到程序坞");
             row(ExcludeRecent, L"不在最近使用中显示");
             sep();
@@ -527,9 +547,13 @@ class App {
         row(Quit, L"退出");
         SetForegroundWindow(h);
         logEvent(L"menu open");
-        int id = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, h, nullptr);
-        DestroyMenu(m);
+        int id = native.track(h, root, p);
+        DestroyMenu(root);
         PostMessageW(h, WM_NULL, 0, 0);
+        if (jumps.invoke(h, id)) {
+            done();
+            return;
+        }
         if (id >= chooseWindow && id - chooseWindow < int(choices.size())) {
             auto& choice = choices[id - chooseWindow];
             for (auto& current : model.targets(index))

@@ -100,7 +100,7 @@ struct Dialog {
         vector<int> values{panel.appearance(), fileLimit, int(SendDlgItemMessageW(h, 17, TBM_GETPOS, 0, 0))};
         for (int k : {10, 12, 13, 14})
             values.push_back(int(SendDlgItemMessageW(h, k, CB_GETCURSEL, 0, 0)));
-        for (int k : {11, 30, 31, 32, 34, 35, 36, 58, 59})
+        for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 58, 59})
             values.push_back(IsDlgButtonChecked(h, k));
         for (int k = 20; k <= 28; ++k)
             values.push_back(int(SendDlgItemMessageW(h, k, TBM_GETPOS, 0, 0)));
@@ -314,6 +314,7 @@ struct Dialog {
             CheckDlgButton(h, 34, cfg.names);
             CheckDlgButton(h, 59, cfg.genie);
             CheckDlgButton(h, 58, cfg.trashHint);
+            CheckDlgButton(h, 18, cfg.compactMenu);
             CheckDlgButton(h, 36, integration::desktopBinHidden());
             CheckDlgButton(h, 11, cfg.edge);
             syncEdge();
@@ -346,6 +347,7 @@ struct Dialog {
             next.names = IsDlgButtonChecked(h, 34);
             next.genie = IsDlgButtonChecked(h, 59);
             next.trashHint = IsDlgButtonChecked(h, 58);
+            next.compactMenu = IsDlgButtonChecked(h, 18);
             next.adaptive = IsDlgButtonChecked(h, 35);
             next.pins = draft;
             next.excluded = excluded;

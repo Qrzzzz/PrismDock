@@ -53,6 +53,8 @@ struct Loader {
     vector<Window> tasks;
     void requestScan(bool ids);
     vector<Window> takeScan();
+    vector<Pin> appTargets;
+    wstring jumpAppId(const Pin&, const Icon&, const vector<Window>&);
     vector<Pin> pending;
     vector<Icon> result;
     wstring dragPath;

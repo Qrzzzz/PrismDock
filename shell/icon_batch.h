@@ -16,7 +16,7 @@ class IconBatch {
     IconBatch(const IconBatch&) = delete;
     ~IconBatch();
     Icon resolve(const Pin& pin);
-    vector<Pin> applications();
+    vector<Pin> applications(bool targets = false);
     static inline bool enabled = false;
     static int run(const wchar_t* args);
 };

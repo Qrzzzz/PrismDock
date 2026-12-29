@@ -1,9 +1,10 @@
 #include "icon_batch.h"
+#include <propkey.h>
 namespace integration {
 struct IconBatch::Slot {
     wchar_t path[8192], custom[8192], target[32768];
     HICON image;
-    enum { Stop, Read, Next } operation;
+    enum { Stop, Read, Next, NextTarget } operation;
 };
 
 bool IconBatch::start() {
@@ -88,12 +89,18 @@ static ComPtr<IEnumShellItems> applicationsFolder() {
         root->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&it));
     return it;
 }
-static Pin nextApp(IEnumShellItems* it) {
+static Pin nextApp(IEnumShellItems* it, bool targets) {
     ComPtr<IShellItem> item;
     while (it && it->Next(1, item.ReleaseAndGetAddressOf(), nullptr) == S_OK) {
         PWSTR name = nullptr, id = nullptr;
         Pin pin;
-        if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &name)) &&
+        if (targets) {
+            ComPtr<IShellItem2> app;
+            if (SUCCEEDED(item.As(&app)))
+                app->GetString(PKEY_Link_TargetParsingPath, &name);
+        } else
+            item->GetDisplayName(SIGDN_NORMALDISPLAY, &name);
+        if (name && *name && wcslen(name) < 32768 &&
             SUCCEEDED(item->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &id)) &&
             apps.size() + wcslen(id) < 8192)
             pin = {apps + id, name};
@@ -104,10 +111,10 @@ static Pin nextApp(IEnumShellItems* it) {
     }
     return {};
 }
-vector<Pin> IconBatch::applications() {
+vector<Pin> IconBatch::applications(bool targets) {
     vector<Pin> result;
     if (!section && start()) {
-        slot->operation = Slot::Next;
+        slot->operation = targets ? Slot::NextTarget : Slot::Next;
         while (transfer()) {
             if (!slot->path[0])
                 return result;
@@ -117,7 +124,7 @@ vector<Pin> IconBatch::applications() {
     }
     auto items = applicationsFolder();
     for (;;) {
-        auto pin = nextApp(items.Get());
+        auto pin = nextApp(items.Get(), targets);
         if (pin.path.empty())
             return result;
         result.push_back(std::move(pin));
@@ -146,10 +153,10 @@ int IconBatch::run(const wchar_t* args) {
     Icon last;
     ComPtr<IEnumShellItems> items;
     while (WaitForSingleObject(HANDLE(in), 6000) == WAIT_OBJECT_0 && shared->operation != Slot::Stop) {
-        if (shared->operation == Slot::Next) {
+        if (shared->operation == Slot::Next || shared->operation == Slot::NextTarget) {
             if (!items)
                 items = applicationsFolder();
-            Pin pin = nextApp(items.Get());
+            Pin pin = nextApp(items.Get(), shared->operation == Slot::NextTarget);
             wcscpy_s(shared->path, pin.path.c_str());
             wcscpy_s(shared->target, pin.name.c_str());
             SetEvent(HANDLE(out));

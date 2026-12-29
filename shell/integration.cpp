@@ -336,12 +336,38 @@ Icon load(const Pin& p, int binState) {
         a->image = CopyIcon(LoadIconW(nullptr, IDI_APPLICATION));
     return a;
 }
+wstring Loader::jumpAppId(const Pin& pin, const Icon& icon, const vector<Window>& windows) {
+    auto path = fileTarget(pin.path);
+    if (path.starts_with(apps))
+        return path.substr(apps.size());
+    if (icon && !icon->id.empty())
+        return icon->id;
+    if (icon && !icon->target.empty())
+        path = icon->target;
+    if (!fs::path(path).is_absolute() || _wcsicmp(fs::path(path).extension().c_str(), L".exe"))
+        return {};
+    for (const auto& window : windows)
+        if (!window.id.empty() && samePath(window.exe, path))
+            return window.id;
+    wchar_t dir[MAX_PATH]{};
+    GetWindowsDirectoryW(dir, MAX_PATH);
+    if (samePath(path, wstring(dir) + L"\\explorer.exe"))
+        return L"Microsoft.Windows.Explorer";
+    if (samePath(path, wstring(dir) + L"\\System32\\notepad.exe"))
+        return L"Microsoft.WindowsNotepad_8wekyb3d8bbwe!App";
+    std::lock_guard guard(lock);
+    for (const auto& app : appTargets)
+        if (samePath(app.name, path))
+            return app.path.substr(apps.size());
+    return path;
+}
 void Loader::start(HWND h) {
     notify = h;
     thread = std::thread([this] {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         vector<Icon> previous;
         vector<Pin> sources;
+        bool indexed = false;
         std::unique_lock guard(lock);
         for (;;) {
             cv.wait(guard, [this] {
@@ -411,6 +437,14 @@ void Loader::start(HWND h) {
                 result = std::move(icons);
                 done = g;
                 PostMessageW(notify, ICONS, 0, 0);
+                // Resolve executable pins after publishing the icons, off the menu thread.
+                if (!indexed && IconBatch::enabled) {
+                    indexed = true;
+                    guard.unlock();
+                    auto targets = IconBatch{}.applications(true);
+                    guard.lock();
+                    appTargets = std::move(targets);
+                }
             }
         }
         guard.unlock();

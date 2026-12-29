@@ -79,8 +79,8 @@ void Panel::draw(Paint& p) {
     } else if (page == Apps) {
         divider(125);
         divider(231);
-        divider(359);
-        p.text(content(228, 414, 538, 31), L"隐藏后，回收站会固定在 PrismDock 中。恢复桌面图标后可取消固定。",
+        divider(382);
+        p.text(content(228, 425, 538, 31), L"隐藏后，回收站会固定在 PrismDock 中。恢复桌面图标后可取消固定。",
                small, c.muted);
     } else if (page == Lab) {
         p.text(content(228, 118, 538, 26), L"此功能处于实验阶段，运行很不稳定，不建议开启。", body,
@@ -169,7 +169,7 @@ void Panel::drawItem(Paint& p, Item& it) {
         break;
     }
     case Toggle: {
-        if (id == 16 || id == 31 || id == 35 || id == 11 || id == 32) {
+        if (id == 16 || id == 31 || id == 35 || id == 11 || id == 32 || id == 18) {
             auto line = r;
             line.bottom = px(20);
             p.text(line, caption, body, ink);
@@ -177,6 +177,7 @@ void Panel::drawItem(Paint& p, Item& it) {
             line.bottom = r.bottom;
             p.text(line,
                    id == 11   ? L"智能隐藏时，指针移到停靠边中央即可唤出"
+                   : id == 18 ? L"折叠程序坞选项，优先显示应用的跳转列表"
                    : id == 32 ? L"登录 Windows 后自动启动 PrismDock"
                    : id == 16 ? ((style & 2) && !transparent ? L"系统未启用透明效果，当前使用实色"
                                                              : L"为设置窗口使用半透明材质")
