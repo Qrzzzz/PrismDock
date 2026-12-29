@@ -43,6 +43,7 @@ class App {
     static constexpr UINT SNIP = WM_APP + 12, NAVIGATE = WM_APP + 15;
     bool overlaySeen = false;
     bool claimed[256]{};
+    UINT repeatDelay = 0;
     HWND priorForeground{};
     // This hook runs on the controller thread. Leave window work to the message loop.
     static LRESULT CALLBACK keyboardEvent(int code, WPARAM w, LPARAM l) {
@@ -54,6 +55,10 @@ class App {
         return CallNextHookEx(nullptr, code, w, l);
     }
     bool onKey(UINT key, bool down) {
+        // The primary key and the modifiers can be released in either order.
+        if (!down && (claimed[key] || key == VK_LWIN || key == VK_RWIN ||
+                      (key >= VK_LSHIFT && key <= VK_RMENU)))
+            repeatDelay = 0;
         if (claimed[key]) {
             if (!down)
                 claimed[key] = false;
@@ -77,6 +82,7 @@ class App {
             model.keyboard && ((key >= VK_LEFT && key <= VK_DOWN) || key == VK_RETURN || key == VK_ESCAPE);
         if (summon || navigation) {
             claimed[key] = PostMessageW(h, NAVIGATE, summon ? 0 : key, 0) != 0;
+            repeatDelay = summon && claimed[key] ? 450 : 0;
             return claimed[key];
         }
         if (model.keyboard) {
@@ -226,6 +232,7 @@ class App {
         if (waitingIcons)
             SetTimer(h, 11, 400, nullptr);
         model.keyboard = nullptr;
+        repeatDelay = 0;
         docks.clear();
         model.items = c.pins;
         model.running.clear();
@@ -648,6 +655,8 @@ class App {
         switch (m) {
         case NAVIGATE:
             navigate(UINT(w));
+            if (!w && model.keyboard && repeatDelay)
+                SetTimer(h, 14, repeatDelay, nullptr);
             return 0;
         case SNIP:
             beginSnip();
@@ -747,6 +756,12 @@ class App {
             return 0;
         case WM_TIMER:
             KillTimer(h, w);
+            if (w == 14 && repeatDelay && model.keyboard && !locked && !model.modal && !model.snipping &&
+                !GetCapture() && GetForegroundWindow() == priorForeground) {
+                repeatDelay = std::max(110u, repeatDelay * 3 / 4);
+                SetTimer(h, 14, repeatDelay, nullptr);
+                navigate(VK_RIGHT);
+            }
             if (w == 13 && model.keyboard)
                 navigate(VK_ESCAPE);
             if (w == 12 && model.snipping) {

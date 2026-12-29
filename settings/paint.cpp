@@ -128,7 +128,7 @@ void Panel::drawItem(Paint& p, Item& it) {
         if (id >= 120 && id <= 129)
             detail = help[id - 120];
         if (id == 131)
-            detail = L"方向键选择，Enter 打开，Esc 收起";
+            detail = L"长按加速，方向键选择，Enter 打开，Esc 收起";
         if (id == 130)
             detail = L"拖动滑块，在屏幕边缘预览范围";
         if (id == 116)
