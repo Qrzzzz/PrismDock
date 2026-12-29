@@ -10,10 +10,26 @@ class PreviewPanel {
     int first{}, rows{}, pad{}, wheel{};
     int totalRows() const { return (int(items.size()) + cols - 1) / cols; }
     int end() const { return std::min(int(items.size()), first + rows * cols); }
+    int buttonSize{};
+    RECT tileRect(int index) const {
+        auto size = items[index].size;
+        int w = cell - 2 * pad, b = height - 2 * pad;
+        if (size.cx > 0 && size.cy > 0) {
+            // Fit each source independently so differently shaped windows share no letterbox.
+            w = std::min(w, std::max(4 * buttonSize, MulDiv(b, size.cx, size.cy)));
+            b = std::min(b, std::max(2 * buttonSize, MulDiv(w, size.cy, size.cx)));
+        }
+        int x = index % cols * cell + (cell - w) / 2;
+        int y = (index - first) / cols * height + (height - b) / 2;
+        return {x, y, x + w, y + b};
+    }
     RECT closeBox(int index) const {
-        index -= first;
-        int right = (index % cols + 1) * cell, bottom = (index / cols + 1) * height;
-        return {right - footer, bottom - footer, right, bottom};
+        auto r = tileRect(index);
+        r.right -= pad / 2;
+        r.top += pad / 2;
+        r.left = r.right - buttonSize;
+        r.bottom = r.top + buttonSize;
+        return r;
     }
     static constexpr UINT_PTR dismiss = 1, reveal = 2;
     bool animate{}, retiring{}, fadingPeek{};
@@ -84,9 +100,16 @@ class PreviewPanel {
         }
         HTHUMBNAIL thumbnail{};
         SIZE size{};
-        float highlight{};
+        float highlight{}, closeHeat{};
     };
     vector<Item> items;
+    // DWM composites live thumbnails above the host's client pixels. Keep captions in
+    // one click-through owned layer and reuse its pixels throughout the panel fade.
+    HWND overlay{};
+    HDC dc{};
+    HBITMAP bitmap{};
+    RGBQUAD* pixels{};
+    SIZE canvas{};
     surface::Palette colors{};
     HTHEME theme{};
     void tick(double now, bool instant = false) {
@@ -98,7 +121,8 @@ class PreviewPanel {
             more |= next != float(show);
             return std::exchange(v, next) != next;
         };
-        if (step(opacity, !retiring, retiring ? .10f : .12f))
+        bool redraw = step(opacity, !retiring, retiring ? .10f : .12f);
+        if (redraw)
             SetLayeredWindowAttributes(h, 0, BYTE(opacity * 255), LWA_ALPHA);
         if (retiring && opacity == 0) {
             close();
@@ -110,19 +134,41 @@ class PreviewPanel {
         if (fadingPeek && !peekAlpha)
             hidePeek();
         for (int i = first; i < end(); ++i) {
-            if (!step(items[i].highlight, i == hover, .095f))
-                continue;
-            int x = i % cols * cell, bottom = ((i - first) / cols + 1) * height;
-            RECT r{x, bottom - footer, x + cell, bottom};
-            InvalidateRect(h, &r, FALSE);
+            auto& item = items[i];
+            bool changed = step(item.highlight, i == hover, .095f);
+            bool button = step(item.closeHeat, i == hover && closeHot, .085f);
+            if (changed || button) {
+                drawTile(i);
+                redraw = true;
+            }
         }
+        if (redraw)
+            present();
         next = more ? (now - next < interval * .25 ? next : now) + interval : 0;
     }
     void placeThumbnails() {
+        auto region = CreateRectRgn(0, 0, 0, 0);
+        std::fill_n(pixels, canvas.cx * canvas.cy, RGBQUAD{});
+        for (int i = first; i < end(); ++i) {
+            auto r = tileRect(i);
+            auto tile = CreateRectRgnIndirect(&r);
+            CombineRgn(region, region, tile, RGN_OR);
+            DeleteObject(tile);
+            surface::Paint paint{dc, theme, colors, {0, 0, canvas.cx, canvas.cy}, pixels, int(canvas.cx)};
+            for (int d = pad; d > 0; --d) {
+                auto shadow = r;
+                InflateRect(&shadow, d, d);
+                float t = 1.f - float(d) / pad;
+                paint.fill(shadow, RGB(0, 0, 0), d, int(78 * t * t));
+            }
+            drawTile(i);
+        }
+        if (!SetWindowRgn(h, region, TRUE))
+            DeleteObject(region);
         for (int i = 0; i < int(items.size()); i++) {
             auto& item = items[i];
             auto sz = item.size;
-            if (!item.thumbnail || sz.cx < 1 || sz.cy < 1 || height <= footer + 2 * pad || cell <= 2 * pad)
+            if (!item.thumbnail || sz.cx < 1 || sz.cy < 1)
                 continue;
             if (i < first || i >= end()) {
                 DWM_THUMBNAIL_PROPERTIES hidden{};
@@ -130,14 +176,17 @@ class PreviewPanel {
                 DwmUpdateThumbnailProperties(item.thumbnail, &hidden);
                 continue;
             }
-            float scale = std::min(float(cell - 2 * pad) / sz.cx, float(height - footer - 2 * pad) / sz.cy);
-            int a = int(sz.cx * scale), b = int(sz.cy * scale), left = (i % cols) * cell + (cell - a) / 2,
-                top = ((i - first) / cols) * height + (height - footer - b) / 2;
             DWM_THUMBNAIL_PROPERTIES p{};
-            p.dwFlags = DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY;
+            p.dwFlags = DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE;
             p.fVisible = TRUE;
-            p.opacity = 255;
-            p.rcDestination = {left, top, left + a, top + b};
+            p.rcDestination = tileRect(i);
+            // Only unusually tall or panoramic sources need cropping to leave room for the title.
+            int w = p.rcDestination.right - p.rcDestination.left;
+            int b = p.rcDestination.bottom - p.rcDestination.top;
+            int sw = std::min<int>(sz.cx, MulDiv(sz.cy, w, b));
+            int sh = std::min<int>(sz.cy, MulDiv(sz.cx, b, w));
+            int left = (sz.cx - sw) / 2;
+            p.rcSource = {left, 0, left + sw, sh};
             DwmUpdateThumbnailProperties(item.thumbnail, &p);
         }
     }
@@ -148,12 +197,12 @@ class PreviewPanel {
         KillTimer(h, reveal);
         hidePeek();
         if (hover >= 0)
-            items[hover].highlight = 0;
+            items[hover].highlight = items[hover].closeHeat = 0;
         hover = pressed = -1;
         closeHot = false;
         first = offset;
         placeThumbnails();
-        InvalidateRect(h, nullptr, FALSE);
+        present();
     }
     void select(int index) {
         if (index >= 0 && index < first)
@@ -184,60 +233,83 @@ class PreviewPanel {
             integration::activate(target);
         close();
     }
-    void paint(HWND window) {
-        PAINTSTRUCT ps{};
-        HDC target = BeginPaint(window, &ps);
-        RECT r = ps.rcPaint;
-        HDC dc{};
-        auto buffer = BeginBufferedPaint(target, &r, BPBF_TOPDOWNDIB, nullptr, &dc);
-        if (!buffer)
-            dc = target;
-        surface::Paint p{dc, theme, colors, r};
-        if (buffer)
-            GetBufferedPaintBits(buffer, &p.bits, &p.pitch);
-        p.fill(r, colors.paper, 0, colors.acrylic ? 237 : 255);
-        for (int i = first; i < end(); ++i) {
-            int x = i % cols * cell, bottom = ((i - first) / cols + 1) * height;
-            RECT title{x, bottom - footer, x + cell, bottom};
-            if (float hot = items[i].highlight; hot > 0) {
-                RECT chip = title;
-                InflateRect(&chip, -footer / 7, -footer / 10);
-                p.fill(chip, surface::mix(colors.paper, colors.highlight, hot), footer / 4,
-                       colors.acrylic ? 237 : 255);
-            }
-            if (i == hover) {
-                RECT button = closeBox(i);
-                InflateRect(&button, -footer / 6, -footer / 6);
-                auto bg = closeHot ? RGB(196, 55, 62) : surface::mix(colors.highlight, colors.text, .1f);
-                p.fill(button, bg, footer / 3);
-                p.text(button, L"\uE1B2", symbols, closeHot ? RGB(255, 255, 255) : colors.text, DT_CENTER);
-                title.right -= footer;
-                SelectObject(dc, font);
-                const auto& name = items[i].caption.name;
-                SIZE extent{};
-                if (GetTextExtentPoint32W(dc, name.c_str(), int(name.size()), &extent) &&
-                    extent.cx + footer * 5 / 2 <= cell)
-                    title.left += footer;
-            }
-            InflateRect(&title, -footer / 4, 0);
-            auto& caption = items[i].caption;
-            p.text(title, caption.name.c_str(), font, colors.text,
-                   DT_CENTER | (caption.detail.empty() ? 0 : DT_PATH_ELLIPSIS));
+    void drawTile(int i) {
+        const auto& item = items[i];
+        surface::Paint p{dc, theme, colors, {0, 0, canvas.cx, canvas.cy}, pixels, int(canvas.cx)};
+        auto tile = tileRect(i);
+        int w = tile.right - tile.left, b = tile.bottom - tile.top;
+        int fade = std::min(b, buttonSize * 9 / 4);
+        for (int y = 0; y < b; ++y) {
+            int edge = std::min(y, b - 1 - y);
+            float t = std::clamp(1.f - (b - y - .5f) / fade, 0.f, 1.f);
+            int a = int(246 * t * t * (3 - 2 * t));
+            auto row = pixels + (tile.top + y) * canvas.cx + tile.left;
+            RGBQUAD shade{BYTE(a * 17 / 255), BYTE(a * 11 / 255), BYTE(a * 8 / 255), BYTE(a)};
+            std::fill(row, row + w, shade);
+            int shine = int((y < b / 2 ? 44 : 25) + 84 * item.highlight);
+            RGBQUAD rim{BYTE(shine), BYTE(shine), BYTE(shine), BYTE(a + (255 - a) * shine / 255)};
+            if (!edge)
+                std::fill(row, row + w, rim);
+            else
+                row[0] = row[w - 1] = rim;
         }
+        RECT title{tile.left + 2 * pad, tile.bottom - buttonSize - pad, tile.right - 2 * pad,
+                   tile.bottom - pad};
+        p.text(title, item.caption.name.c_str(), font, RGB(252, 252, 253),
+               DT_CENTER | (item.caption.detail.empty() ? 0 : DT_PATH_ELLIPSIS));
+        if (item.highlight > 0)
+            drawClose(p, i, tile);
+    }
+    void drawClose(surface::Paint& p, int i, RECT tile) {
+        const auto& item = items[i];
+        // Feather the corner around the glyph so it stays legible on white window chrome.
+        auto button = closeBox(i);
+        int cx = (button.left + button.right) / 2, cy = (button.top + button.bottom) / 2;
+        int reach = buttonSize;
+        int left = std::max<int>(tile.left + 1, cx - reach);
+        int bottom = std::min<int>(tile.bottom - 1, cy + reach);
+        float strength = .69f + .25f * item.closeHeat;
+        auto tint = surface::mix(RGB(5, 10, 18), RGB(208, 38, 55), item.closeHeat);
+        for (int y = tile.top + 1; y < bottom; ++y) {
+            float dy = float(std::max(0, y - cy)) / reach;
+            for (int x = left; x < tile.right - 1; ++x) {
+                float dx = float(std::min(0, x - cx)) / reach;
+                float weight = 1.f - dx * dx - dy * dy;
+                if (weight <= 0)
+                    continue;
+                float alpha = strength * weight * weight;
+                auto& q = pixels[y * canvas.cx + x];
+                q = {BYTE(q.rgbBlue * (1 - alpha) + GetBValue(tint) * alpha),
+                     BYTE(q.rgbGreen * (1 - alpha) + GetGValue(tint) * alpha),
+                     BYTE(q.rgbRed * (1 - alpha) + GetRValue(tint) * alpha),
+                     BYTE(q.rgbReserved * (1 - alpha) + 255 * alpha)};
+            }
+        }
+        p.text(button, L"\uE1B2", symbols, RGB(255, 255, 255), DT_CENTER);
+        if (item.highlight < 1) {
+            GdiFlush();
+            for (int y = tile.top + 1; y < bottom; ++y)
+                for (int x = left; x < tile.right - 1; ++x) {
+                    auto& q = pixels[y * canvas.cx + x];
+                    q = {BYTE(q.rgbBlue * item.highlight), BYTE(q.rgbGreen * item.highlight),
+                         BYTE(q.rgbRed * item.highlight), BYTE(q.rgbReserved * item.highlight)};
+                }
+        }
+    }
+    void present() {
         if (rows < totalRows()) {
-            int track = height * rows - 2 * pad;
+            int track = canvas.cy - 2 * pad;
             int thumb = std::max(2 * pad, MulDiv(track, rows, totalRows()));
             int top = pad + MulDiv(track - thumb, first / cols, totalRows() - rows);
-            p.fill({cell * cols - pad, top, cell * cols - 1, top + thumb}, colors.muted, pad / 2);
+            surface::Paint p{dc, theme, colors, {0, 0, canvas.cx, canvas.cy}, pixels, int(canvas.cx)};
+            p.fill({canvas.cx - pad / 2, top, canvas.cx - 1, top + thumb}, RGB(255, 255, 255), pad / 4, 186);
         }
-        if (buffer) {
-            if (!colors.acrylic)
-                BufferedPaintSetAlpha(buffer, nullptr, 255);
-            EndBufferedPaint(buffer, TRUE);
-        }
-        EndPaint(window, &ps);
+        RECT rect{};
+        GetWindowRect(h, &rect);
+        POINT dest{rect.left, rect.top}, origin{};
+        BLENDFUNCTION blend{AC_SRC_OVER, 0, BYTE(opacity * 255), AC_SRC_ALPHA};
+        UpdateLayeredWindow(overlay, nullptr, &dest, &canvas, dc, &origin, 0, &blend, ULW_ALPHA);
     }
-    int footer = 28;
     HFONT font{}, symbols{};
     int cell = 220, height = 155, cols = 1, hover = -1;
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -249,7 +321,10 @@ class PreviewPanel {
         if (m == WM_ERASEBKGND)
             return 1;
         if (m == WM_PAINT) {
-            s->paint(h);
+            PAINTSTRUCT ps{};
+            auto target = BeginPaint(h, &ps);
+            FillRect(target, &ps.rcPaint, HBRUSH(GetStockObject(BLACK_BRUSH)));
+            EndPaint(h, &ps);
             return 0;
         }
         if (s->retiring)
@@ -282,9 +357,10 @@ class PreviewPanel {
         if (m == WM_MOUSEMOVE || m == WM_LBUTTONDOWN || m == WM_LBUTTONUP) {
             KillTimer(h, dismiss);
             int i = s->first + GET_X_LPARAM(l) / s->cell + GET_Y_LPARAM(l) / s->height * s->cols;
+            if (i < s->first || i >= s->end())
+                return 0;
             auto box = s->closeBox(i);
-            bool hit =
-                i >= 0 && i < int(s->items.size()) && PtInRect(&box, {GET_X_LPARAM(l), GET_Y_LPARAM(l)});
+            bool hit = PtInRect(&box, {GET_X_LPARAM(l), GET_Y_LPARAM(l)});
             if (m == WM_LBUTTONDOWN) {
                 s->pressed = hit && s->hover == i ? i : -1;
             } else if (m == WM_LBUTTONUP) {
@@ -303,7 +379,10 @@ class PreviewPanel {
                 s->select(i < int(s->items.size()) ? i : -1);
                 if (hit != s->closeHot) {
                     s->closeHot = hit;
-                    InvalidateRect(h, &box, FALSE);
+                    if (s->animate)
+                        s->schedule();
+                    else
+                        s->tick(seconds(), true);
                     if (hit) {
                         KillTimer(h, reveal);
                         s->hidePeek();
@@ -388,13 +467,17 @@ class PreviewPanel {
             if (item.thumbnail)
                 DwmUnregisterThumbnail(item.thumbnail);
         DestroyWindow(old);
+        overlay = nullptr;
+        if (dc)
+            DeleteDC(std::exchange(dc, nullptr));
+        if (bitmap)
+            DeleteObject(std::exchange(bitmap, nullptr));
         if (theme)
             CloseThemeData(theme);
         theme = nullptr;
         DeleteObject(font);
         DeleteObject(symbols);
         items.clear();
-        BufferedPaintUnInit();
         PostMessageW(watch::hub, RECHECK, 0, 0);
     }
     ~PreviewPanel() { close(); }
@@ -419,7 +502,7 @@ class PreviewPanel {
         if (!h)
             return;
         // Measure the actual DWM sources before showing the popup to avoid wide side gutters.
-        float aspect = 1.1f;
+        float aspect = 0;
         for (auto& w : windows) {
             auto& item = items.emplace_back(Item{w.h, integration::windowCaption(w)});
             if (SUCCEEDED(DwmRegisterThumbnail(h, w.h, &item.thumbnail)) &&
@@ -447,9 +530,11 @@ class PreviewPanel {
             items[i].caption.name = std::move(titles[i]);
         int n = int(items.size());
         first = wheel = 0;
-        pad = std::max(1, int(4 * dpi));
-        footer = int(28 * dpi);
-        int picture = int(110 * dpi) - 2 * pad;
+        pad = std::max(2, int(5 * dpi));
+        buttonSize = int(25 * dpi);
+        if (!aspect)
+            aspect = 1.5f;
+        int picture = int(119 * dpi);
         int gap = int(10 * dpi);
         // Keep the source icon accessible, even for a large group on a small display.
         int width = side == 2   ? work.right - anchor.right - gap
@@ -462,10 +547,12 @@ class PreviewPanel {
             width = work.right - work.left;
         if (limit < int(72 * dpi))
             limit = work.bottom - work.top;
-        cell = std::max(1, std::min({int(224 * dpi), int(picture * aspect) + 2 * pad, width}));
+        int pictureWidth = std::clamp(int(picture * aspect), int(112 * dpi), int(224 * dpi));
+        picture = std::min(picture, std::max(int(86 * dpi), int(pictureWidth / aspect)));
+        cell = std::min(pictureWidth + 2 * pad, width);
         cols = std::min(n, std::max(1, width / cell));
         rows = std::min(totalRows(), std::max(1, limit / int(92 * dpi)));
-        height = std::max(1, std::min(picture + footer + 2 * pad, limit / rows));
+        height = std::max(1, std::min(picture + 2 * pad, limit / rows));
         int w = cell * cols, hgt = rows * height;
         int x = side < 2    ? (anchor.left + anchor.right - w) / 2
                 : side == 2 ? anchor.right + gap
@@ -479,21 +566,23 @@ class PreviewPanel {
         hover = pressed = -1;
         closeHot = false;
         symbols = surface::symbols(int(14 * dpi));
-        footer = std::min(footer, height);
-        font = CreateFontW(-int(12 * dpi), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
-                           CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
-        BufferedPaintInit();
-        colors = surface::palette(3, surface::setBackdrop(h, 3));
-        if (colors.dark) {
-            colors.paper = RGB(35, 35, 35);
-            colors.highlight = RGB(53, 53, 53);
-            constexpr COLORREF border = RGB(74, 74, 74);
-            colors.text = RGB(237, 237, 239);
-            DwmSetWindowAttribute(h, 34, &border, sizeof border);
-        }
+        font = CreateFontW(-int(12 * dpi), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                           ANTIALIASED_QUALITY, 0, L"Microsoft YaHei UI");
         theme = OpenThemeData(h, L"Window");
-        int round = 2;
-        DwmSetWindowAttribute(h, 33, &round, sizeof round);
+        canvas = {w, hgt};
+        overlay =
+            CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,
+                            L"STATIC", nullptr, WS_POPUP, x, y, w, hgt, h, nullptr, wc.hInstance, nullptr);
+        dc = CreateCompatibleDC(nullptr);
+        BITMAPINFO info{{sizeof(BITMAPINFOHEADER), w, -hgt, 1, 32, BI_RGB}};
+        void* bits{};
+        bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!overlay || !dc || !bitmap) {
+            close();
+            return;
+        }
+        pixels = static_cast<RGBQUAD*>(bits);
+        SelectObject(dc, bitmap);
         placeThumbnails();
         logEvent(L"thumbnail handles " +
                  std::to_wstring(std::count_if(items.begin(), items.end(),
@@ -503,7 +592,9 @@ class PreviewPanel {
             SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA);
             schedule();
         }
+        present();
         ShowWindow(h, hoverTile >= 0 ? SW_SHOWNOACTIVATE : SW_SHOW);
+        ShowWindow(overlay, SW_SHOWNOACTIVATE);
         if (hoverTile < 0)
             SetForegroundWindow(h);
     }
