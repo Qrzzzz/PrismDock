@@ -351,6 +351,9 @@ void Dock::tick(double now) {
     shown = shown * shown * (3 - 2 * shown);
     int n = int(tiles.size());
     float a = l.vertical ? pointer.y : pointer.x;
+    int lifted = drag && held >= 0 && held < n ? held : -1;
+    int to = lifted >= 0 ? dragDestination(lifted, pointer) : -1;
+    bool pinning = lifted >= int(c.pins.size()) && to >= 0;
     moving |= opening.step(external && !trashHover ? 1.f : 0.f, dt, anim, 24, 15);
     float space = opening.value * l.step;
     float length = l.length - (removing >= 0 ? l.step : 0.f);
@@ -363,21 +366,26 @@ void Dock::tick(double now) {
         auto& t = tiles[i];
         float d = (a - l.span * .5f + (i < int(c.pins.size()) ? .5f : -.5f) * l.divider) / l.step -
                   (i + .5f - n * .5f);
-        float z = external ? (trashHover && over == i ? .32f : 0.f)
-                           : (inside && !drag ? .48f * expf(-.65f * d * d) : 0);
+        float z = external    ? (trashHover && over == i ? .32f : 0.f)
+                  : held == i ? .48f
+                              : (inside && !drag ? .48f * expf(-.65f * d * d) : 0);
         moving |= t.zoom.step(z, dt, anim, inside ? 48.f : 26.f);
+        moving |= t.lift.step(i == lifted ? 1.f : 0.f, dt, anim, 24, 19);
         if (i < int(model.icons.size()) && model.icons[i] && model.icons[i]->path == t.path)
             t.icon = model.icons[i];
         if (t.icon || i == removing)
             moving |= t.entry.step(i == removing ? 0.f : 1.f, dt, anim, 19, 14);
-        magnification += l.icon * t.zoom.value;
+        magnification += l.icon * t.zoom.value * (1 - t.lift.value);
     }
     // Magnification is already animated. Apply its displacement in this frame,
     // independent of the spring that handles changes to the slot order.
     float full = extent.value + space + magnification;
     float offset = (l.span - length - space) * .5f + l.pad, shift = -magnification * .5f;
     float cross = l.cross;
-    float dividerPos = 0, ghost = 0;
+    float ghost = 0;
+    dividerPos = 0;
+    if (!l.divider)
+        separator = {};
     sprites.clear();
     for (int i = 0; i < n; i++) {
         auto& t = tiles[i];
@@ -386,7 +394,9 @@ void Dock::tick(double now) {
             offset += space;
         }
         if (i == int(c.pins.size())) {
-            dividerPos = offset + shift + (l.divider - (l.step - l.icon)) * .5f;
+            float goal = offset + (l.divider - (l.step - l.icon)) * .5f + (pinning ? l.step : 0.f);
+            moving |= separator.step(goal, dt, anim && separator.value > 0, 21, 15);
+            dividerPos = separator.value + shift;
             offset += l.divider;
         }
         float size = l.icon * (1 + t.zoom.value);
@@ -395,16 +405,21 @@ void Dock::tick(double now) {
             goal -= l.step * .5f;
         else
             offset += l.step;
-        if (drag && held >= 0) {
-            int to = dragDestination(held, pointer);
-            if (i > held && i <= to)
+        if (to >= 0) {
+            if (i > lifted && i <= to)
                 goal -= l.step;
-            if (to >= 0 && i < held && i >= to)
+            if (i < lifted && i >= to)
                 goal += l.step;
         }
-        moving |= t.center.step(goal, dt, anim, 21, 15);
-        float pos = t.center.value + shift + (size - l.icon) * .5f;
-        shift += size - l.icon;
+        if (i == lifted) {
+            t.center = {a, 0};
+            t.dragCross = (l.vertical ? pointer.x : pointer.y) - cross + l.inward * .09f * l.icon;
+        } else
+            moving |= t.center.step(goal, dt, anim, 21, 15);
+        // A lifted icon follows the pointer without widening its old slot.
+        float extra = (size - l.icon) * (1 - t.lift.value);
+        float pos = i == lifted ? a : t.center.value + shift + extra * .5f;
+        shift += extra;
         double age = now - t.bounce;
         float bounce = 0;
         if (anim && age >= 0 && age < .52) {
@@ -413,10 +428,7 @@ void Dock::tick(double now) {
             moving = true;
         }
         float b = cross + l.inward * ((size - l.icon) * .5f + bounce - (1 - t.entry.value) * l.icon * .18f);
-        if (held == i && drag) {
-            pos = a;
-            b = l.vertical ? pointer.x : pointer.y;
-        }
+        b += t.dragCross * t.lift.value;
         float factor = std::clamp(t.entry.value, 0.f, 1.f) * shown;
         auto state = i < int(model.running.size()) ? model.running[i] : Model::Running{};
         sprites.push_back({t.icon && i != l.more ? t.icon->image : nullptr, l.vertical ? b : pos,
@@ -478,7 +490,12 @@ void Dock::tick(double now) {
         bool save = snapshot && wanted && shown > .999f && !moving &&
                     model.icons.size() == model.items.size() &&
                     (glass->ready() || material == Material::Flat);
+        // Paint above the other icons, but keep the original indices for hit testing.
+        if (lifted >= 0)
+            std::swap(sprites[lifted], sprites.back());
         glass->submit(p, sprites, save);
+        if (lifted >= 0)
+            std::swap(sprites[lifted], sprites.back());
         if (save)
             snapshot = false;
     } else
@@ -496,7 +513,13 @@ void Dock::paint() {
         auto brush = CreateSolidBrush(model.dark ? RGB(29, 35, 44) : RGB(235, 241, 249));
         FillRect(dc, &hit, brush);
         DeleteObject(brush);
-        for (const auto& s : sprites) {
+        if (dividerPos > 0) {
+            auto line = l.box(dividerPos, l.cross, .5f, (l.icon * .5f + l.pad) * .64f);
+            auto ink = CreateSolidBrush(model.dark ? RGB(122, 127, 136) : RGB(158, 165, 174));
+            FillRect(dc, &line, ink);
+            DeleteObject(ink);
+        }
+        auto drawSprite = [&](const Sprite& s) {
             if (s.icon)
                 DrawIconEx(dc, int(s.x - s.size / 2), int(s.y - s.size / 2), s.icon, int(s.size), int(s.size),
                            0, nullptr, DI_NORMAL);
@@ -511,7 +534,13 @@ void Dock::paint() {
                         SelectObject(dc, old);
                         DeleteObject(brush);
                     });
-        }
+        };
+        int lifted = drag ? held : -1;
+        for (int i = 0; i < int(sprites.size()); ++i)
+            if (i != lifted)
+                drawSprite(sprites[i]);
+        if (lifted >= 0 && lifted < int(sprites.size()))
+            drawSprite(sprites[lifted]);
     }
     EndPaint(h, &ps);
 }
@@ -675,13 +704,11 @@ void Dock::input(UINT m, WPARAM keys, LPARAM lp) {
         int from = std::exchange(held, -1);
         bool moved = std::exchange(drag, false);
         ReleaseCapture();
-        RECT keep = l.rest;
-        OffsetRect(&keep, -l.area.left, -l.area.top);
-        InflateRect(&keep, int(28 * l.dpi), int(28 * l.dpi));
+        // A quick drop can arrive before the first drag frame.
         if (moved && from < int(tiles.size()))
             tiles[from].center = {float(l.vertical ? p.y : p.x), 0};
         if (moved)
-            model.move(from, PtInRect(&keep, p) ? dragDestination(from, p) : -1);
+            model.move(from, dragDestination(from, p));
         else
             invoke(from, c.shiftLaunch && (keys & MK_SHIFT));
         PostMessageW(model.hub, RECHECK, 0, 0);

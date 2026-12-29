@@ -84,7 +84,8 @@ struct Model {
 };
 struct Tile {
     wstring path, arguments;
-    Motion center, zoom, entry;
+    Motion center, zoom, entry, lift;
+    float dragCross = 0;
     double bounce = -1;
     integration::Icon icon;
 };
@@ -97,7 +98,8 @@ class Dock {
     std::unique_ptr<Glass> glass;
     vector<Tile> tiles;
     vector<Sprite> sprites;
-    Motion reveal, extent;
+    Motion reveal, extent, separator;
+    float dividerPos = 0;
     bool wanted = false, desktop = false, inside = false, edge = false, tracking = false, drag = false,
          refresh = false;
     POINT pointer{-1000, -1000}, down{}, keyboardCursor{};
@@ -120,11 +122,20 @@ class Dock {
     void previewWindows(int i, const vector<integration::Window>& handles, bool passive);
     int slot(POINT) const;
     int dragDestination(int from, POINT p) const {
+        RECT keep = l.rest;
+        OffsetRect(&keep, -l.area.left, -l.area.top);
+        InflateRect(&keep, int(28 * l.dpi), int(28 * l.dpi));
+        if (!PtInRect(&keep, p))
+            return -1;
         if (from < int(c.pins.size()))
             return std::min(l.index(p, int(tiles.size())), l.more >= 0 ? l.more - 1 : int(c.pins.size()) - 1);
         float axis = l.vertical ? p.y : p.x;
         float divider = l.span * .5f + (c.pins.size() - tiles.size() * .5f) * l.step;
-        return axis <= divider ? slot(p) : -1;
+        // Keep the new last slot available until the pointer crosses the moving separator.
+        if (axis > std::max(divider, separator.value))
+            return -1;
+        float index = (axis - l.span * .5f + l.divider * .5f) / l.step + tiles.size() * .5f;
+        return std::clamp(int(floorf(index)), 0, int(c.pins.size()));
     }
     enum class Material { Cold, Real, Flat, Software } material = Material::Cold;
     bool keepWarm() const { return c.mode == Mode::Intelligent && c.edge; }

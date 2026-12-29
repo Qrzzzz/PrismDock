@@ -120,7 +120,8 @@ struct Layout {
         step = icon + scale * c.gap;
         pad = scale * 12;
         length = capacity * step - c.gap * scale + pad * 2;
-        span = ceilf(std::min(along, length + 2 * icon + 24 * scale));
+        // A recent item can become pinned and be replaced by another recent item in one drop.
+        span = ceilf(std::min(along, length + 2 * icon + 24 * scale + (fit.recent ? step : 0.f)));
         depth = ceilf(icon * 2.1f + scale * 40);
         float margin = std::min(scale * c.margin, across - depth);
         float edge = inward < 0 ? across - depth - margin : margin;
