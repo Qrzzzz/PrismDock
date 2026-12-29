@@ -69,7 +69,7 @@ void Panel::draw(Paint& p) {
         p.text(content(460, 17, 306, 42), L"点击数值输入，双击滑块恢复默认值", small, c.muted, DT_RIGHT);
     auto divider = [&](int y) { p.fill(content(228, y, 538, 1), mix(c.paper, c.border, .7f)); };
     if (page == General) {
-        divider(269);
+        divider(281);
         divider(413);
     } else if (page == Layout) {
         divider(186);
@@ -79,9 +79,7 @@ void Panel::draw(Paint& p) {
     } else if (page == Apps) {
         divider(125);
         divider(231);
-        divider(382);
-        p.text(content(228, 425, 538, 31), L"隐藏后，回收站会固定在 PrismDock 中。恢复桌面图标后可取消固定。",
-               small, c.muted);
+        divider(416);
     } else if (page == Lab) {
         p.text(content(228, 118, 538, 26), L"此功能处于实验阶段，运行很不稳定，不建议开启。", body,
                c.dark ? RGB(255, 197, 128) : RGB(154, 65, 0));
@@ -129,6 +127,8 @@ void Panel::drawItem(Paint& p, Item& it) {
         const wchar_t* detail = nullptr;
         if (id >= 120 && id <= 129)
             detail = help[id - 120];
+        if (id == 131)
+            detail = L"方向键选择，Enter 打开，Esc 收起";
         if (id == 130)
             detail = L"拖动滑块，在屏幕边缘预览范围";
         if (id == 116)
@@ -169,7 +169,8 @@ void Panel::drawItem(Paint& p, Item& it) {
         break;
     }
     case Toggle: {
-        if (id == 16 || id == 31 || id == 35 || id == 11 || id == 32 || id == 18) {
+        if (id == 16 || id == 31 || id == 35 || id == 11 || id == 32 || id == 18 || id == 56 || id == 57 ||
+            id == 36) {
             auto line = r;
             line.bottom = px(20);
             p.text(line, caption, body, ink);
@@ -177,6 +178,9 @@ void Panel::drawItem(Paint& p, Item& it) {
             line.bottom = r.bottom;
             p.text(line,
                    id == 11   ? L"智能隐藏时，指针移到停靠边中央即可唤出"
+                   : id == 56 ? L"直接启动应用，能否新开窗口取决于应用本身"
+                   : id == 57 ? L"优先减少最近项，仍放不下时在末尾显示更多菜单"
+                   : id == 36 ? L"隐藏后会自动固定到程序坞，恢复桌面图标后可取消固定"
                    : id == 18 ? L"折叠程序坞选项，优先显示应用的跳转列表"
                    : id == 32 ? L"登录 Windows 后自动启动 PrismDock"
                    : id == 16 ? ((style & 2) && !transparent ? L"系统未启用透明效果，当前使用实色"

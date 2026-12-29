@@ -38,31 +38,94 @@ class App {
     inline static HWND edgeHub{};
     inline static std::atomic<bool> edgePending{};
     std::jthread edgeThread;
-    HHOOK snipHook{};
-    static constexpr UINT SNIP = WM_APP + 12;
+    HHOOK keyboardHook{};
+    inline static App* keyboardOwner{};
+    static constexpr UINT SNIP = WM_APP + 12, NAVIGATE = WM_APP + 15;
     bool overlaySeen = false;
-    // Only notify the UI thread. Never claim a shortcut or wait for a GPU frame in the hook.
-    static LRESULT CALLBACK screenshotKey(int code, WPARAM w, LPARAM l) {
-        if (code == HC_ACTION && (w == WM_KEYDOWN || w == WM_SYSKEYDOWN)) {
+    bool claimed[256]{};
+    HWND priorForeground{};
+    // This hook runs on the controller thread. Leave window work to the message loop.
+    static LRESULT CALLBACK keyboardEvent(int code, WPARAM w, LPARAM l) {
+        if (code == HC_ACTION && keyboardOwner) {
             auto key = reinterpret_cast<KBDLLHOOKSTRUCT*>(l)->vkCode;
-            if (key == VK_SNAPSHOT || (key == 'S' && (GetAsyncKeyState(VK_SHIFT) & 0x8000) &&
-                                       ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000)))
-                PostMessageW(watch::hub, SNIP, 0, 0);
+            if (key < 256 && keyboardOwner->onKey(key, w == WM_KEYDOWN || w == WM_SYSKEYDOWN))
+                return 1;
         }
         return CallNextHookEx(nullptr, code, w, l);
     }
-    void monitorSnip(bool enabled) {
-        if (enabled && !snipHook)
-            snipHook = SetWindowsHookExW(WH_KEYBOARD_LL, screenshotKey, GetModuleHandleW(nullptr), 0);
-        else if (!enabled && snipHook) {
-            UnhookWindowsHookEx(snipHook);
-            snipHook = nullptr;
+    bool onKey(UINT key, bool down) {
+        if (claimed[key]) {
+            if (!down)
+                claimed[key] = false;
+            else if (model.keyboard && key >= VK_LEFT && key <= VK_DOWN)
+                PostMessageW(h, NAVIGATE, key, 0);
+            return true;
         }
+        if (!down || locked)
+            return false;
+        auto pressed = [](int k) { return (GetAsyncKeyState(k) & 0x8000) != 0; };
+        auto win = [&] { return pressed(VK_LWIN) || pressed(VK_RWIN); };
+        if (key == VK_SNAPSHOT || (key == 'S' && pressed(VK_SHIFT) && win()))
+            PostMessageW(h, SNIP, 0, 0);
+        if (!c.shortcut || model.modal || model.snipping || removing >= 0 || GetCapture())
+            return false;
+        bool summon =
+            c.shortcut == 1
+                ? key == VK_F23 && win() && pressed(VK_SHIFT) && !pressed(VK_CONTROL) && !pressed(VK_MENU)
+                : key == VK_SPACE && pressed(VK_CONTROL) && pressed(VK_MENU) && !win() && !pressed(VK_SHIFT);
+        bool navigation =
+            model.keyboard && ((key >= VK_LEFT && key <= VK_DOWN) || key == VK_RETURN || key == VK_ESCAPE);
+        if (summon || navigation) {
+            claimed[key] = PostMessageW(h, NAVIGATE, summon ? 0 : key, 0) != 0;
+            return claimed[key];
+        }
+        if (model.keyboard) {
+            if (!(key >= VK_LSHIFT && key <= VK_RMENU) && key != VK_LWIN && key != VK_RWIN)
+                PostMessageW(h, NAVIGATE, VK_ESCAPE, 0);
+        }
+        return false;
+    }
+    void monitorKeyboard(bool enabled) {
+        if (enabled && !keyboardHook) {
+            keyboardOwner = this;
+            keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, keyboardEvent, GetModuleHandleW(nullptr), 0);
+        } else if (!enabled && keyboardHook) {
+            UnhookWindowsHookEx(keyboardHook);
+            keyboardHook = nullptr;
+            keyboardOwner = nullptr;
+            std::fill_n(claimed, 256, false);
+        }
+    }
+    void navigate(UINT key) {
+        if (model.keyboard) {
+            for (auto& d : docks)
+                if (d->handle() == model.keyboard) {
+                    d->navigate(key ? key : VK_RIGHT);
+                    break;
+                }
+        } else if (!key && c.shortcut && !docks.empty() && !waitingIcons && !locked && !model.modal &&
+                   !model.snipping && removing < 0 && !GetCapture()) {
+            model.preview.close();
+            POINT pt{};
+            GetCursorPos(&pt);
+            auto monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            auto target = docks.front().get();
+            for (auto& d : docks)
+                if (d->layout().monitor == monitor)
+                    target = d.get();
+            priorForeground = GetForegroundWindow();
+            target->navigate(0);
+            evaluate();
+        }
+        if (model.keyboard)
+            SetTimer(h, 13, 15000, nullptr);
     }
     void beginSnip() {
         if (!active() || locked || model.snipping)
             return;
         model.preview.close();
+        if (model.keyboard)
+            navigate(VK_ESCAPE);
         model.snipping = true;
         for (auto& d : docks)
             d->freezeForSnip();
@@ -162,6 +225,7 @@ class App {
         waitingIcons = docks.empty() && !locked;
         if (waitingIcons)
             SetTimer(h, 11, 400, nullptr);
+        model.keyboard = nullptr;
         docks.clear();
         model.items = c.pins;
         model.running.clear();
@@ -169,7 +233,7 @@ class App {
         model.lastTasks.clear();
         if (locked) {
             monitorEdge(false);
-            monitorSnip(false);
+            monitorKeyboard(false);
             return;
         }
         auto selected = Layout::displays(c, &monitors);
@@ -214,7 +278,7 @@ class App {
         if (!active())
             return;
         auto old = std::move(model.running);
-        model.scan(model.lastTasks);
+        model.scan();
         if (old != model.running)
             for (auto& d : docks)
                 if (d->displayed())
@@ -239,7 +303,7 @@ class App {
             else
                 d->evaluate();
         }
-        monitorSnip(active() && !locked);
+        monitorKeyboard((active() || c.shortcut) && !locked);
         monitorEdge(!locked && c.mode == Mode::Intelligent && c.edge &&
                     std::any_of(docks.begin(), docks.end(),
                                 [](auto& d) { return !d->displayed() || d->edgeActive(); }));
@@ -256,7 +320,7 @@ class App {
                 float required = (c.pins.size() + recentLimit - 1) * l.step + 2.15f * l.icon + 2 * l.pad +
                                  (recentLimit ? 18 * l.dpi : 0);
                 auto fit = Layout::measure(l.monitor, l.mi.rcWork, c);
-                return fit.scale * fit.logical != l.icon || required > l.span ||
+                return fit.more != l.more || fit.scale * fit.logical != l.icon || required > l.span ||
                        l.span - required > 3 * l.step;
             })) {
             model.icons.clear();
@@ -382,7 +446,7 @@ class App {
             if (!commit(std::move(next)))
                 return;
             refreshRecent(true);
-            model.scan(model.lastTasks);
+            model.scan();
             return;
         }
         if (id == PinRecent && index >= int(c.pins.size()) && index < int(model.items.size())) {
@@ -460,7 +524,7 @@ class App {
         model.modal = false;
         PostMessageW(h, pendingReset ? RESETDOCK : RECHECK, 0, 0);
     }
-    void menu(int index, POINT p) {
+    void menu(int index, POINT p, bool overflow) {
         if (model.modal || removing >= 0)
             return;
         model.modal = true;
@@ -476,6 +540,18 @@ class App {
                 label.insert(offset, 1, L'&');
             AppendMenuW(parent ? parent : m, MF_STRING | style, id, label.c_str());
         };
+        if (overflow) {
+            for (int i = index; i < int(c.pins.size()); ++i)
+                row(i + 1, title(c.pins[i], true));
+            SetForegroundWindow(h);
+            int selected = native.track(h, root, p);
+            DestroyMenu(root);
+            PostMessageW(h, WM_NULL, 0, 0);
+            if (selected)
+                command(Open, selected - 1);
+            done();
+            return;
+        }
         auto sep = [&] { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); };
         constexpr int chooseWindow = 1000;
         vector<Window> choices;
@@ -570,6 +646,9 @@ class App {
             return 0;
         }
         switch (m) {
+        case NAVIGATE:
+            navigate(UINT(w));
+            return 0;
         case SNIP:
             beginSnip();
             return 0;
@@ -637,6 +716,8 @@ class App {
             rebuild();
             return 0;
         case RECHECK:
+            if (model.keyboard && (model.modal || GetForegroundWindow() != priorForeground))
+                navigate(VK_ESCAPE);
             if (w == EVENT_SYSTEM_FOREGROUND || !w || w == EVENT_SYSTEM_DESKTOPSWITCH ||
                 w == EVENT_SYSTEM_MINIMIZEEND || w == EVENT_SYSTEM_SWITCHEND) {
                 evaluate();
@@ -666,6 +747,8 @@ class App {
             return 0;
         case WM_TIMER:
             KillTimer(h, w);
+            if (w == 13 && model.keyboard)
+                navigate(VK_ESCAPE);
             if (w == 12 && model.snipping) {
                 evaluate(true);
                 if (model.snipping)
@@ -742,7 +825,7 @@ class App {
             if (l == WM_RBUTTONUP) {
                 POINT p{};
                 if (GetCursorPos(&p))
-                    menu(-1, p);
+                    menu(-1, p, false);
             }
             if (l == WM_LBUTTONUP)
                 PostMessageW(h, SETTINGS, 0, 0);
@@ -826,7 +909,7 @@ class App {
             }
             done();
         };
-        model.menu = [this](int i, POINT p) { menu(i, p); };
+        model.menu = [this](int i, POINT p, bool more) { menu(i, p, more); };
         // A start during an existing lock does not produce a new WTS_SESSION_LOCK event.
         if (WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION)) {
             WTSINFOEXW* session = nullptr;
@@ -890,7 +973,7 @@ class App {
         if (preferences && preferences->window)
             DestroyWindow(preferences->window);
         monitorEdge(false);
-        monitorSnip(false);
+        monitorKeyboard(false);
         model.preview.close();
         docks.clear();
         watch::stop();

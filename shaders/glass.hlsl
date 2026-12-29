@@ -103,13 +103,17 @@ struct Vertex {float4 pos : SV_POSITION; float2 uv : TEXCOORD0;};
 Vertex iconVS(uint index : SV_VertexID) {
     Vertex v;
     v.uv = float2(index & 1, index >> 1);
-    float2 screen = origin + v.uv * extent;
+    // Solid marks store rectangle height in the icon opacity slot.
+    float2 screen = origin + v.uv * float2(extent, ink.a > 0 ? opacity : extent);
     v.pos = float4(screen / size * float2(2,-2) + float2(-1,1), 0, 1);
     return v;
 }
 float4 iconPS(Vertex v) : SV_TARGET {
     if (ink.a > 0) {
-        float coverage = saturate(.5 + (.5-length(v.uv-.5))*extent);
+        float2 dims = float2(extent, opacity);
+        float r = min(extent, opacity) * .5;
+        float2 q = max(0., abs(v.uv - .5) * dims - dims * .5 + r);
+        float coverage = saturate(.5 + r - length(q));
         return float4(ink.rgb,1) * (coverage * ink.a);
     }
     return scene.SampleLevel(linearClamp, v.uv, 0) * opacity;

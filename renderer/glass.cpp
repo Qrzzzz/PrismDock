@@ -449,11 +449,19 @@ void Glass::draw(Params u,const vector<Sprite>& icons,bool dump,bool debug){
                 ctx->PSSetShaderResources(0, 1, &view);
                 ctx->Draw(4, 0);
             }
-        if(i.running){
-            float params[8]{i.x-2*u.dpi,i.y+i.size*.5f+2*u.dpi,4*u.dpi,1,
-                u.dark?1.f:.08f,u.dark?1.f:.13f,u.dark?1.f:.2f,u.a};
-            ctx->UpdateSubresource(spriteConstants.Get(),0,nullptr,params,0,0);ctx->Draw(4,0);
-        }
+        if (i.opacity > 0)
+            i.marks(u.dpi, u.vertical, u.inward, u.dark, [&](float x, float y, float w, float h, COLORREF c) {
+                float params[8]{x - w / 2,
+                                y - h / 2,
+                                w,
+                                h,
+                                GetRValue(c) / 255.f,
+                                GetGValue(c) / 255.f,
+                                GetBValue(c) / 255.f,
+                                i.opacity};
+                ctx->UpdateSubresource(spriteConstants.Get(), 0, nullptr, params, 0, 0);
+                ctx->Draw(4, 0);
+            });
     }
     ctx->PSSetShaderResources(0,1,&none);
     ctx->OMSetRenderTargets(0,nullptr,nullptr);

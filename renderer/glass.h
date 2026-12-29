@@ -8,14 +8,42 @@
 
 struct Params {
     float w, h, x, y, rx, ry, r, a, mx, my, bend, blur, dark, tint, live, dpi;
-    float separator{}, vertical{}, pad[2]{};
+    float separator{}, vertical{}, inward{-1}, pad{};
 };
 struct Sprite {
     HICON icon;
     float x, y, size;
-    bool running;
+    int running;
     float opacity = 1;
     std::shared_ptr<void> owner;
+    int front = -1;
+    bool more = false;
+    void marks(float dpi, bool vertical, float inward, bool dark, const auto& draw) const {
+        if (more) {
+            float d = size * .105f;
+            for (int i = -1; i <= 1; ++i)
+                draw(x + i * size * .22f, y, d, d, dark ? RGB(247, 249, 252) : RGB(39, 48, 60));
+            return;
+        }
+        if (!running)
+            return;
+        // Keep short segments legible on crowded displays, grouping adjacent windows if necessary.
+        int n = std::min(running, std::max(1, int(size * .84f / (5 * dpi))));
+        float width = std::min(size * .84f, (9 + n * 6.f) * dpi);
+        float gap = 2 * dpi, step = (width + gap) / n;
+        float thick = std::max(2.f, 2.6f * dpi);
+        float out = -inward * (size * .5f + 4 * dpi);
+        for (int i = 0; i < n; ++i) {
+            float pos = (i - (n - 1) * .5f) * step;
+            bool active = front >= 0 && front * n / running == i;
+            auto color = active ? (dark ? RGB(78, 173, 255) : RGB(0, 105, 226))
+                                : (dark ? RGB(177, 182, 190) : RGB(105, 112, 122));
+            if (vertical)
+                draw(x + out, y + pos, thick, step - gap, color);
+            else
+                draw(x + pos, y + out, step - gap, thick, color);
+        }
+    }
 };
 class Glass {
     friend struct OpticalTest;

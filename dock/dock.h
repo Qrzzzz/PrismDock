@@ -12,14 +12,18 @@ struct Model {
     Recent recent;
     bool shareView = false, snipping = false;
     vector<integration::Icon> icons;
-    vector<BYTE> running;
+    struct Running {
+        int count = 0, front = -1;
+        bool operator==(const Running&) const = default;
+    };
+    vector<Running> running;
     vector<integration::Window> lastTasks;
     Preview preview;
-    HWND hub{}, lastQQ{}, lastWeixin{};
+    HWND hub{}, lastQQ{}, lastWeixin{}, keyboard{};
     bool modal = false, dark = false, systemMotion = true;
     bool animate() const { return config.motion && systemMotion; }
     std::function<void(wstring)> requestDrag;
-    std::function<void(int, POINT)> menu;
+    std::function<void(int, POINT, bool)> menu;
     std::function<void(int, int)> move;
     std::function<void(vector<wstring>, bool, int)> drop;
     void launch(HWND owner, Pin pin) {
@@ -36,13 +40,22 @@ struct Model {
     integration::Icon iconFor(size_t i) const {
         return i < icons.size() && icons[i] && icons[i]->path == items[i].path ? icons[i] : nullptr;
     }
-    void scan(const vector<integration::Window>& windows) {
-        running.resize(items.size());
-        for (size_t i = 0; i < items.size(); i++) {
-            auto icon = iconFor(i);
-            running[i] = std::any_of(windows.begin(), windows.end(),
-                                     [&](auto& w) { return integration::matches(w, items[i], icon); });
-        }
+    // Use the same order and filtering for the indicator and hover thumbnails.
+    void eachWindow(size_t i, const auto& visit) const {
+        auto icon = iconFor(i);
+        for (auto& w : lastTasks)
+            if (!w.tray && integration::matches(w, items[i], icon) && IsWindowVisible(w.h))
+                visit(w);
+    }
+    void scan() {
+        HWND front = GetForegroundWindow();
+        running.assign(items.size(), {});
+        for (size_t i = 0; i < items.size(); i++)
+            eachWindow(i, [&](auto& w) {
+                if (w.h == front)
+                    running[i].front = running[i].count;
+                ++running[i].count;
+            });
     }
     // Resolve the clicked target again. Explorer may have navigated in the same HWND.
     vector<integration::Window> targets(size_t i) const {
@@ -87,7 +100,7 @@ class Dock {
     Motion reveal, extent;
     bool wanted = false, desktop = false, inside = false, edge = false, tracking = false, drag = false,
          refresh = false;
-    POINT pointer{-1000, -1000}, down{};
+    POINT pointer{-1000, -1000}, down{}, keyboardCursor{};
     int held = -1, over = -1, removing = -1;
     double previous = 0, next = 0, edgeUntil = 0;
     RECT hit{}, lastRegion{};
@@ -108,7 +121,7 @@ class Dock {
     int slot(POINT) const;
     int dragDestination(int from, POINT p) const {
         if (from < int(c.pins.size()))
-            return std::min(l.index(p, int(tiles.size())), int(c.pins.size()) - 1);
+            return std::min(l.index(p, int(tiles.size())), l.more >= 0 ? l.more - 1 : int(c.pins.size()) - 1);
         float axis = l.vertical ? p.y : p.x;
         float divider = l.span * .5f + (c.pins.size() - tiles.size() * .5f) * l.step;
         return axis <= divider ? slot(p) : -1;
@@ -119,13 +132,14 @@ class Dock {
     void background();
     void paint();
     void hover(POINT);
-    void invoke(int);
+    void invoke(int, bool fresh = false);
     void input(UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK proc(HWND, UINT, WPARAM, LPARAM);
 
   public:
     Dock(Model&, HMONITOR);
     ~Dock();
+    void navigate(UINT key);
     void evaluate();
     void sharingChanged();
     void freezeForSnip();
@@ -139,7 +153,7 @@ class Dock {
     void schedule() { refresh = true; }
     void tick(double);
     double deadline() const { return refresh ? next : 1e30; }
-    bool interacting() const { return held >= 0 || external || inside; }
+    bool interacting() const { return held >= 0 || external || inside || model.keyboard == h; }
     bool displayed() const { return wanted; }
     bool edgeActive() const { return edge; }
     const Layout& layout() const { return l; }

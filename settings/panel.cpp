@@ -16,20 +16,23 @@ void Panel::create(HWND h, int choice) {
              {All, 85, Nav, 14, 292, 168, 42, L"实验室"},
              {Lab, 59, Toggle, 228, 78, 538, 36, L"窗口收放动画（Genie Beta）"},
              {All, 84, Nav, 14, 488, 168, 42, L"关于与更新"},
-             {General, 110, Label, 228, 78, 190, 34, L"显示模式"},
-             {General, 10, Selector, 540, 78, 226, 34, L"显示模式"},
-             {General, 11, Toggle, 228, 125, 538, 36, L"触边唤出程序坞"},
-             {General, 130, Label, 228, 173, 250, 36, L"唤出安全区"},
-             {General, 17, Slider, 540, 164, 226, 52, L"唤出安全区宽度"},
-             {General, 111, Label, 228, 225, 190, 34, L"显示器"},
-             {General, 12, Selector, 540, 225, 226, 34, L"显示器"},
-             {General, 30, Toggle, 228, 280, 538, 36, L"交互动画"},
-             {General, 31, Toggle, 228, 323, 538, 36, L"节能模式"},
-             {General, 34, Toggle, 228, 366, 538, 36, L"悬停显示项目名称"},
+             {General, 110, Label, 228, 67, 190, 34, L"显示模式"},
+             {General, 10, Selector, 540, 67, 226, 34, L"显示模式"},
+             {General, 11, Toggle, 228, 108, 538, 36, L"触边唤出程序坞"},
+             {General, 130, Label, 228, 153, 250, 36, L"唤出安全区"},
+             {General, 17, Slider, 540, 145, 226, 52, L"唤出安全区宽度"},
+             {General, 111, Label, 228, 197, 190, 34, L"显示器"},
+             {General, 12, Selector, 540, 197, 226, 34, L"显示器"},
+             {General, 131, Label, 228, 239, 305, 36, L"键盘唤出程序坞"},
+             {General, 19, Selector, 540, 240, 226, 34, L"键盘唤出程序坞"},
+             {General, 30, Toggle, 228, 286, 538, 36, L"交互动画"},
+             {General, 31, Toggle, 228, 327, 538, 36, L"节能模式"},
+             {General, 34, Toggle, 228, 370, 538, 36, L"悬停显示项目名称"},
              {General, 32, Toggle, 228, 427, 538, 36, L"开机自启动"},
 
              {Layout, 112, Label, 228, 81, 190, 34, L"停靠位置"},
              {Layout, 13, Selector, 540, 81, 226, 34, L"停靠位置"},
+             {Layout, 57, Toggle, 228, 420, 538, 36, L"放不下的固定项收进「更多」"},
              {Layout, 35, Toggle, 228, 137, 538, 36, L"自动适配图标大小"},
 
              {Appearance, 113, Label, 228, 75, 180, 34, L"设置窗口主题"},
@@ -45,8 +48,9 @@ void Panel::create(HWND h, int choice) {
              {Apps, 116, Label, 228, 242, 230, 36, L"最近使用黑名单"},
              {Apps, 54, Action, 646, 242, 120, 36, L"管理黑名单…"},
              {Apps, 18, Toggle, 228, 293, 538, 36, L"精简图标右键菜单"},
-             {Apps, 58, Toggle, 228, 339, 538, 36, L"拖入回收站前显示提示"},
-             {Apps, 36, Toggle, 228, 390, 538, 36, L"隐藏桌面上的回收站"},
+             {Apps, 56, Toggle, 228, 336, 538, 36, L"Shift + 单击新开窗口"},
+             {Apps, 58, Toggle, 228, 379, 538, 36, L"拖入回收站前显示提示"},
+             {Apps, 36, Toggle, 228, 422, 538, 36, L"隐藏桌面上的回收站"},
 
              {About, 117, Label, 228, 195, 390, 38, L"当前版本"},
              {About, 94, Action, 630, 195, 136, 38, L"检查更新"},
@@ -62,7 +66,7 @@ void Panel::create(HWND h, int choice) {
                                      L"不透明度",     L"折射厚度",        L"磨砂半径", L"着色强度",
                                      L"最近使用上限", L"文件与文件夹上限"};
     for (int i = 0; i < 10; i++) {
-        int y = i < 4 ? 210 + 66 * i : i < 8 ? 252 + 54 * (i - 4) : 139 + 48 * (i - 8);
+        int y = i < 4 ? 200 + 54 * i : i < 8 ? 252 + 54 * (i - 4) : 139 + 48 * (i - 8);
         int pageId = i < 4 ? Layout : i < 8 ? Appearance : Apps;
         items.push_back({pageId, 120 + i, Label, 228, y, 122, 36, names[i]});
         items.push_back({pageId, 20 + i, Slider, 355, y, 340, 36, names[i]});

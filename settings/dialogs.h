@@ -98,9 +98,9 @@ struct Dialog {
     }
     vector<int> controls(HWND h) const {
         vector<int> values{panel.appearance(), fileLimit, int(SendDlgItemMessageW(h, 17, TBM_GETPOS, 0, 0))};
-        for (int k : {10, 12, 13, 14})
+        for (int k : {10, 12, 13, 14, 19})
             values.push_back(int(SendDlgItemMessageW(h, k, CB_GETCURSEL, 0, 0)));
-        for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 58, 59})
+        for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 56, 57, 58, 59})
             values.push_back(IsDlgButtonChecked(h, k));
         for (int k = 20; k <= 28; ++k)
             values.push_back(int(SendDlgItemMessageW(h, k, TBM_GETPOS, 0, 0)));
@@ -291,6 +291,7 @@ struct Dialog {
                 send(k, CB_SETCURSEL, i);
             };
             combo(10, int(cfg.mode), {L"仅在桌面显示", L"智能隐藏", L"始终显示"});
+            combo(19, cfg.shortcut, {L"关闭", L"Copilot 键", L"Ctrl + Alt + 空格"});
             combo(13, cfg.side, {L"底部", L"顶部", L"左侧", L"右侧"});
             combo(14, cfg.theme, {L"跟随系统", L"浅色", L"深色"});
             combo(15, cfg.appearance >= 4 ? 0 : 1 + (cfg.appearance & 1), {L"跟随系统", L"浅色", L"深色"});
@@ -315,6 +316,8 @@ struct Dialog {
             CheckDlgButton(h, 59, cfg.genie);
             CheckDlgButton(h, 58, cfg.trashHint);
             CheckDlgButton(h, 18, cfg.compactMenu);
+            CheckDlgButton(h, 56, cfg.shiftLaunch);
+            CheckDlgButton(h, 57, cfg.overflow);
             CheckDlgButton(h, 36, integration::desktopBinHidden());
             CheckDlgButton(h, 11, cfg.edge);
             syncEdge();
@@ -348,6 +351,10 @@ struct Dialog {
             next.genie = IsDlgButtonChecked(h, 59);
             next.trashHint = IsDlgButtonChecked(h, 58);
             next.compactMenu = IsDlgButtonChecked(h, 18);
+            next.shortcut = selected(19);
+            next.shiftLaunch = IsDlgButtonChecked(h, 56);
+            next.overflow = IsDlgButtonChecked(h, 57);
+            layoutChanged |= next.overflow != cfg.overflow || next.shortcut != cfg.shortcut;
             next.adaptive = IsDlgButtonChecked(h, 35);
             next.pins = draft;
             next.excluded = excluded;
@@ -362,7 +369,7 @@ struct Dialog {
             next.eco = IsDlgButtonChecked(h, 31);
             if ((next.size != cfg.size || next.gap != cfg.gap || next.side != cfg.side ||
                  next.adaptive != cfg.adaptive || next.monitor != cfg.monitor || next.recent != cfg.recent ||
-                 next.pins.size() > cfg.pins.size()) &&
+                 next.overflow != cfg.overflow || next.pins.size() > cfg.pins.size()) &&
                 !Layout::confirm(h, next))
                 return false;
             if (!next.save()) {
@@ -446,6 +453,7 @@ struct Dialog {
                 send(id, CB_SETCURSEL, 0);
             for (int id : {11, 30, 34, 58})
                 CheckDlgButton(h, id, TRUE);
+            CheckDlgButton(h, 57, FALSE);
             CheckDlgButton(h, 31, FALSE);
         }
         if (k == 54) {

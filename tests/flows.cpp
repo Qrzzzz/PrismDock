@@ -105,6 +105,15 @@ int wmain(int argc, wchar_t** argv) {
         expect(c.pins.size() == 3 && c.pins[0].name == L"测试目标" && c.mode == Mode::Always,
                "reload UTF-16");
         auto mon = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+        Config crowded = c;
+        crowded.pins.resize(40);
+        crowded.recent = 5;
+        crowded.adaptive = false;
+        crowded.size = 50;
+        crowded.gap = 10;
+        crowded.overflow = true;
+        auto fit = Layout::measure(mon, {0, 0, 1200, 900}, crowded, 1);
+        expect(fit.recent == 0 && fit.more == 15 && fit.scale == 1, "overflow reserves the last slot");
         Layout l;
         for (int side = 0; side < 4; side++)
             for (float scale : {1.f, 1.25f, 1.5f, 2.f}) {
@@ -173,17 +182,15 @@ int wmain(int argc, wchar_t** argv) {
                    "restore and activate matched window");
         expect(fs::file_size(temp / L"starts.log") == 1, "second click does not start another instance");
         auto firstTarget = find(L"PrismFlowProbe");
-        STARTUPINFOW targetInfo{sizeof targetInfo};
-        PROCESS_INFORMATION second{};
-        expect(CreateProcessW(probe.c_str(), nullptr, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
-                              temp.c_str(), &targetInfo, &second),
-               "start another test window");
-        CloseHandle(second.hThread);
-        CloseHandle(second.hProcess);
+        auto pos = MAKELPARAM(int(l.span / 2 - l.step), int(l.cross));
+        PostMessageW(h, WM_MOUSELEAVE, 0, 0);
+        Sleep(380);
+        PostMessageW(h, WM_LBUTTONDOWN, MK_LBUTTON | MK_SHIFT, pos);
+        PostMessageW(h, WM_LBUTTONUP, MK_SHIFT, pos);
         Sleep(1200);
         expect(FindWindowExW(nullptr, firstTarget, L"PrismFlowProbe", nullptr) ||
                    find(L"PrismFlowProbe") != firstTarget,
-               "two test windows");
+               "Shift-click opens a second test window");
         send(0, 0);
         auto preview = find(L"PrismPreview");
         expect(preview && IsWindowVisible(preview), "click opens multi-window chooser");

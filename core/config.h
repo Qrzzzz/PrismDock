@@ -14,7 +14,8 @@ struct Config {
     int side = 0, size = 50, gap = 9, radius = 24, margin = 10, opacity = 96, bend = 18, blur = 4, tint = 22,
         theme = 0, appearance = 6, edgeWidth = 1;
     bool edge = true, motion = true, eco = false, names = true, adaptive = false;
-    bool trashHint = true, genie = false, compactMenu = true;
+    bool trashHint = true, genie = false, compactMenu = true, shiftLaunch = true, overflow = false;
+    int shortcut = 0;
     int recent = 0, recentFiles = 8;
     wstring monitor;
     vector<Pin> pins;
@@ -66,6 +67,9 @@ struct Config {
         edgeWidth = n(L"edgeWidth", 1, 0, 2);
         genie = n(L"genie", 0, 0, 1);
         trashHint = n(L"trashHint", 1, 0, 1);
+        shortcut = n(L"shortcut", 0, 0, 2);
+        shiftLaunch = n(L"shiftLaunch", 1, 0, 1);
+        overflow = n(L"overflow", 0, 0, 1);
         compactMenu = n(L"compactMenu", 1, 0, 1);
         names = n(L"names", 1, 0, 1);
         recent = n(L"recent", 3, 0, 8);
@@ -141,6 +145,9 @@ struct Config {
         num(L"names", names);
         num(L"genie", genie);
         num(L"trashHint", trashHint);
+        num(L"shortcut", shortcut);
+        num(L"shiftLaunch", shiftLaunch);
+        num(L"overflow", overflow);
         num(L"compactMenu", compactMenu);
         num(L"recent", recent);
         num(L"recentFiles", recentFiles);

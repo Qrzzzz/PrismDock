@@ -45,6 +45,8 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
         }
         model.preview.close();
         ScreenToClient(h, &p);
+        if (model.keyboard == h)
+            navigate(VK_ESCAPE);
         external = true;
         pointer = p;
         inside = true;
@@ -56,7 +58,7 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
         int nearest =
             std::clamp(int(floorf((axis - l.span * .5f + l.divider * .5f) / l.step + n * .5f)), 0, n - 1);
         float binPos = l.span * .5f + (nearest + .5f - n * .5f) * l.step - l.divider * .5f;
-        trashHover = !integration::isWeb(dragPath) && nearest < int(c.pins.size()) &&
+        trashHover = !integration::isWeb(dragPath) && nearest != l.more && nearest < int(c.pins.size()) &&
                      c.pins[nearest].path == bin && fabsf(axis - binPos) < l.icon * .46f;
         insertion = slot(p);
         lastInsert = insertion;
@@ -99,12 +101,16 @@ void Dock::unpin(int i) {
 }
 void Dock::reorder() {
     removing = -1;
-    l.resize(int(model.items.size()), model.items.size() > c.pins.size());
+    size_t count = model.items.size();
+    if (l.more >= 0)
+        count = std::min(count, size_t(l.more + 1));
+    l.resize(int(count), count > c.pins.size());
     if (tiles.empty())
         extent.value = l.length;
     vector<Tile> ordered;
-    ordered.reserve(model.items.size());
-    for (auto& pin : model.items) {
+    ordered.reserve(count);
+    for (size_t index = 0; index < count; ++index) {
+        const auto& pin = model.items[index];
         auto it = std::find_if(tiles.begin(), tiles.end(),
                                [&](auto& t) { return t.path == pin.path && t.arguments == pin.arguments; });
         if (it != tiles.end())
@@ -113,7 +119,7 @@ void Dock::reorder() {
             Tile t{};
             t.path = pin.path;
             t.arguments = pin.arguments;
-            if (tiles.empty())
+            if (tiles.empty() || int(index) == l.more)
                 t.entry.value = 1.f;
             if (!external && dragPath == pin.path) {
                 t.entry.value = dragIcon ? opening.value * .7f : 0.f;
@@ -124,7 +130,7 @@ void Dock::reorder() {
             if (dragIcon && dragIcon->path == pin.path) {
                 t.icon = std::move(dragIcon);
             }
-            t.center.value = l.span / 2 + (ordered.size() + .5f - model.items.size() * .5f) * l.step +
+            t.center.value = l.span / 2 + (ordered.size() + .5f - count * .5f) * l.step +
                              (ordered.size() < c.pins.size() ? -.5f : .5f) * l.divider;
             ordered.push_back(std::move(t));
         }
@@ -178,7 +184,37 @@ void Dock::sharingChanged() {
 }
 int Dock::slot(POINT p) const {
     float pos = (l.vertical ? p.y : p.x) - l.span * .5f + l.divider * .5f;
-    return std::clamp(int(std::round(pos / l.step + tiles.size() * .5f)), 0, int(c.pins.size()));
+    return std::clamp(int(std::round(pos / l.step + tiles.size() * .5f)), 0,
+                      l.more >= 0 ? l.more : int(c.pins.size()));
+}
+void Dock::navigate(UINT key) {
+    bool starting = model.keyboard != h;
+    KillTimer(h, 6);
+    if (label)
+        ShowWindow(label, SW_HIDE);
+    int n = int(tiles.size());
+    if (!n || key == VK_ESCAPE || key == VK_RETURN) {
+        model.keyboard = nullptr;
+        int selected = std::exchange(over, -1);
+        inside = false;
+        schedule();
+        if (key == VK_RETURN && selected >= 0 && selected < n)
+            invoke(selected);
+        PostMessageW(model.hub, RECHECK, 0, 0);
+        return;
+    }
+    model.keyboard = h;
+    GetCursorPos(&keyboardCursor);
+    int step = key == VK_LEFT || key == VK_UP ? -1 : 1;
+    over = starting ? 0 : (over + step + n) % n;
+    float axis =
+        l.span / 2 + (over + .5f - n * .5f) * l.step + (over < int(c.pins.size()) ? -.5f : .5f) * l.divider;
+    pointer = {LONG(axis), LONG(l.cross)};
+    if (l.vertical)
+        std::swap(pointer.x, pointer.y);
+    inside = true;
+    schedule();
+    SetTimer(h, 6, 140, nullptr);
 }
 void Dock::evaluate() {
     if (model.snipping || watch::snippingOverlay(GetForegroundWindow()))
@@ -186,12 +222,15 @@ void Dock::evaluate() {
     // The edge override still respects fullscreen and task switching, but needs no overlap scan.
     auto state = watch::inspect(l.rest, l.mi.rcMonitor, edge ? Mode::Always : c.mode, desktop);
     desktop = state.desktop;
-    state.interaction = ((held >= 0 && desktop) ||
+    state.interaction = model.keyboard == h ||
+                        ((held >= 0 && desktop) ||
                          ((model.modal || model.preview.shown()) && wanted && own(GetForegroundWindow())));
     state.edge = edge;
     bool show = (model.shareView && !state.fullscreen && !state.switching) || visible(c.mode, state);
     if (c.mode == Mode::Intelligent && !show && external && !state.fullscreen && !state.switching)
         show = true;
+    if (!show && model.keyboard == h)
+        navigate(VK_ESCAPE);
     if (show == wanted) {
         if (show &&
             (IsIconic(h) || !IsWindowVisible(h) || !(GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST))) {
@@ -379,9 +418,10 @@ void Dock::tick(double now) {
             b = l.vertical ? pointer.x : pointer.y;
         }
         float factor = std::clamp(t.entry.value, 0.f, 1.f) * shown;
-        sprites.push_back({t.icon ? t.icon->image : nullptr, l.vertical ? b : pos, l.vertical ? pos : b,
-                           size * (.68f + .32f * t.entry.value),
-                           i < int(model.running.size()) && model.running[i], factor, t.icon});
+        auto state = i < int(model.running.size()) ? model.running[i] : Model::Running{};
+        sprites.push_back({t.icon && i != l.more ? t.icon->image : nullptr, l.vertical ? b : pos,
+                           l.vertical ? pos : b, size * (.68f + .32f * t.entry.value), state.count, factor,
+                           t.icon, state.front, i == l.more});
     }
     if (insertion == n)
         ghost = offset + shift + space * .5f - (l.step - l.icon) * .5f;
@@ -432,9 +472,11 @@ void Dock::tick(double now) {
              0,
              l.dpi};
     p.separator = dividerPos;
+    p.inward = l.inward;
     p.vertical = l.vertical ? 1.f : 0.f;
     if (glass) {
-        bool save = snapshot && wanted && shown > .999f && !moving && model.icons.size() == tiles.size() &&
+        bool save = snapshot && wanted && shown > .999f && !moving &&
+                    model.icons.size() == model.items.size() &&
                     (glass->ready() || material == Material::Flat);
         glass->submit(p, sprites, save);
         if (save)
@@ -454,10 +496,22 @@ void Dock::paint() {
         auto brush = CreateSolidBrush(model.dark ? RGB(29, 35, 44) : RGB(235, 241, 249));
         FillRect(dc, &hit, brush);
         DeleteObject(brush);
-        for (const auto& s : sprites)
+        for (const auto& s : sprites) {
             if (s.icon)
                 DrawIconEx(dc, int(s.x - s.size / 2), int(s.y - s.size / 2), s.icon, int(s.size), int(s.size),
                            0, nullptr, DI_NORMAL);
+            s.marks(l.dpi, l.vertical, l.inward, model.dark,
+                    [&](float x, float y, float w, float h, COLORREF c) {
+                        auto brush = CreateSolidBrush(c);
+                        auto old = SelectObject(dc, brush);
+                        auto pen = SelectObject(dc, GetStockObject(NULL_PEN));
+                        int r = int(std::round(std::min(w, h)));
+                        RoundRect(dc, int(x - w / 2), int(y - h / 2), int(x + w / 2), int(y + h / 2), r, r);
+                        SelectObject(dc, pen);
+                        SelectObject(dc, old);
+                        DeleteObject(brush);
+                    });
+        }
     }
     EndPaint(h, &ps);
 }
@@ -488,7 +542,7 @@ void Dock::hover(POINT p) {
             SetTimer(h, 6, last < 0 && !model.preview.shown() ? 360 : 150, nullptr);
         }
     }
-    if (held >= 0 && !model.modal &&
+    if (held >= 0 && held != l.more && !model.modal &&
         (abs(p.x - down.x) > GetSystemMetrics(SM_CXDRAG) || abs(p.y - down.y) > GetSystemMetrics(SM_CYDRAG)))
         drag = true;
     schedule();
@@ -498,19 +552,18 @@ void Dock::showLabel() {
         over >= int(model.items.size()) || held >= 0 || external || !inside || !wanted)
         return;
     // Hover must not synchronously enumerate Shell windows on the input thread.
-    auto icon = model.iconFor(over);
     vector<integration::Window> handles;
-    for (auto& w : model.lastTasks)
-        if (!w.tray && IsWindowVisible(w.h) && integration::matches(w, model.items[over], icon))
-            handles.push_back(w);
+    if (model.keyboard != h && over != l.more)
+        model.eachWindow(over, [&](auto& w) { handles.push_back(w); });
     if (!handles.empty()) {
         previewWindows(over, handles, true);
         return;
     }
     model.preview.fade();
-    if (!c.names)
+    if (!c.names && model.keyboard != h)
         return;
-    auto text = integration::title(model.items[over]);
+    auto text = over == l.more ? L"更多固定项（" + std::to_wstring(c.pins.size() - over) + L"）"
+                               : integration::title(model.items[over]);
     if (text.empty())
         return;
     labelText = std::move(text);
@@ -537,10 +590,20 @@ void Dock::previewWindows(int i, const vector<integration::Window>& handles, boo
     model.preview.open(handles, l.mi.rcWork, anchor, c.side, l.dpi, h, passive ? i : -1, model.animate(),
                        l.hz);
 }
-void Dock::invoke(int i) {
+void Dock::invoke(int i, bool fresh) {
+    if (i == l.more) {
+        POINT p{l.rest.left + (l.rest.right - l.rest.left) / 2,
+                l.rest.top + (l.rest.bottom - l.rest.top) / 2};
+        if (i < int(sprites.size())) {
+            p = {LONG(sprites[i].x), LONG(sprites[i].y)};
+            ClientToScreen(h, &p);
+        }
+        model.menu(i, p, true);
+        return;
+    }
     KillTimer(h, Genie::timer);
     genie.stop();
-    auto handles = model.targets(i);
+    auto handles = fresh ? vector<integration::Window>{} : model.targets(i);
     logEvent(L"invoke matches " + std::to_wstring(handles.size()));
     if (handles.size() > 1)
         previewWindows(i, handles, false);
@@ -566,10 +629,21 @@ void Dock::invoke(int i) {
         model.launch(h, model.items[i]);
     }
 }
-void Dock::input(UINT m, WPARAM, LPARAM lp) {
+void Dock::input(UINT m, WPARAM keys, LPARAM lp) {
     POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
     if (external)
         return;
+    if (model.keyboard == h) {
+        if (m == WM_MOUSELEAVE) {
+            tracking = false;
+            return;
+        }
+        POINT cursor{};
+        if (m == WM_MOUSEMOVE && GetCursorPos(&cursor) && cursor.x == keyboardCursor.x &&
+            cursor.y == keyboardCursor.y)
+            return;
+        navigate(VK_ESCAPE);
+    }
     if (m != WM_MOUSEMOVE && label)
         ShowWindow(label, SW_HIDE);
     if (m == WM_MOUSELEAVE) {
@@ -609,12 +683,12 @@ void Dock::input(UINT m, WPARAM, LPARAM lp) {
         if (moved)
             model.move(from, PtInRect(&keep, p) ? dragDestination(from, p) : -1);
         else
-            invoke(from);
+            invoke(from, c.shiftLaunch && (keys & MK_SHIFT));
         PostMessageW(model.hub, RECHECK, 0, 0);
     }
     if (m == WM_RBUTTONUP && removing < 0) {
         ClientToScreen(h, &p);
-        model.menu(over, p);
+        model.menu(over, p, over >= 0 && over == l.more);
     }
 }
 LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
