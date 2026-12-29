@@ -29,9 +29,9 @@ struct Sprite {
             return;
         // Keep short segments legible on crowded displays, grouping adjacent windows if necessary.
         int n = std::min(running, std::max(1, int(size * .84f / (5 * dpi))));
-        float width = std::min(size * .84f, (9 + n * 6.f) * dpi);
+        float thick = running == 1 ? 4 * dpi : std::max(2.f, 2.6f * dpi);
+        float width = running == 1 ? thick : std::min(size * .84f, (9 + n * 6.f) * dpi);
         float gap = 2 * dpi, step = (width + gap) / n;
-        float thick = std::max(2.f, 2.6f * dpi);
         float out = -inward * (size * .5f + 4 * dpi);
         for (int i = 0; i < n; ++i) {
             float pos = (i - (n - 1) * .5f) * step;
