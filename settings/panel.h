@@ -10,7 +10,7 @@ using surface::Paint;
 using surface::Palette;
 class Panel {
     enum Page { General, Layout, Appearance, Apps, About, Lab, All };
-    enum Kind { Nav, Action, Toggle, Selector, Slider, Label, Number };
+    enum Kind { Nav, Action, Toggle, Selector, Slider, Label, Number, Field, List };
     struct Item {
         int page, id;
         Kind kind;
@@ -23,12 +23,18 @@ class Panel {
     HWND window{};
     Page page = General;
     int style{}, dpi{}, grabOffset{}, pageShift{};
+    int baseWidth = 800, baseHeight = 552;
     double transitionStart{};
     int direction{}, navY{100}, navStart{100}, navGoal{100};
     double scale{}, lastTick{};
     Palette colors{};
     wstring status;
-    bool reduceMotion{}, transparent{}, auxiliary{};
+    bool reduceMotion{}, transparent{}, sheet{}, dirty{}, warningSheet{};
+    int sheetId{};
+    wstring sheetTitle, sheetSubtitle, sheetBody, emptyText;
+    wstring previewTitle, previewDetail, errorText;
+    int errorField{}, hoverEditRow{-1};
+    HICON previewIcon{};
     HFONT body{}, small{}, strong{}, heading{}, symbols{};
     HICON logo{};
     HANDLE textTheme{};
@@ -38,6 +44,7 @@ class Panel {
     RECT area(int x, int y, int w, int h) const { return {px(x), px(y), px(x + w), px(y + h)}; }
     void layout();
     void freeFonts();
+    void freePreview();
     void switchPage(Page next);
     bool motionEnabled() const;
     void startMotion();
@@ -51,15 +58,30 @@ class Panel {
     static LRESULT CALLBACK controlProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
 
   public:
+    static constexpr UINT editRowMsg = WM_APP + 67;
     ~Panel();
     void create(HWND h, int choice);
-    void decorate(HWND h, int choice);
+    void createSheet(HWND h, int choice, int dialogId, bool editing, bool deferredSave);
+    void createConfirm(HWND h, int choice, const wstring& title, const wstring& message,
+                       const wstring& okLabel, const wstring& cancelLabel, bool warning, bool defaultCancel);
     bool handle(UINT message, WPARAM w, LPARAM l);
     const Palette& theme() const { return colors; }
     int appearance() const { return style; }
-    bool changingPage(int id) const { return id >= 80 && id <= 85 && id != 80 + page; }
+    int listRowHeight() const { return px(52); }
+    int hoveredEditRow() const { return hoverEditRow; }
+    RECT listEditRect(RECT itemRect) const;
+    void drawListRow(DRAWITEMSTRUCT& d, HICON icon, const wstring& title, const wstring& subtitle,
+                     const wstring& badge, bool checked, bool hasCheckbox, bool hasEdit) const;
+    bool changingPage(int id) const { return !sheet && id >= 80 && id <= 85 && id != 80 + page; }
     void applyStyle(int next);
     void setPins(size_t count);
+    void setDirty(bool value);
+    void setPreview(HICON icon, const wstring& title, const wstring& detail);
+    void setError(int fieldId, const wstring& message);
+    void setEmptyText(const wstring& text);
     void note(const wstring& text);
 };
+bool confirm(HWND owner, int style, const wstring& title, const wstring& message,
+             const wstring& okLabel = L"确定", const wstring& cancelLabel = L"取消",
+             bool warning = false, bool defaultCancel = true);
 } // namespace settings
