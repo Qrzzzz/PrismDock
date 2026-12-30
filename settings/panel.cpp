@@ -4,10 +4,12 @@
 #include <uxtheme.h>
 
 namespace settings {
-static constexpr int width = 800, height = 552;
-
 void Panel::create(HWND h, int choice) {
     window = h;
+    baseWidth = 800;
+    baseHeight = 552;
+    sheet = false;
+    sheetId = 101;
     BufferedPaintInit();
     textTheme = OpenThemeData(h, L"Window");
     items = {{All, 80, Nav, 14, 100, 168, 42, L"常规"},
@@ -111,6 +113,14 @@ void Panel::create(HWND h, int choice) {
             cls = L"EDIT";
             flags |= ES_NUMBER | ES_CENTER | ES_AUTOHSCROLL;
             break;
+        case Field:
+            cls = L"EDIT";
+            flags |= ES_AUTOHSCROLL;
+            break;
+        case List:
+            cls = L"LISTBOX";
+            flags |= LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL;
+            break;
         case Label:
             cls = L"STATIC";
             flags = WS_CHILD | SS_NOPREFIX;
@@ -130,42 +140,184 @@ void Panel::create(HWND h, int choice) {
     SetDlgItemTextW(h, 117, (wstring(L"当前版本  ") + version).c_str());
     SetDlgItemTextW(h, 118, L"手动检查 GitHub 正式版，不会自动下载或安装。");
 }
-void Panel::decorate(HWND h, int choice) {
-    auxiliary = true;
+void Panel::createSheet(HWND h, int choice, int dialogId, bool editing, bool deferredSave) {
     window = h;
-    dpi = GetDpiForWindow(h);
-    scale = dpi / 96.;
+    sheet = true;
+    sheetId = dialogId;
     BufferedPaintInit();
     textTheme = OpenThemeData(h, L"Window");
-    body = CreateFontW(-px(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY,
-                       DEFAULT_PITCH, L"Microsoft YaHei UI");
-    for (HWND child = GetWindow(h, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
-        auto type = cls(child);
-        int id = GetDlgCtrlID(child);
-        if (type == L"Edit" || type == L"ListBox") {
-            SetWindowLongPtrW(child, GWL_EXSTYLE, GetWindowLongPtrW(child, GWL_EXSTYLE) & ~WS_EX_CLIENTEDGE);
-            SetWindowLongPtrW(child, GWL_STYLE, GetWindowLongPtrW(child, GWL_STYLE) & ~WS_BORDER);
-            SetWindowPos(child, nullptr, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-            if (type == L"Edit")
-                SendMessageW(child, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(px(6), px(6)));
-        }
-        if (type != L"Button" && type != L"Static")
-            continue;
-        Kind kind = type == L"Static" ? Label : id == 52 ? Toggle : Action;
-        items.push_back({All, id, kind, 0, 0, 0, 0, nullptr, child});
-        SetWindowSubclass(child, controlProc, id, DWORD_PTR(this));
+    if (dialogId == 105) {
+        baseWidth = 480;
+        baseHeight = 428;
+        sheetTitle = editing ? L"编辑网页" : L"固定网页";
+        sheetSubtitle = deferredSave ? L"添加后将在主设置点击「保存」时写入配置"
+                                     : L"在程序坞中固定常用网站，点击后用默认浏览器打开";
+        SetWindowTextW(h, sheetTitle.c_str());
+        items = {{All, 140, Label, 24, 148, 432, 20, L"网址"},
+                 {All, 44, Field, 24, 172, 432, 34, L""},
+                 {All, 141, Label, 24, 228, 432, 20, L"名称"},
+                 {All, 40, Field, 24, 252, 432, 34, L""},
+                 {All, 142, Label, 24, 296, 432, 20, L"图标（可选）"},
+                 {All, 41, Field, 24, 320, 342, 34, L""},
+                 {All, 42, Action, 374, 320, 82, 34, L"浏览…"},
+                 {All, 43, Action, 24, 376, 96, 36, L"恢复默认"},
+                 {All, IDCANCEL, Action, 264, 376, 90, 36, L"取消"},
+                 {All, IDOK, Action, 364, 376, 92, 36, deferredSave ? L"添加" : L"保存"}};
+    } else if (dialogId == 103) {
+        baseWidth = 640;
+        baseHeight = 560;
+        sheetTitle = L"管理固定项";
+        sheetSubtitle = L"勾选要固定到程序坞的应用与网页，已勾选项可点击右侧「编辑」修改名称或图标";
+        emptyText = L"没有匹配的固定项或应用";
+        SetWindowTextW(h, sheetTitle.c_str());
+        items = {{All, 51, Field, 24, 78, 344, 34, L""},
+                 {All, 52, Toggle, 380, 78, 122, 34, L"显示全部"},
+                 {All, 58, Action, 512, 78, 104, 34, L"固定网页…"},
+                 {All, 50, List, 24, 124, 592, 360, L""},
+                 {All, 53, Label, 24, 508, 300, 36, L""},
+                 {All, IDCANCEL, Action, 424, 508, 90, 36, L"取消"},
+                 {All, IDOK, Action, 524, 508, 92, 36, L"确定"}};
+    } else if (dialogId == 104) {
+        baseWidth = 580;
+        baseHeight = 460;
+        sheetTitle = L"最近使用黑名单";
+        sheetSubtitle = L"以下程序不会出现在程序坞的「最近使用」区域，不影响已固定项";
+        emptyText = L"暂无黑名单项目，点击下方「添加程序…」排除不需要记录的应用";
+        SetWindowTextW(h, sheetTitle.c_str());
+        items = {{All, 55, List, 24, 78, 532, 306, L""},
+                 {All, 56, Action, 24, 408, 104, 36, L"添加程序…"},
+                 {All, 57, Action, 138, 408, 76, 36, L"移除"},
+                 {All, IDCANCEL, Action, 364, 408, 90, 36, L"取消"},
+                 {All, IDOK, Action, 464, 408, 92, 36, L"确定"}};
+    } else {
+        baseWidth = 480;
+        baseHeight = 356;
+        sheetTitle = L"编辑项目";
+        sheetSubtitle = L"自定义该固定项在程序坞中显示的名称与图标";
+        SetWindowTextW(h, sheetTitle.c_str());
+        items = {{All, 141, Label, 24, 148, 432, 20, L"名称"},
+                 {All, 40, Field, 24, 172, 432, 34, L""},
+                 {All, 142, Label, 24, 220, 432, 20, L"图标（可选）"},
+                 {All, 41, Field, 24, 244, 342, 34, L""},
+                 {All, 42, Action, 374, 244, 82, 34, L"浏览…"},
+                 {All, 43, Action, 24, 304, 96, 36, L"恢复默认"},
+                 {All, IDCANCEL, Action, 264, 304, 90, 36, L"取消"},
+                 {All, IDOK, Action, 364, 304, 92, 36, L"保存"}};
     }
+    for (auto& it : items) {
+        DWORD flags = WS_CHILD | WS_VISIBLE | WS_TABSTOP;
+        LPCWSTR cls = L"BUTTON";
+        if (it.kind == Field) {
+            cls = L"EDIT";
+            flags |= ES_AUTOHSCROLL;
+        } else if (it.kind == Toggle) {
+            flags |= BS_AUTOCHECKBOX;
+        } else if (it.kind == List) {
+            cls = L"LISTBOX";
+            flags |= LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL;
+            if (it.id == 50)
+                flags |= LBS_MULTIPLESEL;
+        } else if (it.kind == Label) {
+            cls = L"STATIC";
+            flags = WS_CHILD | WS_VISIBLE | SS_NOPREFIX;
+        } else {
+            flags |= it.id == IDOK ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON;
+        }
+        it.handle = CreateWindowExW(0, cls, it.text, flags, 0, 0, 1, 1, h, HMENU(INT_PTR(it.id)),
+                                    GetModuleHandleW(nullptr), nullptr);
+        SetWindowSubclass(it.handle, controlProc, it.id, DWORD_PTR(this));
+    }
+    SendMessageW(h, DM_SETDEFID, IDOK, 0);
+    layout();
     applyStyle(choice);
+}
+void Panel::createConfirm(HWND h, int choice, const wstring& title, const wstring& message,
+                          const wstring& okLabel, const wstring& cancelLabel, bool warning,
+                          bool defaultCancel) {
+    window = h;
+    sheet = true;
+    sheetId = 106;
+    warningSheet = warning;
+    baseWidth = 440;
+    baseHeight = 216;
+    sheetTitle = title;
+    sheetBody = message;
+    BufferedPaintInit();
+    textTheme = OpenThemeData(h, L"Window");
+    SetWindowTextW(h, title.c_str());
+    int okW = okLabel.size() > 3 ? 108 : 92;
+    int okX = baseWidth - 24 - okW;
+    if (!cancelLabel.empty()) {
+        int cancelW = cancelLabel.size() > 3 ? 104 : 90;
+        items.push_back({All, IDCANCEL, Action, okX - 10 - cancelW, 164, cancelW, 36, cancelLabel.c_str()});
+    }
+    items.push_back({All, IDOK, Action, okX, 164, okW, 36, okLabel.c_str()});
+    int defId = (!cancelLabel.empty() && defaultCancel) ? IDCANCEL : IDOK;
+    for (auto& it : items) {
+        DWORD flags = WS_CHILD | WS_VISIBLE | WS_TABSTOP |
+                      (it.id == defId ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON);
+        it.handle = CreateWindowExW(0, L"BUTTON", it.text, flags, 0, 0, 1, 1, h, HMENU(INT_PTR(it.id)),
+                                    GetModuleHandleW(nullptr), nullptr);
+        SetWindowSubclass(it.handle, controlProc, it.id, DWORD_PTR(this));
+    }
+    SendMessageW(h, DM_SETDEFID, defId, 0);
+    layout();
+    applyStyle(choice);
+}
+bool confirm(HWND owner, int style, const wstring& title, const wstring& message, const wstring& okLabel,
+             const wstring& cancelLabel, bool warning, bool defaultCancel) {
+    struct State {
+        int style;
+        wstring title, message, okLabel, cancelLabel;
+        bool warning, defaultCancel;
+        Panel panel;
+    } state{style, title, message, okLabel, cancelLabel, warning, defaultCancel};
+    auto proc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> INT_PTR {
+        if (m == WM_INITDIALOG) {
+            SetWindowLongPtrW(h, DWLP_USER, l);
+            auto* s = reinterpret_cast<State*>(l);
+            s->panel.createConfirm(h, s->style, s->title, s->message, s->okLabel, s->cancelLabel, s->warning,
+                                   s->defaultCancel);
+            int defId = (!s->cancelLabel.empty() && s->defaultCancel) ? IDCANCEL : IDOK;
+            SetFocus(GetDlgItem(h, defId));
+            return FALSE;
+        }
+        auto* s = reinterpret_cast<State*>(GetWindowLongPtrW(h, DWLP_USER));
+        if (!s)
+            return FALSE;
+        if (s->panel.handle(m, w, l))
+            return TRUE;
+        if (m == WM_CLOSE) {
+            EndDialog(h, IDCANCEL);
+            return TRUE;
+        }
+        if (m == WM_COMMAND && (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL)) {
+            EndDialog(h, LOWORD(w));
+            return TRUE;
+        }
+        return FALSE;
+    };
+    return DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(106), owner, proc, LPARAM(&state)) ==
+           IDOK;
 }
 void Panel::freeFonts() {
     for (HFONT f : {body, small, strong, heading, symbols})
         if (f)
             DeleteObject(f);
-    if (logo)
+    body = small = strong = heading = symbols = nullptr;
+    if (logo) {
         DestroyIcon(logo);
+        logo = nullptr;
+    }
+}
+void Panel::freePreview() {
+    if (previewIcon) {
+        DestroyIcon(previewIcon);
+        previewIcon = nullptr;
+    }
 }
 Panel::~Panel() {
+    freePreview();
     if (textTheme)
         CloseThemeData(textTheme);
     if (window) {
@@ -182,9 +334,9 @@ void Panel::layout() {
     AdjustWindowRectExForDpi(&frame, DWORD(GetWindowLongPtrW(window, GWL_STYLE)), FALSE,
                              DWORD(GetWindowLongPtrW(window, GWL_EXSTYLE)), dpi);
     int dx = frame.right - frame.left, dy = frame.bottom - frame.top;
-    scale = std::min(
-        {dpi / 96., double(r.right - r.left - dx - 16) / width, double(r.bottom - r.top - dy - 16) / height});
-    int w = px(width) + dx, h = px(height) + dy;
+    scale = std::min({dpi / 96., double(r.right - r.left - dx - 16) / baseWidth,
+                      double(r.bottom - r.top - dy - 16) / baseHeight});
+    int w = px(baseWidth) + dx, h = px(baseHeight) + dy;
     RECT prev{};
     GetWindowRect(window, &prev);
     int x = body ? prev.left : (r.left + r.right - w) / 2, y = body ? prev.top : (r.top + r.bottom - h) / 2;
@@ -198,7 +350,7 @@ void Panel::layout() {
     body = font(14, FW_NORMAL);
     small = font(12, FW_NORMAL);
     strong = font(15, FW_SEMIBOLD);
-    heading = font(24, FW_SEMIBOLD);
+    heading = font(sheet ? 20 : 24, FW_SEMIBOLD);
     symbols = surface::symbols(px(18));
     logo = HICON(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, px(48), px(48), 0));
     SendMessageW(window, WM_SETICON, ICON_SMALL, LPARAM(logo));
@@ -209,12 +361,29 @@ void Panel::layout() {
             SendMessageW(it.handle, CB_SETITEMHEIGHT, -1, px(it.h) - 6);
             SendMessageW(it.handle, CB_SETITEMHEIGHT, 0, px(32));
         }
+        if (it.kind == Field) {
+            int padX = px(10);
+            int editH = std::min(int(a.bottom - a.top) - px(6), px(20));
+            int top = (a.top + a.bottom - editH) / 2;
+            SetWindowPos(it.handle, nullptr, a.left + padX, top,
+                         std::max(1, int(a.right - a.left) - 2 * padX), std::max(1, editH),
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            continue;
+        }
+        if (it.kind == List) {
+            int pad = px(4);
+            SendMessageW(it.handle, LB_SETITEMHEIGHT, 0, listRowHeight());
+            SetWindowPos(it.handle, nullptr, a.left + pad, a.top + pad,
+                         std::max(1, int(a.right - a.left) - 2 * pad),
+                         std::max(1, int(a.bottom - a.top) - 2 * pad), SWP_NOZORDER | SWP_NOACTIVATE);
+            continue;
+        }
         SetWindowPos(it.handle, nullptr, a.left, a.top, a.right - a.left,
                      it.kind == Selector ? px(250) : a.bottom - a.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
 bool Panel::motionEnabled() const {
-    return !reduceMotion && (auxiliary || IsDlgButtonChecked(window, 30));
+    return !reduceMotion && (sheet || IsDlgButtonChecked(window, 30));
 }
 void Panel::shiftPage(int offset) {
     pageShift = offset;
@@ -258,23 +427,57 @@ void Panel::applyStyle(int next) {
     BOOL animations = TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
     reduceMotion = !animations;
-    if (auxiliary) {
-        for (HWND child = GetWindow(window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
-            auto type = cls(child);
-            if (type == L"Edit" || type == L"ListBox")
-                SetWindowTheme(child, colors.dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
-        }
-    }
-    for (auto& item : items)
+    for (auto& item : items) {
         if (item.kind == Selector) {
             COMBOBOXINFO b{sizeof b};
             if (GetComboBoxInfo(item.handle, &b))
                 SetWindowTheme(b.hwndList, colors.dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+        } else if (item.kind == Field || item.kind == List) {
+            SetWindowTheme(item.handle, colors.dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
         }
+    }
     RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 void Panel::setPins(size_t count) {
     SetDlgItemTextW(window, 115, (L"固定项   " + std::to_wstring(count)).c_str());
+}
+void Panel::setDirty(bool value) {
+    if (dirty == value)
+        return;
+    dirty = value;
+    if (window && !sheet) {
+        auto r = area(372, 492, 184, 38);
+        InvalidateRect(window, &r, FALSE);
+    }
+}
+void Panel::setPreview(HICON icon, const wstring& title, const wstring& detail) {
+    freePreview();
+    if (icon)
+        previewIcon = CopyIcon(icon);
+    previewTitle = title;
+    previewDetail = detail;
+    if (window && sheet && (sheetId == 102 || sheetId == 105)) {
+        auto r = area(24, 74, baseWidth - 48, 60);
+        InvalidateRect(window, &r, FALSE);
+    }
+}
+void Panel::setError(int fieldId, const wstring& message) {
+    if (errorField == fieldId && errorText == message)
+        return;
+    errorField = fieldId;
+    errorText = message;
+    if (window && sheet) {
+        auto r = area(24, 148, baseWidth - 48, baseHeight - 210);
+        InvalidateRect(window, &r, FALSE);
+    }
+}
+void Panel::setEmptyText(const wstring& text) {
+    if (emptyText == text)
+        return;
+    emptyText = text;
+    for (const auto& it : items)
+        if (it.kind == List)
+            InvalidateRect(it.handle, nullptr, FALSE);
 }
 void Panel::note(const wstring& text) {
     status = text;
@@ -290,8 +493,7 @@ void Panel::change(int id) {
         if (update && update->latest && *update->latest > parseVersion(version).value()) {
             auto prompt = L"下载并安装 PrismDock v" + formatVersion(*update->latest) +
                           L"？下载并校验后会重启程序。若有未保存的设置，本次更新会取消。";
-            if (MessageBoxW(window, prompt.c_str(), L"确认更新",
-                            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
+            if (confirm(window, style, L"确认更新", prompt, L"安装更新", L"取消", false, true)) {
                 if (installUpdate(GetWindow(window, GW_OWNER), *update->latest))
                     SetDlgItemTextW(window, 118, L"正在下载并校验，完成后将重启。请先保存正在编辑的设置。");
                 else
@@ -390,6 +592,20 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
     case WM_PRINTCLIENT:
         paint(window, nullptr, HDC(w));
         return true;
+    case WM_LBUTTONDOWN:
+        if (sheet) {
+            POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            for (const auto& it : items) {
+                if (it.kind != Field)
+                    continue;
+                auto box = area(it.x, it.y, it.w, it.h);
+                if (PtInRect(&box, pt)) {
+                    SetFocus(it.handle);
+                    return true;
+                }
+            }
+        }
+        break;
     case WM_TIMER:
         if (w == 77) {
             animate();
@@ -397,12 +613,13 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
         }
         break;
     case WM_DPICHANGED: {
-        if (auxiliary)
-            break;
         auto r = reinterpret_cast<RECT*>(l);
         SetWindowPos(window, nullptr, r->left, r->top, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
         layout();
-        switchPage(page);
+        if (!sheet)
+            switchPage(page);
+        else
+            RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
         return true;
     }
     case WM_THEMECHANGED:
@@ -416,7 +633,7 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
         applyStyle(style);
         break;
     case WM_COMMAND:
-        if (LOWORD(w) >= 150 && LOWORD(w) <= 153 && HIWORD(w) == BN_CLICKED) {
+        if (!sheet && LOWORD(w) >= 150 && LOWORD(w) <= 153 && HIWORD(w) == BN_CLICKED) {
             if (LOWORD(w) == 150) {
                 if (recording)
                     setShortcut(binding);
@@ -432,12 +649,13 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
                 acceptBinding(LOWORD(w) == 151 ? hotkey::copilot : hotkey::space);
             return true;
         }
-        if ((LOWORD(w) == 15 && HIWORD(w) == CBN_SELCHANGE) || (LOWORD(w) == 16 && HIWORD(w) == BN_CLICKED)) {
+        if (!sheet &&
+            ((LOWORD(w) == 15 && HIWORD(w) == CBN_SELCHANGE) || (LOWORD(w) == 16 && HIWORD(w) == BN_CLICKED))) {
             int theme = int(SendDlgItemMessageW(window, 15, CB_GETCURSEL, 0, 0));
             applyStyle((theme == 0 ? 4 : theme - 1) | (IsDlgButtonChecked(window, 16) ? 2 : 0));
             return true;
         }
-        if (LOWORD(w) >= 80 && LOWORD(w) <= 97 && HIWORD(w) == BN_CLICKED) {
+        if (!sheet && LOWORD(w) >= 80 && LOWORD(w) <= 97 && HIWORD(w) == BN_CLICKED) {
             change(LOWORD(w));
             return true;
         }

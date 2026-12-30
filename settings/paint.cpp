@@ -30,25 +30,145 @@ struct SliderTrack {
             SendMessageW(GetParent(h), WM_HSCROLL, finish ? TB_THUMBPOSITION : TB_THUMBTRACK, LPARAM(h));
     }
 };
+RECT Panel::listEditRect(RECT itemRect) const {
+    int mid = (itemRect.top + itemRect.bottom) / 2;
+    int h = px(24), w = px(46);
+    int right = itemRect.right - px(44);
+    return {right - w, mid - h / 2, right, mid + h / 2};
+}
+void Panel::drawListRow(DRAWITEMSTRUCT& d, HICON icon, const wstring& title, const wstring& subtitle,
+                        const wstring& badge, bool checked, bool hasCheckbox, bool hasEdit) const {
+    if (d.itemID == UINT(-1))
+        return;
+    auto r = d.rcItem;
+    auto& c = colors;
+    HDC dc{};
+    auto buffer = BeginBufferedPaint(d.hDC, &r, BPBF_TOPDOWNDIB, nullptr, &dc);
+    if (!buffer)
+        dc = d.hDC;
+    auto solid = c;
+    solid.acrylic = false;
+    Paint p{dc, nullptr, solid, r};
+    if (buffer)
+        GetBufferedPaintBits(buffer, &p.bits, &p.pitch);
+    p.fill(r, c.paper);
+    if (checked) {
+        auto mark = r;
+        InflateRect(&mark, -px(4), -px(2));
+        p.fill(mark, mix(c.paper, c.accent, c.dark ? .14f : .09f), px(7));
+    }
+    int iconSide = px(28);
+    if (icon)
+        DrawIconEx(dc, r.left + px(12), r.top + (r.bottom - r.top - iconSide) / 2, icon, iconSide, iconSide,
+                   0, nullptr, DI_NORMAL);
+    int rightBound = r.right - px(14);
+    if (hasCheckbox) {
+        int boxSide = px(20);
+        int bx = r.right - px(14) - boxSide;
+        int by = r.top + (r.bottom - r.top - boxSide) / 2;
+        RECT check{bx, by, bx + boxSide, by + boxSide};
+        p.fill(check, checked ? c.accent : c.muted, px(5));
+        if (checked) {
+            auto pen = CreatePen(PS_SOLID, std::max(1, px(2)), c.onAccent);
+            auto old = SelectObject(dc, pen);
+            MoveToEx(dc, check.left + px(5), check.top + px(10), nullptr);
+            LineTo(dc, check.left + px(9), check.top + px(14));
+            LineTo(dc, check.left + px(15), check.top + px(6));
+            SelectObject(dc, old);
+            DeleteObject(pen);
+        } else {
+            InflateRect(&check, -1, -1);
+            p.fill(check, c.control, px(5) - 1);
+        }
+        rightBound = bx - px(10);
+    }
+    if (hasEdit) {
+        auto edit = listEditRect(r);
+        bool hovered = int(d.itemID) == hoverEditRow;
+        auto border = hovered ? c.accent : c.border;
+        auto face = hovered ? c.hover : c.control;
+        p.fill(edit, border, px(5));
+        InflateRect(&edit, -1, -1);
+        p.fill(edit, face, px(5) - 1);
+        p.text(edit, L"编辑", small, hovered ? c.accent : c.text, DT_CENTER);
+        rightBound = edit.left - px(10);
+    }
+    RECT textRect{r.left + px(52), r.top + px(6), rightBound, r.bottom - px(6)};
+    if (!badge.empty()) {
+        int badgeW = px(int(badge.size()) > 5 ? 104 : 56);
+        RECT tag{textRect.right - badgeW, textRect.top, textRect.right, textRect.bottom};
+        textRect.right = tag.left - px(8);
+        p.text(tag, badge.c_str(), small, c.muted, DT_RIGHT);
+    }
+    if (textRect.right > textRect.left) {
+        if (!subtitle.empty()) {
+            RECT topLine{textRect.left, r.top + px(7), textRect.right, r.top + px(27)};
+            RECT subLine{textRect.left, r.top + px(27), textRect.right, r.bottom - px(6)};
+            p.text(topLine, title.c_str(), body, c.text);
+            p.text(subLine, subtitle.c_str(), small, c.muted);
+        } else {
+            p.text(textRect, title.c_str(), body, c.text);
+        }
+    }
+    if ((d.itemState & ODS_FOCUS) && !(d.itemState & ODS_NOFOCUSRECT)) {
+        auto focusRect = d.rcItem;
+        InflateRect(&focusRect, -px(2), -px(2));
+        DrawFocusRect(dc, &focusRect);
+    }
+    if (buffer) {
+        BufferedPaintSetAlpha(buffer, nullptr, 255);
+        EndBufferedPaint(buffer, TRUE);
+    }
+}
 void Panel::draw(Paint& p) {
     auto dc = p.dc;
     static const wchar_t* headings[] = {L"常规",       L"布局与尺寸", L"外观与材质", L"应用与文件",
                                         L"关于与更新", L"实验室",     L"交互与操作", L"快捷键"};
     auto& c = colors;
-    if (auxiliary) {
-        p.fill(p.clip, c.canvas);
-        for (int id : {40, 41, 44, 50, 51, 55}) {
-            auto child = GetDlgItem(window, id);
-            if (!child)
-                continue;
-            RECT r;
-            GetWindowRect(child, &r);
-            MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&r), 2);
-            InflateRect(&r, px(4), px(4));
-            p.fill(r, c.border, px(7));
-            InflateRect(&r, -1, -1);
-            p.fill(r, id == 50 || id == 55 ? c.paper : c.control, px(7) - 1);
+    if (sheet) {
+        p.fill(p.clip, c.paper);
+        if (sheetId == 106) {
+            auto tone = warningSheet ? (c.dark ? RGB(255, 197, 128) : RGB(154, 65, 0)) : c.accent;
+            p.fill(area(24, 24, 4, 22), tone, px(2));
+            p.text(area(36, 20, baseWidth - 60, 28), sheetTitle.c_str(), heading, c.text);
+            p.text(area(24, 60, baseWidth - 48, 82), sheetBody.c_str(), body, c.muted, DT_WORDBREAK);
+            p.fill(area(24, 152, baseWidth - 48, 1), mix(c.paper, c.border, .7f));
+            return;
         }
+        p.text(area(24, 18, baseWidth - 48, 28), sheetTitle.c_str(), heading, c.text);
+        p.text(area(24, 48, baseWidth - 48, 18), sheetSubtitle.c_str(), small, c.muted);
+        if (sheetId == 102 || sheetId == 105) {
+            auto card = area(24, 74, baseWidth - 48, 60);
+            p.fill(card, c.border, px(8));
+            InflateRect(&card, -1, -1);
+            p.fill(card, c.control, px(8) - 1);
+            if (previewIcon)
+                DrawIconEx(dc, px(38), px(86), previewIcon, px(36), px(36), 0, nullptr, DI_NORMAL);
+            auto titleColor = previewTitle.empty() ? c.muted : c.text;
+            p.text(area(86, 84, baseWidth - 122, 22),
+                   previewTitle.empty() ? L"未命名项目" : previewTitle.c_str(), strong, titleColor);
+            p.text(area(86, 106, baseWidth - 122, 18), previewDetail.c_str(), small, c.muted);
+        }
+        auto danger = c.dark ? RGB(255, 138, 128) : RGB(196, 43, 28);
+        for (const auto& it : items) {
+            if (it.kind == Field) {
+                auto box = area(it.x, it.y, it.w, it.h);
+                bool focused = GetFocus() == it.handle;
+                bool errored = errorField == it.id && !errorText.empty();
+                auto border = errored ? danger : focused ? c.accent : mix(c.border, c.muted, it.hover * .45f);
+                p.fill(box, border, px(6));
+                InflateRect(&box, -1, -1);
+                p.fill(box, c.control, px(6) - 1);
+                if (errored)
+                    p.text(area(it.x, it.y + it.h + 4, it.w, 18), errorText.c_str(), small, danger);
+            } else if (it.kind == List) {
+                auto box = area(it.x, it.y, it.w, it.h);
+                p.fill(box, c.border, px(8));
+                InflateRect(&box, -1, -1);
+                p.fill(box, c.paper, px(8) - 1);
+            }
+        }
+        p.fill(area(24, baseHeight - 62, baseWidth - 48, 1), mix(c.paper, c.border, .7f));
         return;
     }
     p.fill(area(0, 0, 800, 552), c.rail);
@@ -112,6 +232,10 @@ void Panel::draw(Paint& p) {
         p.text(content(312, 83, 420, 38), L"PrismDock", heading, c.text);
         p.text(content(313, 121, 420, 26), L"Windows x64    ·    MIT License", body, c.muted);
     }
+    if (dirty) {
+        p.fill(area(442, 508, 6, 6), c.accent, px(3));
+        p.text(area(454, 492, 96, 38), L"有未保存更改", small, c.muted, DT_RIGHT);
+    }
     p.text(area(20, 433, 162, 49), status.c_str(), small, c.muted, DT_WORDBREAK);
 }
 
@@ -126,7 +250,7 @@ void Panel::drawItem(Paint& p, Item& it) {
     bool active = IsWindowEnabled(h), focus = GetFocus() == h;
     bool isButton = it.kind == Action || it.kind == Toggle || it.kind == Nav;
     bool down = isButton && (SendMessageW(h, BM_GETSTATE, 0, 0) & BST_PUSHED);
-    auto bg = it.kind == Nav ? c.rail : (auxiliary ? c.canvas : c.paper);
+    auto bg = it.kind == Nav ? c.rail : c.paper;
     auto ink = active ? c.text : mix(c.muted, c.paper, .28f);
     auto action = active ? c.accent : c.muted;
     float hover = active ? it.hover : 0.f;
@@ -145,21 +269,23 @@ void Panel::drawItem(Paint& p, Item& it) {
             L"手动设置基准尺寸", L"相邻图标的距离", L"程序坞边角弧度", L"距工作区边缘",  L"玻璃整体可见度",
             L"边缘扭曲程度",     L"背景模糊范围",   L"主题色覆盖程度", L"设为 0 可关闭", L"合计最多占用项数"};
         const wchar_t* detail = nullptr;
-        if (id >= 120 && id <= 129)
-            detail = help[id - 120];
-        if (id == 160)
-            detail = L"指针在图标上停留多久后展开预览";
-        if (id == 162)
-            detail = L"智能隐藏时，忽略快速划过屏幕边缘的操作";
-        if (id == 130)
-            detail = L"拖动滑块，在屏幕边缘预览范围";
-        if (id == 116)
-            detail = L"只影响最近使用，不影响固定项";
-        if (id == 110) {
-            auto mode = SendDlgItemMessageW(window, 10, CB_GETCURSEL, 0, 0);
-            detail = mode == 0   ? L"应用获得焦点时隐藏"
-                     : mode == 1 ? L"窗口覆盖程序坞时隐藏"
-                                 : L"全屏应用前自动隐藏";
+        if (!sheet) {
+            if (id >= 120 && id <= 129)
+                detail = help[id - 120];
+            if (id == 160)
+                detail = L"指针在图标上停留多久后展开预览";
+            if (id == 162)
+                detail = L"智能隐藏时，忽略快速划过屏幕边缘的操作";
+            if (id == 130)
+                detail = L"拖动滑块，在屏幕边缘预览范围";
+            if (id == 116)
+                detail = L"只影响最近使用，不影响固定项";
+            if (id == 110) {
+                auto mode = SendDlgItemMessageW(window, 10, CB_GETCURSEL, 0, 0);
+                detail = mode == 0   ? L"应用获得焦点时隐藏"
+                         : mode == 1 ? L"窗口覆盖程序坞时隐藏"
+                                     : L"全屏应用前自动隐藏";
+            }
         }
         if (detail) {
             auto line = r;
@@ -169,13 +295,22 @@ void Panel::drawItem(Paint& p, Item& it) {
             p.text(r, detail, small, c.muted);
             break;
         }
-        p.text(r, caption, id == 118 || id == 154 ? small : body, id == 118 || id == 154 ? c.muted : ink);
+        bool mutedLabel = id == 118 || id == 154 || (sheet && id == 53);
+        p.text(r, caption, mutedLabel ? small : body, mutedLabel ? c.muted : ink);
         break;
     }
     case Number:
         InflateRect(&r, -px(1), 0);
         p.fill(r, mix(c.paper, c.accent, c.dark ? .13f : .075f), px(5));
         p.text(r, caption, body, action, DT_CENTER);
+        break;
+    case Field:
+        break;
+    case List:
+        if (!emptyText.empty()) {
+            InflateRect(&r, -px(24), 0);
+            p.text(r, emptyText.c_str(), small, c.muted, DT_CENTER);
+        }
         break;
     case Nav: {
         static constexpr const wchar_t* glyphs[] = {L"\uE154", L"\uE12C", L"\uE1DD", L"\uE0CF",
@@ -191,8 +326,8 @@ void Panel::drawItem(Paint& p, Item& it) {
         break;
     }
     case Toggle: {
-        if (id == 16 || id == 31 || id == 35 || id == 11 || id == 32 || id == 18 || id == 56 || id == 57 ||
-            id == 36 || id == 155 || (id >= 164 && id <= 168)) {
+        if (!sheet && (id == 16 || id == 31 || id == 35 || id == 11 || id == 32 || id == 18 || id == 56 ||
+                       id == 57 || id == 36 || id == 155 || (id >= 164 && id <= 168))) {
             auto line = r;
             line.bottom = px(20);
             p.text(line, caption, body, ink);
@@ -325,7 +460,7 @@ void Panel::drawItem(Paint& p, Item& it) {
             p.text(r, caption, body, chosen ? action : ink, DT_CENTER);
             break;
         }
-        bool primary = id == IDOK || id == 94;
+        bool primary = id == IDOK || (!sheet && id == 94);
         auto face = primary ? mix(action, c.onAccent, down ? .22f : .08f * hover)
                             : mix(c.control, c.hover, down ? 1.f : hover * .8f);
         box(r, px(7), face, primary ? face : c.border);
@@ -335,7 +470,8 @@ void Panel::drawItem(Paint& p, Item& it) {
         break;
     }
     }
-    if (focus && it.kind != Slider && !(SendMessageW(h, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
+    if (focus && it.kind != Slider && it.kind != List &&
+        !(SendMessageW(h, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
         GetClientRect(h, &rect);
         InflateRect(&rect, -px(3), -px(3));
         DrawFocusRect(dc, &rect);
@@ -426,8 +562,14 @@ void Panel::animate() {
             approach(i.mark, i.id == 80 + page);
         if (i.kind == Toggle)
             approach(i.mark, IsDlgButtonChecked(window, i.id) != 0);
-        if (changed)
-            InvalidateRect(i.handle, nullptr, FALSE);
+        if (changed) {
+            if (i.kind == Field) {
+                auto box = area(i.x, i.y, i.w, i.h);
+                InvalidateRect(window, &box, FALSE);
+            } else {
+                InvalidateRect(i.handle, nullptr, FALSE);
+            }
+        }
     }
     if (!more) {
         KillTimer(window, 77);
@@ -455,6 +597,82 @@ LRESULT CALLBACK Panel::controlProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR
             panel.acceptBinding(int(hotkey::modifiers() << 8 | w));
             return 0;
         }
+    }
+    if (it.kind == Field) {
+        if (m == WM_SETFOCUS || m == WM_KILLFOCUS) {
+            auto result = DefSubclassProc(h, m, w, l);
+            auto box = panel.area(it.x, it.y, it.w, it.h);
+            InvalidateRect(panel.window, &box, FALSE);
+            return result;
+        }
+        if (m == WM_MOUSEMOVE && !it.tracking) {
+            TRACKMOUSEEVENT e{sizeof e, TME_LEAVE, h, 0};
+            it.tracking = TrackMouseEvent(&e) != FALSE;
+            panel.startMotion();
+        } else if (m == WM_MOUSELEAVE) {
+            it.tracking = false;
+            panel.startMotion();
+        }
+        return DefSubclassProc(h, m, w, l);
+    }
+    if (it.kind == List) {
+        if (m == WM_PAINT && SendMessageW(h, LB_GETCOUNT, 0, 0) == 0) {
+            panel.paint(h, &it);
+            return 0;
+        }
+        if (id == 50) {
+            auto hitEdit = [&](LPARAM ptParam) -> int {
+                LRESULT hit = SendMessageW(h, LB_ITEMFROMPOINT, 0, ptParam);
+                if (HIWORD(hit) != 0)
+                    return -1;
+                int row = LOWORD(hit);
+                if (SendMessageW(h, LB_GETSEL, row, 0) <= 0)
+                    return -1;
+                RECT itemRect{};
+                if (SendMessageW(h, LB_GETITEMRECT, row, LPARAM(&itemRect)) == LB_ERR)
+                    return -1;
+                auto edit = panel.listEditRect(itemRect);
+                POINT pt{GET_X_LPARAM(ptParam), GET_Y_LPARAM(ptParam)};
+                return PtInRect(&edit, pt) ? row : -1;
+            };
+            if (m == WM_LBUTTONDOWN || m == WM_LBUTTONDBLCLK) {
+                int row = hitEdit(l);
+                if (row >= 0) {
+                    if (m == WM_LBUTTONDOWN)
+                        PostMessageW(panel.window, editRowMsg, WPARAM(row), 0);
+                    return 0;
+                }
+            }
+            if (m == WM_MOUSEMOVE) {
+                if (!it.tracking) {
+                    TRACKMOUSEEVENT e{sizeof e, TME_LEAVE, h, 0};
+                    it.tracking = TrackMouseEvent(&e) != FALSE;
+                }
+                int next = hitEdit(l);
+                if (next != panel.hoverEditRow) {
+                    auto invalidateRow = [&](int row) {
+                        if (row < 0)
+                            return;
+                        RECT r{};
+                        if (SendMessageW(h, LB_GETITEMRECT, row, LPARAM(&r)) != LB_ERR)
+                            InvalidateRect(h, &r, FALSE);
+                    };
+                    int prev = panel.hoverEditRow;
+                    panel.hoverEditRow = next;
+                    invalidateRow(prev);
+                    invalidateRow(next);
+                }
+            } else if (m == WM_MOUSELEAVE) {
+                it.tracking = false;
+                if (panel.hoverEditRow >= 0) {
+                    RECT r{};
+                    if (SendMessageW(h, LB_GETITEMRECT, panel.hoverEditRow, LPARAM(&r)) != LB_ERR)
+                        InvalidateRect(h, &r, FALSE);
+                    panel.hoverEditRow = -1;
+                }
+            }
+        }
+        return DefSubclassProc(h, m, w, l);
     }
     if (it.kind == Number) {
         if (m == WM_GETDLGCODE && (w == VK_RETURN || w == VK_ESCAPE))

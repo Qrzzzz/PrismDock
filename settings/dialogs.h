@@ -24,18 +24,35 @@ inline wstring choose(HWND h, bool dir = false, bool icon = false) {
     CoTaskMemFree(path);
     return result;
 }
+inline wstring normalizeWebUrl(wstring url) {
+    auto first = url.find_first_not_of(L" \t\r\n");
+    if (first == wstring::npos)
+        return {};
+    auto last = url.find_last_not_of(L" \t\r\n");
+    url = url.substr(first, last - first + 1);
+    if (url.find(L"://") == wstring::npos && url.find(L'.') != wstring::npos &&
+        url.find_first_of(L" \t\r\n\\") == wstring::npos)
+        url = L"https://" + url;
+    return url;
+}
 struct Dialog {
+    struct BlacklistRow {
+        wstring path, name;
+        integration::Icon icon;
+    };
     Config& cfg;
     vector<wstring> monitors{L"", L"*"};
     vector<int> savedControls;
     int fileLimit = 8;
     Pin pin;
+    integration::Icon previewAsset;
     Catalog catalog;
     vector<Pin> selectedPins, draft;
     vector<wstring> excluded;
+    vector<BlacklistRow> blacklistRows;
     Panel panel;
     int id{}, parentStyle = -1;
-    bool layoutChanged = false;
+    bool layoutChanged = false, deferredSave = false, initializing = false;
     HWND window{};
     static constexpr UINT closed = WM_APP + 64, applied = WM_APP + 66;
     vector<HWND> guides;
@@ -108,6 +125,8 @@ struct Dialog {
         return values;
     }
     bool modified(HWND h) const {
+        if (savedControls.empty())
+            return false;
         auto focus = GetFocus();
         int field = GetDlgCtrlID(focus);
         return (field >= 60 && field <= 69 && GetParent(focus) == h &&
@@ -144,6 +163,16 @@ struct Dialog {
         return DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(id), owner, proc, LPARAM(this)) ==
                IDOK;
     }
+    static BlacklistRow makeBlacklistRow(const wstring& path) {
+        Pin p{path};
+        auto icon = integration::load(p);
+        auto name = integration::title(p);
+        if (name.empty())
+            name = fs::path(path).stem().wstring();
+        if (name.empty())
+            name = path;
+        return {path, std::move(name), std::move(icon)};
+    }
     INT_PTR handle(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (id == 101) {
             if (m == WM_INITDIALOG)
@@ -152,8 +181,10 @@ struct Dialog {
                 finish(h, IDCANCEL);
                 return TRUE;
             }
-        } else if (m == WM_INITDIALOG)
-            panel.decorate(h, parentStyle < 0 ? cfg.appearance : parentStyle);
+        } else if (m == WM_INITDIALOG) {
+            int style = parentStyle < 0 ? cfg.appearance : parentStyle;
+            panel.createSheet(h, style, id, !pin.path.empty(), deferredSave);
+        }
         bool switching =
             id == 101 && m == WM_COMMAND && HIWORD(w) == BN_CLICKED && panel.changingPage(LOWORD(w));
         if (!guides.empty()) {
@@ -169,12 +200,48 @@ struct Dialog {
                 (m == WM_COMMAND && LOWORD(w) != 17))
                 hideGuides(h);
         }
-        if (!switching && panel.handle(m, w, l))
+        if (panel.handle(m, w, l)) {
+            if (id == 101 && m == WM_COMMAND)
+                panel.setDirty(modified(h));
             return TRUE;
+        }
         auto send = [&](int k, UINT msg, WPARAM a = 0, LPARAM b = 0) {
             return SendDlgItemMessageW(h, k, msg, a, b);
         };
         auto selected = [&](int k) { return int(send(k, CB_GETCURSEL)); };
+        auto refreshPreview = [&](bool reloadIcon) {
+            wchar_t buf[8192]{};
+            Pin draftPin = pin;
+            if (id == 105) {
+                GetDlgItemTextW(h, 44, buf, 8192);
+                draftPin.path = normalizeWebUrl(buf);
+            }
+            GetDlgItemTextW(h, 40, buf, 8192);
+            draftPin.name = buf;
+            GetDlgItemTextW(h, 41, buf, 8192);
+            draftPin.icon = buf;
+            if (reloadIcon || !previewAsset) {
+                Pin iconPin = draftPin;
+                if (id == 105 && iconPin.path.empty())
+                    iconPin.path = L"https://example.com";
+                previewAsset = integration::load(iconPin);
+            }
+            wstring title = draftPin.name;
+            wstring detail;
+            if (id == 105) {
+                auto host = integration::webHost(draftPin.path);
+                if (title.empty())
+                    title = host.empty() ? L"新网页快捷方式" : host;
+                detail = draftPin.path.empty() ? L"输入网址后自动识别域名，留空名称将使用域名"
+                         : host.empty()        ? L"请输入有效的 http:// 或 https:// 网址"
+                                               : draftPin.path;
+            } else {
+                if (title.empty())
+                    title = integration::title(draftPin);
+                detail = draftPin.path;
+            }
+            panel.setPreview(previewAsset ? previewAsset->image : nullptr, title, detail);
+        };
         using Field = int Config::*;
         static constexpr Field fields[] = {&Config::size,   &Config::gap,     &Config::radius,
                                            &Config::margin, &Config::opacity, &Config::bend,
@@ -223,7 +290,7 @@ struct Dialog {
             }
             syncLimit();
         };
-        if (m == WM_COMMAND && LOWORD(w) >= 60 && LOWORD(w) <= 69 && HIWORD(w) == EN_KILLFOCUS) {
+        if (id == 101 && m == WM_COMMAND && LOWORD(w) >= 60 && LOWORD(w) <= 69 && HIWORD(w) == EN_KILLFOCUS) {
             int i = LOWORD(w) - 60;
             BOOL valid{};
             int value = int(GetDlgItemInt(h, 60 + i, &valid, FALSE));
@@ -234,6 +301,7 @@ struct Dialog {
                 syncLimit();
             else
                 readout(i);
+            panel.setDirty(modified(h));
             return TRUE;
         }
         if (m == WM_HSCROLL && l) {
@@ -243,6 +311,7 @@ struct Dialog {
                 if (display >= 0 && IsWindowEnabled(HWND(l)))
                     previewEdge(h, display == int(monitors.size()) ? cfg.monitor : monitors.at(display),
                                 selected(13), int(send(17, TBM_GETPOS)));
+                panel.setDirty(modified(h));
                 return TRUE;
             }
             int i = GetDlgCtrlID(HWND(l)) - 20;
@@ -251,6 +320,7 @@ struct Dialog {
                 if (fileLimit == send(28, TBM_GETPOS))
                     fileLimit = 8;
                 syncLimit();
+                panel.setDirty(modified(h));
                 return TRUE;
             }
             if (i == 8)
@@ -261,6 +331,7 @@ struct Dialog {
                 CheckDlgButton(h, 35, BST_UNCHECKED);
             InvalidateRect(HWND(l), nullptr, FALSE);
             readout(i);
+            panel.setDirty(modified(h));
             return TRUE;
         }
         if (m == WM_CTLCOLORLISTBOX || m == WM_CTLCOLOREDIT || m == WM_CTLCOLORSTATIC ||
@@ -280,8 +351,35 @@ struct Dialog {
             catalog.visible(h);
             return TRUE;
         }
+        if (id == 103 && m == Panel::editRowMsg) {
+            int listIndex = int(w);
+            if (listIndex < 0 || listIndex >= int(send(50, LB_GETCOUNT)))
+                return TRUE;
+            auto& entry = catalog.row(listIndex);
+            Config preview = cfg;
+            preview.pins.clear();
+            for (const auto& e : catalog.entries)
+                if (e.checked)
+                    preview.pins.push_back(e.pin);
+            Dialog editor{preview};
+            editor.parentStyle = panel.appearance();
+            editor.pin = entry.pin;
+            int targetDialog = integration::isWeb(entry.pin.path) ? 105 : 102;
+            if (editor.open(h, targetDialog))
+                catalog.updateRow(h, listIndex, std::move(editor.pin));
+            return TRUE;
+        }
         if (m == WM_DRAWITEM && w == 50) {
-            catalog.draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l), panel.theme());
+            catalog.draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l), panel);
+            return TRUE;
+        }
+        if (m == WM_DRAWITEM && w == 55) {
+            auto& d = *reinterpret_cast<DRAWITEMSTRUCT*>(l);
+            if (d.itemID < blacklistRows.size()) {
+                auto& row = blacklistRows[d.itemID];
+                panel.drawListRow(d, row.icon ? row.icon->image : nullptr, row.name, row.path, L"",
+                                  (d.itemState & ODS_SELECTED) != 0, false, false);
+            }
             return TRUE;
         }
         static constexpr int previews[] = {0, 150, 250, 360, 500, 750, 1000};
@@ -347,12 +445,14 @@ struct Dialog {
             CheckDlgButton(h, 31, cfg.eco);
             CheckDlgButton(h, 32, startup());
             savedControls = controls(h);
+            panel.setDirty(false);
         };
         auto saveControls = [&] {
             bool hide = IsDlgButtonChecked(h, 36), oldHide = integration::desktopBinHidden();
             if (hide && !integration::ensureBin(draft)) {
-                MessageBoxW(h, L"固定项已满。请先取消固定一个项目，再隐藏桌面回收站。", L"设置未保存",
-                            MB_ICONWARNING);
+                confirm(h, panel.appearance(), L"设置未保存",
+                        L"固定项已满。请先取消固定一个项目，再隐藏桌面回收站。", L"知道了", L"", true,
+                        false);
                 return false;
             }
             panel.setPins(draft.size());
@@ -406,8 +506,9 @@ struct Dialog {
                 !Layout::confirm(h, next))
                 return false;
             if (!next.save()) {
-                MessageBoxW(h, L"无法写入 PrismDock.ini。请检查文件夹的写入权限，再次点击保存。",
-                            L"设置未保存", MB_ICONWARNING);
+                confirm(h, panel.appearance(), L"设置未保存",
+                        L"无法写入 PrismDock.ini。请检查文件夹的写入权限，再次点击保存。", L"知道了", L"",
+                        true, false);
                 return false;
             }
             bool enable = IsDlgButtonChecked(h, 32);
@@ -425,45 +526,35 @@ struct Dialog {
             }
             cfg = std::move(next);
             savedControls = controls(h);
+            panel.setDirty(false);
             return true;
         };
-        if (switching) {
-            if (modified(h)) {
-                int choice =
-                    MessageBoxW(h, L"切换前保存更改吗？\n选择“否”会放弃本次修改，选择“取消”留在当前页。",
-                                L"有尚未保存的设置", MB_YESNOCANCEL | MB_ICONQUESTION);
-                if (choice == IDYES) {
-                    if (!saveControls())
-                        return TRUE;
-                    if (auto owner = GetWindow(h, GW_OWNER))
-                        SendMessageW(owner, applied, layoutChanged, 0);
-                } else if (choice == IDNO) {
-                    panel.applyStyle(savedControls.front());
-                    loadControls();
-                } else
-                    return TRUE;
-                panel.note(L"");
-            }
-            return panel.handle(m, w, l);
-        }
         if (m == WM_INITDIALOG) {
-            if (GetDlgItem(h, 55)) {
-                send(55, LB_SETHORIZONTALEXTENT, 4000);
-                for (auto& path : excluded)
-                    send(55, LB_ADDSTRING, 0, LPARAM(path.c_str()));
-            } else if (GetDlgItem(h, 50)) {
-                catalog.init(h, cfg.pins);
-            } else if (GetDlgItem(h, 40)) {
+            if (id == 104) {
+                blacklistRows.clear();
+                for (auto& path : excluded) {
+                    blacklistRows.push_back(makeBlacklistRow(path));
+                    send(55, LB_ADDSTRING, 0, LPARAM(blacklistRows.back().name.c_str()));
+                }
+                EnableWindow(GetDlgItem(h, 57), FALSE);
+            } else if (id == 103) {
+                catalog.init(h, cfg.pins, panel.listRowHeight());
+            } else if (id == 102 || id == 105) {
+                initializing = true;
                 if (id == 105) {
-                    if (!pin.path.empty())
-                        SetWindowTextW(h, L"编辑网页");
                     send(44, EM_SETLIMITTEXT, 8190);
-                    send(44, EM_SETCUEBANNER, FALSE, LPARAM(L"https://example.com"));
+                    send(44, EM_SETCUEBANNER, FALSE, LPARAM(L"https://example.com（可直接输入域名）"));
                     send(40, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用网站域名"));
+                    send(41, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用默认网页图标（支持 .ico / .exe / .dll）"));
                     SetDlgItemTextW(h, 44, pin.path.c_str());
+                } else {
+                    send(40, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用默认名称"));
+                    send(41, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用默认图标（支持 .ico / .exe / .dll）"));
                 }
                 SetDlgItemTextW(h, 40, pin.name.c_str());
                 SetDlgItemTextW(h, 41, pin.icon.c_str());
+                initializing = false;
+                refreshPreview(true);
             } else {
                 loadControls();
             }
@@ -472,100 +563,146 @@ struct Dialog {
         if (m != WM_COMMAND)
             return FALSE;
         int k = LOWORD(w);
-        if (k == 51 && HIWORD(w) == EN_CHANGE && catalog.list)
-            catalog.filter(h);
-        if (k == 52)
-            catalog.filter(h);
-        if (k == 50 && HIWORD(w) == LBN_SELCHANGE)
-            catalog.sync(h);
-        if (k == 35)
-            readout(0);
-        if (k == 39) {
-            sliders(true);
-            for (int id : {10, 12, 13, 14})
-                send(id, CB_SETCURSEL, 0);
-            for (int id : {11, 30, 34, 58})
-                CheckDlgButton(h, id, TRUE);
-            CheckDlgButton(h, 57, FALSE);
-            CheckDlgButton(h, 31, FALSE);
+        if ((id == 102 || id == 105) && !initializing && HIWORD(w) == EN_CHANGE) {
+            if (k == 44) {
+                panel.setError(0, L"");
+                refreshPreview(true);
+            } else if (k == 40) {
+                refreshPreview(false);
+            } else if (k == 41) {
+                refreshPreview(true);
+            }
+            return TRUE;
         }
-        if (k == 54) {
-            Dialog editor{cfg};
-            editor.parentStyle = panel.appearance();
-            editor.excluded = excluded;
-            if (editor.open(h, 104))
-                excluded = std::move(editor.excluded);
+        if (id == 103) {
+            if (k == 51 && HIWORD(w) == EN_CHANGE && catalog.list)
+                catalog.filter(h);
+            if (k == 52)
+                catalog.filter(h);
+            if (k == 50 && HIWORD(w) == LBN_SELCHANGE)
+                catalog.sync(h);
+            if (k == 58) {
+                Config preview = cfg;
+                preview.pins.clear();
+                for (const auto& e : catalog.entries)
+                    if (e.checked)
+                        preview.pins.push_back(e.pin);
+                Dialog editor{preview};
+                editor.parentStyle = panel.appearance();
+                editor.deferredSave = true;
+                if (editor.open(h, 105))
+                    catalog.addPin(h, std::move(editor.pin));
+            }
         }
-        if (k == 56) {
-            auto path = choose(h);
-            if (!path.empty()) {
-                auto icon = integration::load(Pin{path});
-                path = icon->target;
-                if (std::none_of(excluded.begin(), excluded.end(),
-                                 [&](auto& p) { return !_wcsicmp(p.c_str(), path.c_str()); })) {
-                    excluded.push_back(path);
-                    send(55, LB_ADDSTRING, 0, LPARAM(path.c_str()));
+        if (id == 104) {
+            if (k == 55 && HIWORD(w) == LBN_SELCHANGE)
+                EnableWindow(GetDlgItem(h, 57), send(55, LB_GETCURSEL) >= 0);
+            if (k == 56) {
+                auto path = choose(h);
+                if (!path.empty()) {
+                    auto icon = integration::load(Pin{path});
+                    path = icon->target;
+                    if (std::none_of(excluded.begin(), excluded.end(),
+                                     [&](auto& p) { return !_wcsicmp(p.c_str(), path.c_str()); })) {
+                        excluded.push_back(path);
+                        blacklistRows.push_back(makeBlacklistRow(path));
+                        auto idx = send(55, LB_ADDSTRING, 0, LPARAM(blacklistRows.back().name.c_str()));
+                        send(55, LB_SETCURSEL, idx);
+                        EnableWindow(GetDlgItem(h, 57), TRUE);
+                    }
+                }
+            }
+            if (k == 57) {
+                int i = int(send(55, LB_GETCURSEL));
+                if (i >= 0 && i < int(excluded.size())) {
+                    excluded.erase(excluded.begin() + i);
+                    blacklistRows.erase(blacklistRows.begin() + i);
+                    send(55, LB_DELETESTRING, i);
+                    int nextCount = int(excluded.size());
+                    if (nextCount > 0)
+                        send(55, LB_SETCURSEL, std::min(i, nextCount - 1));
+                    EnableWindow(GetDlgItem(h, 57), nextCount > 0);
                 }
             }
         }
-        if (k == 57) {
-            int i = int(send(55, LB_GETCURSEL));
-            if (i >= 0) {
-                excluded.erase(excluded.begin() + i);
-                send(55, LB_DELETESTRING, i);
+        if (id == 101) {
+            if (k == 35)
+                readout(0);
+            if (k == 39) {
+                sliders(true);
+                for (int cid : {10, 12, 13, 14})
+                    send(cid, CB_SETCURSEL, 0);
+                for (int cid : {11, 30, 34, 58})
+                    CheckDlgButton(h, cid, TRUE);
+                CheckDlgButton(h, 57, FALSE);
+                CheckDlgButton(h, 31, FALSE);
+            }
+            if (k == 54) {
+                Dialog editor{cfg};
+                editor.parentStyle = panel.appearance();
+                editor.excluded = excluded;
+                if (editor.open(h, 104))
+                    excluded = std::move(editor.excluded);
+            }
+            if (k == 45) {
+                Config preview = cfg;
+                preview.pins = draft;
+                Dialog editor{preview};
+                editor.parentStyle = panel.appearance();
+                editor.deferredSave = true;
+                if (editor.open(h, 105)) {
+                    draft.push_back(std::move(editor.pin));
+                    panel.setPins(draft.size());
+                    panel.note(L"已添加到草稿，点击保存后生效");
+                }
+            }
+            if (k == 37) {
+                Config preview = cfg;
+                preview.pins = draft;
+                Dialog picker{preview};
+                picker.parentStyle = panel.appearance();
+                if (picker.open(h, 103)) {
+                    draft = std::move(picker.selectedPins);
+                    auto count = L"保存后固定 " + std::to_wstring(draft.size()) + L" 项";
+                    panel.setPins(draft.size());
+                    panel.note(count);
+                }
+            }
+            if (k == 38) {
+                if (confirm(h, panel.appearance(), L"重置固定项",
+                            L"将固定项恢复为默认列表？\n当前自定义的固定应用和网页将被替换，点击保存后生效。",
+                            L"重置", L"取消", true, true)) {
+                    Config defaults;
+                    defaults.resetPins();
+                    draft = defaults.pins;
+                    panel.setPins(draft.size());
+                    panel.note(L"保存后恢复默认固定项");
+                }
+            }
+            if (k == 10 || k == 11 || k == 39) {
+                syncEdge();
+                InvalidateRect(GetDlgItem(h, 110), nullptr, FALSE);
             }
         }
-        if (k == IDOK && GetDlgItem(h, 55)) {
-            EndDialog(h, IDOK);
-            return TRUE;
-        }
-        if (k == 45) {
-            Config preview = cfg;
-            preview.pins = draft;
-            Dialog editor{preview};
-            editor.parentStyle = panel.appearance();
-            if (editor.open(h, 105)) {
-                draft.push_back(std::move(editor.pin));
-                panel.setPins(draft.size());
-                panel.note(L"保存后固定网页");
+        if (id == 102 || id == 105) {
+            if (k == 42) {
+                auto s = choose(h, false, true);
+                if (!s.empty())
+                    SetDlgItemTextW(h, 41, s.c_str());
             }
-        }
-        if (k == 37) {
-            Config preview = cfg;
-            preview.pins = draft;
-            Dialog picker{preview};
-            picker.parentStyle = panel.appearance();
-            if (picker.open(h, 103)) {
-                draft = std::move(picker.selectedPins);
-                auto count = L"保存后固定 " + std::to_wstring(draft.size()) + L" 项";
-                panel.setPins(draft.size());
-                panel.note(count);
+            if (k == 43) {
+                SetDlgItemTextW(h, 40, L"");
+                SetDlgItemTextW(h, 41, L"");
             }
-        }
-        if (k == 38) {
-            Config defaults;
-            defaults.resetPins();
-            draft = defaults.pins;
-            panel.setPins(draft.size());
-            panel.note(L"保存后恢复默认固定项");
-        }
-        if (k == 10 || k == 11 || k == 39) {
-            syncEdge();
-            InvalidateRect(GetDlgItem(h, 110), nullptr, FALSE);
-        }
-        if (k == 42) {
-            auto s = choose(h, false, true);
-            if (!s.empty())
-                SetDlgItemTextW(h, 41, s.c_str());
-        }
-        if (k == 43) {
-            SetDlgItemTextW(h, 40, L"");
-            SetDlgItemTextW(h, 41, L"");
         }
         if (k == IDCANCEL)
             finish(h, k);
         if (k == IDOK) {
-            if (GetDlgItem(h, 50)) {
+            if (id == 104) {
+                EndDialog(h, IDOK);
+                return TRUE;
+            }
+            if (id == 103) {
                 if (catalog.task && catalog.task->indices.empty())
                     return TRUE;
                 catalog.sync(h);
@@ -574,29 +711,29 @@ struct Dialog {
                         selectedPins.push_back(e.pin);
                 if (selectedPins.empty() || selectedPins.size() > 256)
                     return TRUE;
-            } else if (GetDlgItem(h, 40)) {
+            } else if (id == 102 || id == 105) {
                 wchar_t text[8192]{};
                 if (id == 105) {
                     GetDlgItemTextW(h, 44, text, 8192);
-                    wstring url = text;
-                    url.erase(0, url.find_first_not_of(L" \t\r\n"));
-                    url.erase(url.find_last_not_of(L" \t\r\n") + 1);
+                    wstring url = normalizeWebUrl(text);
                     if (integration::webHost(url).empty()) {
-                        MessageBoxW(h, L"请输入完整的 http:// 或 https:// 网址。", L"请检查网址",
-                                    MB_ICONWARNING);
+                        panel.setError(44, L"请输入有效的网址，例如 https://example.com");
                         SetFocus(GetDlgItem(h, 44));
                         return TRUE;
                     }
                     auto key = integration::pinKey(Pin{url});
                     for (auto& other : cfg.pins)
                         if (other.path != pin.path && integration::pinKey(other) == key) {
-                            MessageBoxW(h, L"该网页已固定。", L"请检查网址", MB_ICONINFORMATION);
+                            panel.setError(44, L"该网页已经固定在程序坞中");
+                            SetFocus(GetDlgItem(h, 44));
                             return TRUE;
                         }
                     if (pin.path.empty() && cfg.pins.size() >= 256) {
-                        MessageBoxW(h, L"最多可固定 256 项。", L"未添加固定项", MB_ICONWARNING);
+                        panel.setError(44, L"最多可固定 256 项，请先移除部分项目");
+                        SetFocus(GetDlgItem(h, 44));
                         return TRUE;
                     }
+                    panel.setError(0, L"");
                     pin.path = std::move(url);
                 }
                 GetDlgItemTextW(h, 40, text, 8192);
@@ -611,6 +748,8 @@ struct Dialog {
             }
             finish(h, IDOK);
         }
+        if (id == 101 && k != IDCANCEL && k != IDOK)
+            panel.setDirty(modified(h));
         return TRUE;
     }
 };

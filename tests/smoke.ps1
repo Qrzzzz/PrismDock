@@ -24,10 +24,9 @@ function Wait-PrismWindow($c,$title){
  }
  throw "No $c $title"
 }
-function Save-PrismPage([int]$tab){
+function Switch-PrismPage([int]$tab){
  [void][PrismSmoke]::PostMessage([PrismSmoke]::GetDlgItem($dialog,$tab),245,0,0)
- $prompt=Wait-PrismWindow '#32770' '有尚未保存的设置'
- [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($prompt,6),245,0,0)
+ Start-Sleep -Milliseconds 250
 }
 function Measure-Prism([string]$label){
  Start-Sleep -Milliseconds 1000
@@ -50,13 +49,13 @@ try {
  Measure-Prism "Desktop mode"
  $p2=Start-Process "$dir/PrismDock.exe" -PassThru
  if(!$p2.WaitForExit(4000) -or $p2.ExitCode -ne 0){throw "Single instance failure"}
- $dialog=Wait-PrismWindow '#32770' 'Prism Dock 设置'
+ $dialog=Wait-PrismWindow '#32770' 'PrismDock 设置'
  Start-Sleep -Milliseconds 350; $combo=[PrismSmoke]::GetDlgItem($dialog,10)
  if([PrismSmoke]::SendMessage($combo,0x14E,2,0) -ne 2){throw 'Mode not set'}
- Save-PrismPage 82
+ Switch-PrismPage 82
  [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,15),0x14E,2,0)
  [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,16),245,0,0)
- Save-PrismPage 81
+ Switch-PrismPage 81
  [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,35),245,0,0)
  [void][PrismSmoke]::SendMessage([PrismSmoke]::GetDlgItem($dialog,20),1029,1,56)
  [void][PrismSmoke]::PostMessage($dialog,273,1,0)
