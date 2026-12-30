@@ -1,13 +1,18 @@
 #include "dock.h"
 #include "label.h"
 #include <commctrl.h>
+// Icons are square textures. Center the pill vertically and keep its height fixed.
+static constexpr int badgeHeight = 40;
+static int badgeWidth(int number) {
+    return number > 99 ? 72 : number > 9 ? 54 : badgeHeight;
+}
 integration::Icon status::badge(int number, bool key) {
     // Cache small antialiased glyphs for both the Direct3D and GDI surfaces.
     static integration::Icon cache[110];
     auto& icon = cache[key ? 100 + number : number];
     if (icon)
         return icon;
-    constexpr int d = 80;
+    const int d = badgeWidth(number);
     BITMAPINFO info{{sizeof(BITMAPINFOHEADER), d, -d, 1, 32, BI_RGB}};
     RGBQUAD* bits = nullptr;
     auto dc = CreateCompatibleDC(nullptr);
@@ -17,24 +22,22 @@ integration::Icon status::badge(int number, bool key) {
         return {};
     }
     auto old = SelectObject(dc, bitmap);
-    RECT bounds{0, -2, d, d - 2};
-    auto font =
-        CreateFontW(number > 99  ? -33
-                    : number > 9 ? -42
-                                 : -49,
-                    0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    RECT bounds{0, -1, d, d - 1};
+    auto font = CreateFontW(-28, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY,
+                            0, L"Segoe UI");
     auto previous = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(255, 255, 255));
     auto text = number > 99 ? L"99+" : std::to_wstring(number);
     DrawTextW(dc, text.c_str(), -1, &bounds, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     GdiFlush();
-    COLORREF color = key ? RGB(21, 105, 216) : RGB(218, 43, 68);
+    COLORREF color = key ? RGB(0, 122, 255) : RGB(255, 59, 48);
     for (int i = 0; i < d * d; ++i) {
         float x = i % d + .5f - d / 2, y = i / d + .5f - d / 2;
+        x = std::max(0.f, std::abs(x) - (d - badgeHeight) * .5f);
         float dist = std::sqrt(x * x + y * y);
-        float alpha = std::clamp(d / 2 - .5f - dist, 0.f, 1.f);
-        float light = std::max(bits[i].rgbRed / 255.f, std::clamp(dist - d / 2 + 4.f, 0.f, 1.f));
+        float alpha = std::clamp((badgeHeight * .5f - dist) * .65f, 0.f, 1.f);
+        float light = bits[i].rgbRed / 255.f;
         auto blend = [&](BYTE channel) { return BYTE((channel + (255 - channel) * light) * alpha); };
         bits[i] = {blend(GetBValue(color)), blend(GetGValue(color)), blend(GetRValue(color)),
                    BYTE(alpha * 255)};
@@ -548,8 +551,10 @@ void Dock::tick(double now) {
         if (!icon)
             continue;
         auto& s = sprites[i];
-        float side = std::max(s.size * .39f, 15 * l.dpi);
-        sprites.push_back({icon->image, s.x + s.size * .35f, s.y - s.size * .35f, side, 0, s.opacity, icon});
+        float height = std::max(s.size * .35f, 15 * l.dpi);
+        float side = height * badgeWidth(number) / badgeHeight;
+        sprites.push_back({icon->image, s.x + s.size * .56f - side * .5f, s.y - s.size * .56f + height * .5f,
+                           side, 0, s.opacity, icon});
     }
     if (insertion == n)
         ghost = offset + shift + space * .5f - (l.step - l.icon) * .5f;
