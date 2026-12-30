@@ -753,7 +753,7 @@ HRESULT DropTarget::DragEnter(IDataObject* o, DWORD k, POINTL p, DWORD* effect) 
 }
 HRESULT DropTarget::DragOver(DWORD, POINTL p, DWORD* effect) {
     bool bin = hover({p.x, p.y}, accepted);
-    if (!accepted || (bin && !web.empty()))
+    if (!accepted || (bin && !web.empty()) || (!bin && canPin && !canPin()))
         *effect = DROPEFFECT_NONE;
     else if (bin)
         *effect &= DROPEFFECT_MOVE;

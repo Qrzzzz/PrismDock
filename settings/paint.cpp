@@ -1,4 +1,5 @@
 #include "panel.h"
+#include "core/hotkey.h"
 #include "prism_version.h"
 #include <uxtheme.h>
 
@@ -31,8 +32,8 @@ struct SliderTrack {
 };
 void Panel::draw(Paint& p) {
     auto dc = p.dc;
-    static const wchar_t* headings[] = {L"常规",       L"布局与尺寸", L"外观与材质",
-                                        L"应用与文件", L"关于与更新", L"实验室"};
+    static const wchar_t* headings[] = {L"常规",       L"布局与尺寸", L"外观与材质", L"应用与文件",
+                                        L"关于与更新", L"实验室",     L"交互与操作", L"快捷键"};
     auto& c = colors;
     if (auxiliary) {
         p.fill(p.clip, c.canvas);
@@ -79,12 +80,31 @@ void Panel::draw(Paint& p) {
     } else if (page == Apps) {
         divider(125);
         divider(231);
-        divider(416);
+        divider(399);
+    } else if (page == Interaction) {
+        divider(190);
+    } else if (page == Keys) {
+        p.text(content(228, 64, 450, 28), L"全局唤出程序坞", strong, c.text);
+        p.text(content(228, 197, 85, 34), L"常用预设", body, c.muted);
+        divider(248);
+        divider(322);
+        p.text(content(228, 338, 430, 24), L"唤出后", strong, c.text);
+        const wchar_t* labels[] = {L"再次按下  /  长按", L"方向键", L"Enter  /  Esc"};
+        const wchar_t* actions[] = {L"选择下一项  /  加速连选，松开后停留", L"前后选择，支持循环切换",
+                                    L"打开选中项  /  收起程序坞"};
+        for (int i = 0; i < 3; i++) {
+            p.text(content(228, 370 + i * 32, 182, 26), labels[i], body, c.muted);
+            p.text(content(412, 370 + i * 32, 354, 26), actions[i], body, c.text);
+        }
     } else if (page == Lab) {
         p.text(content(228, 118, 538, 26), L"此功能处于实验阶段，运行很不稳定，不建议开启。", body,
                c.dark ? RGB(255, 197, 128) : RGB(154, 65, 0));
         p.text(content(228, 146, 538, 26),
                L"开启后，单窗口应用会向图标收拢或从图标展开，可能出现闪烁或空白。", small, c.muted);
+        divider(190);
+        p.text(content(228, 357, 538, 25), L"仅识别窗口标题中的数字，部分应用不提供，结果可能有误。", small,
+               c.muted);
+        p.text(content(228, 382, 538, 25), L"不访问通知中心，不保存窗口标题。", small, c.muted);
     } else if (page == About) {
         divider(177);
         divider(303);
@@ -92,7 +112,7 @@ void Panel::draw(Paint& p) {
         p.text(content(312, 83, 420, 38), L"PrismDock", heading, c.text);
         p.text(content(313, 121, 420, 26), L"Windows x64    ·    MIT License", body, c.muted);
     }
-    p.text(area(23, 415, 153, 58), status.c_str(), small, c.muted, DT_WORDBREAK);
+    p.text(area(20, 433, 162, 49), status.c_str(), small, c.muted, DT_WORDBREAK);
 }
 
 void Panel::drawItem(Paint& p, Item& it) {
@@ -127,8 +147,10 @@ void Panel::drawItem(Paint& p, Item& it) {
         const wchar_t* detail = nullptr;
         if (id >= 120 && id <= 129)
             detail = help[id - 120];
-        if (id == 131)
-            detail = L"长按加速，方向键选择，Enter 打开，Esc 收起";
+        if (id == 160)
+            detail = L"指针在图标上停留多久后展开预览";
+        if (id == 162)
+            detail = L"智能隐藏时，忽略快速划过屏幕边缘的操作";
         if (id == 130)
             detail = L"拖动滑块，在屏幕边缘预览范围";
         if (id == 116)
@@ -147,7 +169,7 @@ void Panel::drawItem(Paint& p, Item& it) {
             p.text(r, detail, small, c.muted);
             break;
         }
-        p.text(r, caption, id == 118 ? small : body, id == 118 ? c.muted : ink);
+        p.text(r, caption, id == 118 || id == 154 ? small : body, id == 118 || id == 154 ? c.muted : ink);
         break;
     }
     case Number:
@@ -156,8 +178,8 @@ void Panel::drawItem(Paint& p, Item& it) {
         p.text(r, caption, body, action, DT_CENTER);
         break;
     case Nav: {
-        static constexpr const wchar_t* glyphs[] = {L"\uE154", L"\uE12C", L"\uE1DD",
-                                                    L"\uE0CF", L"\uE0F9", L"\uE0D5"};
+        static constexpr const wchar_t* glyphs[] = {L"\uE154", L"\uE12C", L"\uE1DD", L"\uE0CF",
+                                                    L"\uE0F9", L"\uE0D5", L"\uE28E", L"\uE284"};
         float mark = it.mark;
         float wash = (down ? .13f : .075f) * hover;
         auto face = mix(mix(c.rail, c.text, wash), c.accent, mark * (c.dark ? .21f : .11f));
@@ -170,23 +192,29 @@ void Panel::drawItem(Paint& p, Item& it) {
     }
     case Toggle: {
         if (id == 16 || id == 31 || id == 35 || id == 11 || id == 32 || id == 18 || id == 56 || id == 57 ||
-            id == 36) {
+            id == 36 || id == 155 || (id >= 164 && id <= 168)) {
             auto line = r;
             line.bottom = px(20);
             p.text(line, caption, body, ink);
             line.top = line.bottom;
             line.bottom = r.bottom;
             p.text(line,
-                   id == 11   ? L"智能隐藏时，指针移到停靠边中央即可唤出"
-                   : id == 56 ? L"直接启动应用，能否新开窗口取决于应用本身"
-                   : id == 57 ? L"优先减少最近项，仍放不下时在末尾显示更多菜单"
-                   : id == 36 ? L"隐藏后会自动固定到程序坞，恢复桌面图标后可取消固定"
-                   : id == 18 ? L"折叠程序坞选项，优先显示应用的跳转列表"
-                   : id == 32 ? L"登录 Windows 后自动启动 PrismDock"
-                   : id == 16 ? ((style & 2) && !transparent ? L"系统未启用透明效果，当前使用实色"
-                                                             : L"为设置窗口使用半透明材质")
-                   : id == 31 ? L"背景采样上限为 30 帧 / 秒，滑动仍跟随屏幕刷新率"
-                              : L"随屏幕和项目数量调整，拖动图标大小可切换为手动",
+                   id == 11    ? L"智能隐藏时，指针移到停靠边中央即可唤出"
+                   : id == 155 ? L"唤出后按 1–9 打开前九个可见固定项"
+                   : id == 164 ? L"在应用图标上滚动，按预览顺序切换同一应用的窗口"
+                   : id == 165 ? L"停在图标中央半秒可切换窗口，拖到图标之间仍可固定"
+                   : id == 166 ? L"防止拖动排序、拖出删除和拖入固定，仍可在菜单中管理"
+                   : id == 167 ? L"识别标题前的未读数，如「(3) 收件箱」"
+                   : id == 168 ? L"识别下载、复制等任务标题中的百分比，在图标下沿显示进度"
+                   : id == 56  ? L"直接启动应用，能否新开窗口取决于应用本身"
+                   : id == 57  ? L"优先减少最近项，仍放不下时在末尾显示更多菜单"
+                   : id == 36  ? L"隐藏后会自动固定到程序坞，恢复桌面图标后可取消固定"
+                   : id == 18  ? L"折叠程序坞选项，优先显示应用的跳转列表"
+                   : id == 32  ? L"登录 Windows 后自动启动 PrismDock"
+                   : id == 16  ? ((style & 2) && !transparent ? L"系统未启用透明效果，当前使用实色"
+                                                              : L"为设置窗口使用半透明材质")
+                   : id == 31  ? L"背景采样上限为 30 帧 / 秒，滑动仍跟随屏幕刷新率"
+                               : L"随屏幕和项目数量调整，拖动图标大小可切换为手动",
                    small, c.muted);
         } else
             p.text(r, caption, body, ink);
@@ -254,6 +282,49 @@ void Panel::drawItem(Paint& p, Item& it) {
         break;
     }
     case Action: {
+        if (id == 150 || id == 151 || id == 152) {
+            bool recorder = id == 150;
+            bool chosen = recorder ? recording : binding == (id == 151 ? hotkey::copilot : hotkey::space);
+            auto face = mix(c.control, c.accent, chosen ? .13f : .045f * hover);
+            box(r, px(7), face, chosen || focus ? c.accent : c.border);
+            if (recorder &&
+                ((!recording && binding) || (recording && wstring(caption).find(L" + ") != wstring::npos))) {
+                auto capWidth = [&](const wstring& key) {
+                    auto previous = SelectObject(dc, body);
+                    SIZE size{};
+                    GetTextExtentPoint32W(dc, key.c_str(), int(key.size()), &size);
+                    SelectObject(dc, previous);
+                    return std::max(px(34), px(20) + int(size.cx));
+                };
+                vector<wstring> keys;
+                wstring value(caption);
+                int width = -px(22);
+                for (size_t start = 0; start < value.size();) {
+                    size_t end = value.find(L" + ", start);
+                    keys.push_back(value.substr(start, end - start));
+                    width += capWidth(keys.back()) + px(22);
+                    if (end == wstring::npos)
+                        break;
+                    start = end + 3;
+                }
+                if (width < r.right - px(10)) {
+                    int x = (r.right - width) / 2;
+                    for (auto& key : keys) {
+                        int w = capWidth(key);
+                        RECT cap{x, mid - px(15), x + w, mid + px(15)};
+                        box(cap, px(5), c.paper, c.border);
+                        p.text(cap, key.c_str(), body, c.text, DT_CENTER);
+                        x += w;
+                        if (&key != &keys.back())
+                            p.text({x, 0, x + px(22), r.bottom}, L"+", small, c.muted, DT_CENTER);
+                        x += px(22);
+                    }
+                    break;
+                }
+            }
+            p.text(r, caption, body, chosen ? action : ink, DT_CENTER);
+            break;
+        }
         bool primary = id == IDOK || id == 94;
         auto face = primary ? mix(action, c.onAccent, down ? .22f : .08f * hover)
                             : mix(c.control, c.hover, down ? 1.f : hover * .8f);
@@ -366,6 +437,25 @@ void Panel::animate() {
 LRESULT CALLBACK Panel::controlProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) {
     auto& panel = *reinterpret_cast<Panel*>(data);
     auto& it = *std::find_if(panel.items.begin(), panel.items.end(), [&](auto& i) { return i.handle == h; });
+    if (id == 150 && panel.recording) {
+        if (m == WM_KILLFOCUS)
+            panel.setShortcut(panel.binding);
+        if (m == WM_GETDLGCODE)
+            return DLGC_WANTALLKEYS;
+        if ((m == WM_KEYDOWN || m == WM_SYSKEYDOWN || m == WM_KEYUP || m == WM_SYSKEYUP) &&
+            hotkey::modifier(UINT(w))) {
+            int mods = (GetKeyState(VK_CONTROL) < 0 ? MOD_CONTROL : 0) |
+                       (GetKeyState(VK_MENU) < 0 ? MOD_ALT : 0) |
+                       (GetKeyState(VK_SHIFT) < 0 ? MOD_SHIFT : 0) |
+                       (GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0 ? MOD_WIN : 0);
+            SetWindowTextW(h, mods ? hotkey::name(mods << 8).c_str() : L"请按下组合键…");
+            return 0;
+        }
+        if (m == WM_KEYDOWN || m == WM_SYSKEYDOWN) {
+            panel.acceptBinding(int(hotkey::modifiers() << 8 | w));
+            return 0;
+        }
+    }
     if (it.kind == Number) {
         if (m == WM_GETDLGCODE && (w == VK_RETURN || w == VK_ESCAPE))
             return DLGC_WANTMESSAGE;

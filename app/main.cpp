@@ -1,4 +1,5 @@
 #include "dock/dock.h"
+#include "core/hotkey.h"
 #include "shell/context_menu.h"
 #include "shell/icon_batch.h"
 #include "shell/jump_list.h"
@@ -39,6 +40,81 @@ class App {
     inline static std::atomic<bool> edgePending{};
     std::jthread edgeThread;
     HHOOK keyboardHook{};
+    static constexpr UINT UNDO_PIN = WM_APP + 16;
+    HWND undoNotice{};
+    Pin removedPin;
+    int removedAt = -1;
+    static LRESULT CALLBACK undoProc(HWND wnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+        if (msg == WM_MOUSEACTIVATE)
+            return MA_NOACTIVATE;
+        if (msg == WM_LBUTTONUP) {
+            PostMessageW(GetWindow(wnd, GW_OWNER), UNDO_PIN, 0, LPARAM(wnd));
+            return 0;
+        }
+        if (msg == WM_PAINT) {
+            PAINTSTRUCT ps{};
+            auto dc = BeginPaint(wnd, &ps);
+            RECT r{};
+            GetClientRect(wnd, &r);
+            SetDCBrushColor(dc, RGB(32, 36, 43));
+            FillRect(dc, &r, HBRUSH(GetStockObject(DC_BRUSH)));
+            int dpi = GetDpiForWindow(wnd);
+            auto font = CreateFontW(-MulDiv(14, dpi, 96), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                                    CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
+            auto previous = SelectObject(dc, font);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, RGB(243, 246, 250));
+            r.left = MulDiv(16, dpi, 96);
+            r.right -= r.left;
+            DrawTextW(dc, L"已取消固定", -1, &r, DT_SINGLELINE | DT_VCENTER);
+            SetTextColor(dc, RGB(116, 195, 255));
+            DrawTextW(dc, L"撤销", -1, &r, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+            SelectObject(dc, previous);
+            DeleteObject(font);
+            EndPaint(wnd, &ps);
+            return 0;
+        }
+        return DefSubclassProc(wnd, msg, w, l);
+    }
+    void dismissUndo() {
+        if (undoNotice)
+            DestroyWindow(std::exchange(undoNotice, nullptr));
+        removedAt = -1;
+        removedPin = {};
+    }
+    void offerUndo(Pin pin, int index) {
+        dismissUndo();
+        if (locked || docks.empty())
+            return;
+        POINT p{};
+        GetCursorPos(&p);
+        auto mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
+        auto target = docks.front().get();
+        for (auto& d : docks)
+            if (d->layout().monitor == mon)
+                target = d.get();
+        auto& l = target->layout();
+        auto r = l.rest, work = l.mi.rcWork;
+        int width = int(180 * l.dpi), height = int(42 * l.dpi), gap = int(14 * l.dpi);
+        int x = (r.left + r.right - width) / 2, y = (r.top + r.bottom - height) / 2;
+        if (l.vertical)
+            x = l.inward > 0 ? r.right + gap : r.left - gap - width;
+        else
+            y = l.inward > 0 ? r.bottom + gap : r.top - gap - height;
+        undoNotice = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, L"STATIC",
+                                     L"已取消固定，点击撤销", WS_POPUP | SS_NOTIFY,
+                                     std::clamp(x, int(work.left), int(work.right) - width),
+                                     std::clamp(y, int(work.top), int(work.bottom) - height), width, height,
+                                     h, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!undoNotice)
+            return;
+        removedPin = std::move(pin);
+        removedAt = index;
+        SetWindowSubclass(undoNotice, undoProc, 0, 0);
+        SetWindowRgn(undoNotice, CreateRoundRectRgn(0, 0, width + 1, height + 1, gap, gap), FALSE);
+        ShowWindow(undoNotice, SW_SHOWNOACTIVATE);
+        SetTimer(h, 15, 5000, nullptr);
+    }
     inline static App* keyboardOwner{};
     static constexpr UINT SNIP = WM_APP + 12, NAVIGATE = WM_APP + 15;
     bool overlaySeen = false;
@@ -62,24 +138,30 @@ class App {
         if (claimed[key]) {
             if (!down)
                 claimed[key] = false;
-            else if (model.keyboard && key >= VK_LEFT && key <= VK_DOWN)
+            else if (!repeatDelay && model.keyboard && key >= VK_LEFT && key <= VK_DOWN)
                 PostMessageW(h, NAVIGATE, key, 0);
             return true;
         }
         if (!down || locked)
             return false;
+        if (preferences && preferences->panel.listening() && GetForegroundWindow() == preferences->window) {
+            if (hotkey::modifier(key))
+                return false;
+            claimed[key] = PostMessageW(preferences->window, settings::Panel::captureKey,
+                                        (hotkey::modifiers() << 8) | key, 0) != 0;
+            return claimed[key];
+        }
         auto pressed = [](int k) { return (GetAsyncKeyState(k) & 0x8000) != 0; };
         auto win = [&] { return pressed(VK_LWIN) || pressed(VK_RWIN); };
         if (key == VK_SNAPSHOT || (key == 'S' && pressed(VK_SHIFT) && win()))
             PostMessageW(h, SNIP, 0, 0);
         if (!c.shortcut || model.modal || model.snipping || removing >= 0 || GetCapture())
             return false;
-        bool summon =
-            c.shortcut == 1
-                ? key == VK_F23 && win() && pressed(VK_SHIFT) && !pressed(VK_CONTROL) && !pressed(VK_MENU)
-                : key == VK_SPACE && pressed(VK_CONTROL) && pressed(VK_MENU) && !win() && !pressed(VK_SHIFT);
-        bool navigation =
-            model.keyboard && ((key >= VK_LEFT && key <= VK_DOWN) || key == VK_RETURN || key == VK_ESCAPE);
+        UINT binding = hotkey::chord(c.shortcut);
+        bool summon = key == (binding & 255) && hotkey::modifiers() == (binding >> 8);
+        bool digit = model.keyboard && c.digits && key >= '1' && key <= '9' && !hotkey::modifiers();
+        bool navigation = model.keyboard && (digit || (key >= VK_LEFT && key <= VK_DOWN) ||
+                                             key == VK_RETURN || key == VK_ESCAPE);
         if (summon || navigation) {
             claimed[key] = PostMessageW(h, NAVIGATE, summon ? 0 : key, 0) != 0;
             repeatDelay = summon && claimed[key] ? 450 : 0;
@@ -238,7 +320,10 @@ class App {
         model.running.clear();
         model.icons.clear();
         model.lastTasks.clear();
+        model.wheelUntil = 0;
+        watch::trackTitles = !locked && (c.badges || c.progress);
         if (locked) {
+            dismissUndo();
             monitorEdge(false);
             monitorKeyboard(false);
             return;
@@ -274,7 +359,18 @@ class App {
             loader.requestScan(model.needIds());
     }
     void applyScan() {
-        model.lastTasks = loader.takeScan();
+        auto tasks = loader.takeScan();
+        // Activating a window changes Z order. Preserve the visible sequence during a wheel gesture.
+        if (seconds() < model.wheelUntil) {
+            std::unordered_map<HWND, size_t> order;
+            for (size_t i = 0; i < model.lastTasks.size(); ++i)
+                order[model.lastTasks[i].h] = i + 1;
+            for (auto& task : tasks)
+                order.try_emplace(task.h, model.lastTasks.size() + 1);
+            std::stable_sort(tasks.begin(), tasks.end(),
+                             [&](auto& a, auto& b) { return order.at(a.h) < order.at(b.h); });
+        }
+        model.lastTasks = std::move(tasks);
         if (locked) {
             model.lastTasks.clear();
             return;
@@ -284,6 +380,10 @@ class App {
         refreshRecent();
         if (!active())
             return;
+        updateIndicators();
+    }
+    bool statusPending = false;
+    void updateIndicators() {
         auto old = std::move(model.running);
         model.scan();
         if (old != model.running)
@@ -310,7 +410,7 @@ class App {
             else
                 d->evaluate();
         }
-        monitorKeyboard((active() || c.shortcut) && !locked);
+        monitorKeyboard((active() || c.shortcut || preferences) && !locked);
         monitorEdge(!locked && c.mode == Mode::Intelligent && c.edge &&
                     std::any_of(docks.begin(), docks.end(),
                                 [](auto& d) { return !d->displayed() || d->edgeActive(); }));
@@ -382,10 +482,12 @@ class App {
     }
     void removePin(int i) {
         Config next = c;
+        auto removed = next.pins[i];
         next.pins.erase(next.pins.begin() + i);
-        if (commit(std::move(next)))
+        if (commit(std::move(next))) {
             update(true);
-        else
+            offerUndo(std::move(removed), i);
+        } else
             for (auto& d : docks)
                 d->reorder(); // Restore the tile after a failed animated removal.
     }
@@ -443,6 +545,8 @@ class App {
             logEvent(L"settings open");
             if (!dialog.show(h))
                 preferences.reset();
+            if (preferences && !locked)
+                monitorKeyboard(true);
             logEvent(preferences ? L"settings shown" : L"settings failed");
             return;
         }
@@ -653,6 +757,16 @@ class App {
             return 0;
         }
         switch (m) {
+        case UNDO_PIN:
+            if (undoNotice && HWND(l) == undoNotice && !locked && !model.modal && removing < 0) {
+                auto pin = std::move(removedPin);
+                int pos = removedAt;
+                dismissUndo();
+                model.modal = true;
+                add({std::move(pin)}, pos);
+                done();
+            }
+            return 0;
         case NAVIGATE:
             navigate(UINT(w));
             if (!w && model.keyboard && repeatDelay)
@@ -725,6 +839,11 @@ class App {
             rebuild();
             return 0;
         case RECHECK:
+            if (w == EVENT_OBJECT_NAMECHANGE && l) {
+                if (!statusPending && active() && !model.snipping && watch::trackTitles)
+                    statusPending = SetTimer(h, 16, 200, nullptr) != 0;
+                return 0;
+            }
             if (model.keyboard && (model.modal || GetForegroundWindow() != priorForeground))
                 navigate(VK_ESCAPE);
             if (w == EVENT_SYSTEM_FOREGROUND || !w || w == EVENT_SYSTEM_DESKTOPSWITCH ||
@@ -756,6 +875,13 @@ class App {
             return 0;
         case WM_TIMER:
             KillTimer(h, w);
+            if (w == 16) {
+                statusPending = false;
+                if (active() && !model.snipping && watch::trackTitles)
+                    updateIndicators();
+            }
+            if (w == 15)
+                dismissUndo();
             if (w == 14 && repeatDelay && model.keyboard && !locked && !model.modal && !model.snipping &&
                 !GetCapture() && GetForegroundWindow() == priorForeground) {
                 repeatDelay = std::max(110u, repeatDelay * 3 / 4);
@@ -985,6 +1111,7 @@ class App {
         }
     }
     ~App() {
+        dismissUndo();
         if (preferences && preferences->window)
             DestroyWindow(preferences->window);
         monitorEdge(false);

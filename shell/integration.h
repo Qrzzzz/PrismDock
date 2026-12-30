@@ -76,7 +76,7 @@ class DropTarget final : public IDropTarget {
     wstring web;
 
   public:
-    std::function<bool()> allow;
+    std::function<bool()> allow, canPin;
     std::function<bool(POINT, bool)> hover;
     std::function<void(wstring)> preview;
     std::function<void(vector<wstring>, bool)> add;

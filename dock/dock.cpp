@@ -1,6 +1,56 @@
 #include "dock.h"
 #include "label.h"
 #include <commctrl.h>
+integration::Icon status::badge(int number, bool key) {
+    // Cache small antialiased glyphs for both the Direct3D and GDI surfaces.
+    static integration::Icon cache[110];
+    auto& icon = cache[key ? 100 + number : number];
+    if (icon)
+        return icon;
+    constexpr int d = 80;
+    BITMAPINFO info{{sizeof(BITMAPINFOHEADER), d, -d, 1, 32, BI_RGB}};
+    RGBQUAD* bits = nullptr;
+    auto dc = CreateCompatibleDC(nullptr);
+    auto bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
+    if (!bitmap) {
+        DeleteDC(dc);
+        return {};
+    }
+    auto old = SelectObject(dc, bitmap);
+    RECT bounds{0, -2, d, d - 2};
+    auto font =
+        CreateFontW(number > 99  ? -33
+                    : number > 9 ? -42
+                                 : -49,
+                    0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    auto previous = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+    auto text = number > 99 ? L"99+" : std::to_wstring(number);
+    DrawTextW(dc, text.c_str(), -1, &bounds, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    GdiFlush();
+    COLORREF color = key ? RGB(21, 105, 216) : RGB(218, 43, 68);
+    for (int i = 0; i < d * d; ++i) {
+        float x = i % d + .5f - d / 2, y = i / d + .5f - d / 2;
+        float dist = std::sqrt(x * x + y * y);
+        float alpha = std::clamp(d / 2 - .5f - dist, 0.f, 1.f);
+        float light = std::max(bits[i].rgbRed / 255.f, std::clamp(dist - d / 2 + 4.f, 0.f, 1.f));
+        auto blend = [&](BYTE channel) { return BYTE((channel + (255 - channel) * light) * alpha); };
+        bits[i] = {blend(GetBValue(color)), blend(GetGValue(color)), blend(GetRValue(color)),
+                   BYTE(alpha * 255)};
+    }
+    SelectObject(dc, previous);
+    SelectObject(dc, old);
+    DeleteObject(font);
+    DeleteDC(dc);
+    auto mask = CreateBitmap(d, d, 1, 1, nullptr);
+    ICONINFO ii{TRUE, 0, 0, mask, bitmap};
+    icon = std::make_shared<integration::Asset>();
+    icon->image = CreateIconIndirect(&ii);
+    DeleteObject(mask);
+    DeleteObject(bitmap);
+    return icon;
+}
 static const wchar_t* dockClass = L"PrismDock.Surface";
 Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
     l.init(monitor, c);
@@ -25,6 +75,7 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
         });
     auto drop = new integration::DropTarget;
     drop->allow = [this]() { return !model.modal && removing < 0; };
+    drop->canPin = [this]() { return !c.pinLock && dragTarget < 0 && !switched; };
     drop->preview = [this](wstring path) {
         dragPath = std::move(path);
         if (!dragIcon || dragIcon->path != dragPath) {
@@ -38,12 +89,18 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
                 ShowWindow(label, SW_HIDE);
             inside = false;
             external = false;
+            KillTimer(h, 9);
+            dragTarget = -1;
+            switched = false;
+            if (choosingDrop)
+                targetSince = seconds();
             trashHover = false;
             over = -1;
             schedule();
             return false;
         }
-        model.preview.close();
+        if (!choosingDrop)
+            model.preview.close();
         ScreenToClient(h, &p);
         if (model.keyboard == h)
             navigate(VK_ESCAPE);
@@ -60,6 +117,24 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
         float binPos = l.span * .5f + (nearest + .5f - n * .5f) * l.step - l.divider * .5f;
         trashHover = !integration::isWeb(dragPath) && nearest != l.more && nearest < int(c.pins.size()) &&
                      c.pins[nearest].path == bin && fabsf(axis - binPos) < l.icon * .46f;
+        float centerAxis = binPos + (nearest >= int(c.pins.size()) ? l.divider : 0.f);
+        bool running = nearest < int(model.running.size()) && model.running[nearest].count;
+        int target = c.dragSwitch && running && !trashHover && nearest != l.more &&
+                             fabsf(axis - centerAxis) < l.icon * .34f
+                         ? nearest
+                         : -1;
+        if (target != dragTarget) {
+            KillTimer(h, 9);
+            if (choosingDrop) {
+                KillTimer(h, 10);
+                model.preview.close();
+                choosingDrop = false;
+            }
+            switched = false;
+            dragTarget = target;
+            if (target >= 0)
+                SetTimer(h, 9, 500, nullptr);
+        }
         insertion = slot(p);
         lastInsert = insertion;
         over = trashHover ? nearest : -1;
@@ -189,6 +264,13 @@ int Dock::slot(POINT p) const {
 }
 void Dock::navigate(UINT key) {
     bool starting = model.keyboard != h;
+    if (key >= '1' && key <= '9') {
+        int index = int(key - '1');
+        if (index >= int(c.pins.size()) || index >= int(tiles.size()) || index == l.more)
+            return;
+        over = index;
+        key = VK_RETURN;
+    }
     KillTimer(h, 6);
     if (label)
         ShowWindow(label, SW_HIDE);
@@ -222,7 +304,7 @@ void Dock::evaluate() {
     // The edge override still respects fullscreen and task switching, but needs no overlap scan.
     auto state = watch::inspect(l.rest, l.mi.rcMonitor, edge ? Mode::Always : c.mode, desktop);
     desktop = state.desktop;
-    state.interaction = model.keyboard == h ||
+    state.interaction = choosingDrop || model.keyboard == h || (inside && seconds() < model.wheelUntil) ||
                         ((held >= 0 && desktop) ||
                          ((model.modal || model.preview.shown()) && wanted && own(GetForegroundWindow())));
     state.edge = edge;
@@ -284,6 +366,25 @@ void Dock::checkEdge(POINT p) {
         return;
     auto zone = Layout::edgeZone(l.mi, l.dpi, c.side, c.edgeWidth);
     bool at = PtInRect(&zone, p);
+    if (!at || edge) {
+        if (edgeStart) {
+            KillTimer(h, 8);
+            edgeStart = 0;
+        }
+    } else if (c.edgeDelay) {
+        if (!edgeStart) {
+            edgeStart = seconds();
+            SetTimer(h, 8, c.edgeDelay, nullptr);
+            return;
+        }
+        double remaining = c.edgeDelay - (seconds() - edgeStart) * 1000;
+        if (remaining > 0) {
+            SetTimer(h, 8, UINT(std::ceil(remaining)), nullptr);
+            return;
+        }
+        KillTimer(h, 8);
+        edgeStart = 0;
+    }
     if (at || edge) {
         if (at && !edge)
             edgeUntil = seconds() + .2;
@@ -351,10 +452,11 @@ void Dock::tick(double now) {
     shown = shown * shown * (3 - 2 * shown);
     int n = int(tiles.size());
     float a = l.vertical ? pointer.y : pointer.x;
-    int lifted = drag && held >= 0 && held < n ? held : -1;
+    int lifted = drag && !c.pinLock && held >= 0 && held < n ? held : -1;
     int to = lifted >= 0 ? dragDestination(lifted, pointer) : -1;
     bool pinning = lifted >= int(c.pins.size()) && to >= 0;
-    moving |= opening.step(external && !trashHover ? 1.f : 0.f, dt, anim, 24, 15);
+    moving |=
+        opening.step(external && !trashHover && dragTarget < 0 && !c.pinLock ? 1.f : 0.f, dt, anim, 24, 15);
     float space = opening.value * l.step;
     float length = l.length - (removing >= 0 ? l.step : 0.f);
     moving |= extent.step(length, dt, anim, 21, 15);
@@ -366,7 +468,7 @@ void Dock::tick(double now) {
         auto& t = tiles[i];
         float d = (a - l.span * .5f + (i < int(c.pins.size()) ? .5f : -.5f) * l.divider) / l.step -
                   (i + .5f - n * .5f);
-        float z = external    ? (trashHover && over == i ? .32f : 0.f)
+        float z = external    ? ((trashHover && over == i) || dragTarget == i ? .32f : 0.f)
                   : held == i ? .48f
                               : (inside && !drag ? .48f * expf(-.65f * d * d) : 0);
         moving |= t.zoom.step(z, dt, anim, inside ? 48.f : 26.f);
@@ -433,7 +535,21 @@ void Dock::tick(double now) {
         auto state = i < int(model.running.size()) ? model.running[i] : Model::Running{};
         sprites.push_back({t.icon && i != l.more ? t.icon->image : nullptr, l.vertical ? b : pos,
                            l.vertical ? pos : b, size * (.68f + .32f * t.entry.value), state.count, factor,
-                           t.icon, state.front, i == l.more});
+                           t.icon, state.front, i == l.more, state.progress});
+    }
+    for (int i = 0; i < n; ++i) {
+        if (i == l.more)
+            continue;
+        bool key = model.keyboard == h && c.digits && i < 9 && i < int(c.pins.size());
+        int number = key ? i + 1 : (i < int(model.running.size()) ? model.running[i].unread : 0);
+        if (!number || i == lifted)
+            continue;
+        auto icon = status::badge(number, key);
+        if (!icon)
+            continue;
+        auto& s = sprites[i];
+        float side = std::max(s.size * .39f, 15 * l.dpi);
+        sprites.push_back({icon->image, s.x + s.size * .35f, s.y - s.size * .35f, side, 0, s.opacity, icon});
     }
     if (insertion == n)
         ghost = offset + shift + space * .5f - (l.step - l.icon) * .5f;
@@ -568,13 +684,88 @@ void Dock::hover(POINT p) {
         KillTimer(h, 6);
         if (!model.preview.returnTo(h, over)) {
             model.preview.leave();
-            SetTimer(h, 6, last < 0 && !model.preview.shown() ? 360 : 150, nullptr);
+            SetTimer(h, 6,
+                     last < 0 && !model.preview.shown() ? c.previewDelay : std::min(150, c.previewDelay),
+                     nullptr);
         }
     }
     if (held >= 0 && held != l.more && !model.modal &&
         (abs(p.x - down.x) > GetSystemMetrics(SM_CXDRAG) || abs(p.y - down.y) > GetSystemMetrics(SM_CYDRAG)))
         drag = true;
     schedule();
+}
+void Dock::wheel(POINT pt, int delta) {
+    if (!c.wheel || model.modal || external || held >= 0 || !wanted || model.keyboard)
+        return;
+    hover(pt);
+    if (over < 0 || over == l.more)
+        return;
+    vector<HWND> windows;
+    model.eachWindow(over, [&](auto& w) { windows.push_back(w.h); });
+    if (windows.size() < 2)
+        return;
+    if (wheelTile != over || seconds() >= model.wheelUntil) {
+        wheelTile = over;
+        wheelDelta = 0;
+        wheelWindow = GetForegroundWindow();
+    }
+    model.wheelUntil = seconds() + .9;
+    SetTimer(h, 11, 920, nullptr);
+    wheelDelta += delta;
+    int steps = wheelDelta / WHEEL_DELTA;
+    if (!steps)
+        return;
+    wheelDelta %= WHEEL_DELTA;
+    KillTimer(h, 6);
+    if (label)
+        ShowWindow(label, SW_HIDE);
+    model.preview.close();
+    auto at = std::find(windows.begin(), windows.end(), wheelWindow);
+    int count = int(windows.size());
+    int index = at == windows.end() ? (steps > 0 ? 0 : -1) : int(at - windows.begin());
+    wheelWindow = windows[(index - steps % count + count) % count];
+    integration::activate(wheelWindow);
+    model.scan();
+    schedule();
+}
+void Dock::switchDrop() {
+    if (!external || !wanted || model.modal || dragTarget < 0 || dragTarget >= int(model.items.size()))
+        return;
+    vector<integration::Window> windows;
+    model.eachWindow(dragTarget, [&](auto& w) { windows.push_back(w); });
+    if (windows.empty())
+        return;
+    switched = true;
+    if (windows.size() == 1) {
+        integration::activate(windows.front().h);
+        return;
+    }
+    previewWindows(dragTarget, windows, true);
+    choosingDrop = true;
+    dragWindow = nullptr;
+    targetSince = seconds();
+    SetTimer(h, 10, 40, nullptr);
+}
+// OLE sends DragLeave as soon as the pointer moves from the Dock to its preview.
+void Dock::trackDrop() {
+    POINT p{};
+    GetCursorPos(&p);
+    auto target = model.preview.dropWindow(p);
+    if (target != dragWindow) {
+        dragWindow = target;
+        targetSince = seconds();
+    }
+    bool active = model.preview.sourceIs(h) && !model.modal &&
+                  (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000);
+    if (active && (external || seconds() - targetSince < (target ? .32 : .55)))
+        return;
+    KillTimer(h, 10);
+    choosingDrop = false;
+    if (model.preview.sourceIs(h))
+        model.preview.close();
+    if (active && target)
+        integration::activate(target);
+    PostMessageW(model.hub, RECHECK, 0, 0);
 }
 void Dock::showLabel() {
     if (model.modal || model.snipping || over < 0 || over >= int(sprites.size()) ||
@@ -677,7 +868,10 @@ void Dock::input(UINT m, WPARAM keys, LPARAM lp) {
         ShowWindow(label, SW_HIDE);
     if (m == WM_MOUSELEAVE) {
         KillTimer(h, 6);
-        model.preview.leave();
+        if (!choosingDrop)
+            model.preview.leave();
+        wheelTile = -1;
+        wheelDelta = 0;
         tracking = false;
         inside = false;
         over = -1;
@@ -705,11 +899,12 @@ void Dock::input(UINT m, WPARAM keys, LPARAM lp) {
         bool moved = std::exchange(drag, false);
         ReleaseCapture();
         // A quick drop can arrive before the first drag frame.
-        if (moved && from < int(tiles.size()))
+        if (moved && !c.pinLock && from < int(tiles.size()))
             tiles[from].center = {float(l.vertical ? p.y : p.x), 0};
-        if (moved)
-            model.move(from, dragDestination(from, p));
-        else
+        if (moved) {
+            if (!c.pinLock)
+                model.move(from, dragDestination(from, p));
+        } else
             invoke(from, c.shiftLaunch && (keys & MK_SHIFT));
         PostMessageW(model.hub, RECHECK, 0, 0);
     }
@@ -738,6 +933,12 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
         break;
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
+    case WM_MOUSEWHEEL: {
+        POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ScreenToClient(h, &pt);
+        d->wheel(pt, GET_WHEEL_DELTA_WPARAM(w));
+        return 0;
+    }
     case WM_MOUSEMOVE:
     case WM_MOUSELEAVE:
     case WM_LBUTTONDOWN:
@@ -751,6 +952,16 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
         d->schedule();
         return 0;
     case WM_TIMER:
+        if (w == 9) {
+            KillTimer(h, 9);
+            d->switchDrop();
+        }
+        if (w == 10)
+            d->trackDrop();
+        if (w == 11) {
+            KillTimer(h, 11);
+            PostMessageW(d->model.hub, RECHECK, 0, 0);
+        }
         if (w == Genie::timer)
             d->genie.tick(h);
         if (w == 6) {
@@ -770,8 +981,8 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
         }
         if (w == 2 && d->wanted)
             d->background();
-        if (w == 3) {
-            KillTimer(h, 3);
+        if (w == 3 || w == 8) {
+            KillTimer(h, w);
             POINT p{};
             if (GetCursorPos(&p))
                 d->checkEdge(p);

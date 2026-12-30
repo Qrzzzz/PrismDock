@@ -4,6 +4,7 @@
 namespace watch {
 inline HWND hub{};
 inline vector<HWINEVENTHOOK> hooks;
+inline bool trackTitles = false;
 inline ComPtr<IVirtualDesktopManager> desktops;
 inline bool snippingOverlay(HWND h) {
     auto type = cls(h);
@@ -127,8 +128,11 @@ inline void CALLBACK notify(HWINEVENTHOOK, DWORD e, HWND h, LONG obj, LONG child
     if (e >= EVENT_OBJECT_CREATE) {
         if (obj != OBJID_WINDOW || child != CHILDID_SELF)
             return;
-        if (e == EVENT_OBJECT_NAMECHANGE && cls(h) != L"CabinetWClass")
+        if (e == EVENT_OBJECT_NAMECHANGE && cls(h) != L"CabinetWClass") {
+            if (trackTitles && h && GetAncestor(h, GA_ROOT) == h)
+                PostMessageW(hub, RECHECK, e, LPARAM(h));
             return;
+        }
         // A queued HIDE may arrive after the top-level window has already been destroyed.
         if (auto root = GetAncestor(h, GA_ROOT); root && root != h)
             return;

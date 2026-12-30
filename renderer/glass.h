@@ -18,12 +18,21 @@ struct Sprite {
     std::shared_ptr<void> owner;
     int front = -1;
     bool more = false;
+    int progress = -1;
     void marks(float dpi, bool vertical, float inward, bool dark, const auto& draw) const {
         if (more) {
             float d = size * .105f;
             for (int i = -1; i <= 1; ++i)
                 draw(x + i * size * .22f, y, d, d, dark ? RGB(247, 249, 252) : RGB(39, 48, 60));
             return;
+        }
+        if (progress >= 0) {
+            float width = size * .78f, thick = std::max(3.f, dpi * 3.4f), y0 = y + size * .39f;
+            draw(x, y0, width, thick + 2, RGB(31, 40, 57));
+            if (progress > 0) {
+                float fill = std::max(thick, (width - 2) * progress * .01f);
+                draw(x - (width - 2 - fill) / 2, y0, fill, thick, RGB(95, 217, 246));
+            }
         }
         if (!running)
             return;

@@ -1,4 +1,5 @@
 #include "panel.h"
+#include "core/hotkey.h"
 #include "prism_version.h"
 #include <uxtheme.h>
 
@@ -13,18 +14,34 @@ void Panel::create(HWND h, int choice) {
              {All, 81, Nav, 14, 148, 168, 42, L"布局与尺寸"},
              {All, 82, Nav, 14, 196, 168, 42, L"外观与材质"},
              {All, 83, Nav, 14, 244, 168, 42, L"应用与文件"},
-             {All, 85, Nav, 14, 292, 168, 42, L"实验室"},
+             {All, 86, Nav, 14, 292, 168, 42, L"交互与操作"},
+             {All, 87, Nav, 14, 340, 168, 42, L"快捷键"},
+             {All, 85, Nav, 14, 388, 168, 42, L"实验室"},
+             {Keys, 150, Action, 228, 100, 438, 54, L"点击录入快捷键"},
+             {Keys, 153, Action, 680, 109, 86, 36, L"清除"},
+             {Keys, 154, Label, 228, 158, 538, 26, L""},
+             {Keys, 151, Action, 314, 197, 135, 34, L"Copilot 键"},
+             {Keys, 152, Action, 460, 197, 183, 34, L"Ctrl + Alt + 空格"},
+             {Keys, 155, Toggle, 228, 264, 538, 38, L"数字键快速启动"},
+             {Interaction, 160, Label, 228, 77, 307, 36, L"悬停预览延迟"},
+             {Interaction, 161, Selector, 541, 78, 225, 34, L"悬停预览延迟"},
+             {Interaction, 162, Label, 228, 137, 307, 36, L"触边停留时间"},
+             {Interaction, 163, Selector, 541, 138, 225, 34, L"触边停留时间"},
+             {Interaction, 164, Toggle, 228, 206, 538, 38, L"滚轮切换窗口"},
+             {Interaction, 165, Toggle, 228, 265, 538, 38, L"拖着文件悬停唤出应用"},
+             {Interaction, 166, Toggle, 228, 324, 538, 38, L"锁定固定项位置"},
+             {Interaction, 56, Toggle, 228, 383, 538, 38, L"Shift + 单击新开窗口"},
+             {Lab, 167, Toggle, 228, 218, 538, 38, L"未读消息角标（Beta）"},
+             {Lab, 168, Toggle, 228, 285, 538, 38, L"任务进度（Beta）"},
              {Lab, 59, Toggle, 228, 78, 538, 36, L"窗口收放动画（Genie Beta）"},
              {All, 84, Nav, 14, 488, 168, 42, L"关于与更新"},
-             {General, 110, Label, 228, 67, 190, 34, L"显示模式"},
-             {General, 10, Selector, 540, 67, 226, 34, L"显示模式"},
-             {General, 11, Toggle, 228, 108, 538, 36, L"触边唤出程序坞"},
-             {General, 130, Label, 228, 153, 250, 36, L"唤出安全区"},
-             {General, 17, Slider, 540, 145, 226, 52, L"唤出安全区宽度"},
-             {General, 111, Label, 228, 197, 190, 34, L"显示器"},
-             {General, 12, Selector, 540, 197, 226, 34, L"显示器"},
-             {General, 131, Label, 228, 239, 305, 36, L"键盘唤出程序坞"},
-             {General, 19, Selector, 540, 240, 226, 34, L"键盘唤出程序坞"},
+             {General, 110, Label, 228, 78, 190, 34, L"显示模式"},
+             {General, 10, Selector, 540, 78, 226, 34, L"显示模式"},
+             {General, 11, Toggle, 228, 125, 538, 36, L"触边唤出程序坞"},
+             {General, 130, Label, 228, 173, 250, 36, L"唤出安全区"},
+             {General, 17, Slider, 540, 164, 226, 52, L"唤出安全区宽度"},
+             {General, 111, Label, 228, 225, 190, 34, L"显示器"},
+             {General, 12, Selector, 540, 225, 226, 34, L"显示器"},
              {General, 30, Toggle, 228, 286, 538, 36, L"交互动画"},
              {General, 31, Toggle, 228, 327, 538, 36, L"节能模式"},
              {General, 34, Toggle, 228, 370, 538, 36, L"悬停显示项目名称"},
@@ -48,9 +65,8 @@ void Panel::create(HWND h, int choice) {
              {Apps, 116, Label, 228, 242, 230, 36, L"最近使用黑名单"},
              {Apps, 54, Action, 646, 242, 120, 36, L"管理黑名单…"},
              {Apps, 18, Toggle, 228, 293, 538, 36, L"精简图标右键菜单"},
-             {Apps, 56, Toggle, 228, 336, 538, 36, L"Shift + 单击新开窗口"},
-             {Apps, 58, Toggle, 228, 379, 538, 36, L"拖入回收站前显示提示"},
-             {Apps, 36, Toggle, 228, 422, 538, 36, L"隐藏桌面上的回收站"},
+             {Apps, 58, Toggle, 228, 351, 538, 36, L"拖入回收站前显示提示"},
+             {Apps, 36, Toggle, 228, 413, 538, 36, L"隐藏桌面上的回收站"},
 
              {About, 117, Label, 228, 195, 390, 38, L"当前版本"},
              {About, 94, Action, 630, 195, 136, 38, L"检查更新"},
@@ -225,7 +241,8 @@ void Panel::switchPage(Page next) {
     shiftPage(direction * px(11));
     for (auto& item : items) {
         bool show = (item.page == All || item.page == page);
-        if (item.id == 39 && (page == Apps || page == About || page == Lab))
+        if (item.id == 39 &&
+            (page == Apps || page == About || page == Lab || page == Keys || page == Interaction))
             show = false;
         if (item.kind == Nav && !direction)
             item.mark = item.id == 80 + page;
@@ -261,11 +278,11 @@ void Panel::setPins(size_t count) {
 }
 void Panel::note(const wstring& text) {
     status = text;
-    auto r = area(10, 371, 180, 103);
+    auto r = area(10, 431, 180, 54);
     InvalidateRect(window, &r, FALSE);
 }
 void Panel::change(int id) {
-    if (id >= 80 && id <= 85)
+    if (id >= 80 && id <= 87)
         switchPage(Page(id - 80));
     else if (id == 94) {
         if (update && update->running)
@@ -313,10 +330,58 @@ void Panel::checkResult() {
     }
     SetDlgItemTextW(window, 118, message.c_str());
 }
+void Panel::bindingHint(const wchar_t* hint) {
+    SetDlgItemTextW(window, 154, hint);
+}
+void Panel::setShortcut(int value) {
+    recording = false;
+    binding = hotkey::chord(value);
+    SetDlgItemTextW(window, 150, hotkey::name(binding).c_str());
+    EnableWindow(GetDlgItem(window, 153), binding != 0);
+    EnableWindow(GetDlgItem(window, 155), binding != 0);
+    for (int id : {150, 151, 152})
+        InvalidateRect(GetDlgItem(window, id), nullptr, FALSE);
+    bindingHint(binding == hotkey::copilot ? L"启用后接管 Win + Shift + F23，清除后恢复系统操作。"
+                : binding                  ? L"点击上方按键重新录入，保存后生效。"
+                                           : L"当前未启用。按下自定义组合键，或选择下方预设。");
+}
+void Panel::acceptBinding(int value) {
+    UINT key = value & 255, mods = value >> 8;
+    if (key == VK_ESCAPE) {
+        setShortcut(binding);
+        return;
+    }
+    if (key == VK_BACK || key == VK_DELETE) {
+        setShortcut(0);
+        return;
+    }
+    if ((!(mods & (MOD_CONTROL | MOD_ALT | MOD_WIN)) && (key < VK_F1 || key > VK_F24)) || key == VK_PACKET ||
+        key == VK_PROCESSKEY || ((key < VK_F1 || key > VK_F24) && !MapVirtualKeyW(key, MAPVK_VK_TO_VSC_EX))) {
+        bindingHint(L"请配合 Ctrl、Alt 或 Win 使用，也可以单独按功能键。");
+        return;
+    }
+    if (value != hotkey::copilot) {
+        if (key == VK_F12 || key == VK_SNAPSHOT || (key == 'S' && mods == (MOD_WIN | MOD_SHIFT)) ||
+            (key == VK_TAB && (mods & MOD_ALT)) || (key == 'L' && (mods & MOD_WIN)) ||
+            !RegisterHotKey(window, 150, mods, key)) {
+            bindingHint(L"组合键已占用或由系统保留，请换一组。");
+            return;
+        }
+        UnregisterHotKey(window, 150);
+    }
+    setShortcut(value);
+}
 bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
     if (!window)
         return false;
+    if (recording && ((message == WM_ACTIVATE && LOWORD(w) == WA_INACTIVE) ||
+                      (message == WM_COMMAND && LOWORD(w) != 150 && HIWORD(w) == BN_CLICKED)))
+        setShortcut(binding);
     switch (message) {
+    case captureKey:
+        if (recording)
+            acceptBinding(int(w));
+        return true;
     case WM_ERASEBKGND:
         return true;
     case WM_PAINT:
@@ -351,6 +416,22 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
         applyStyle(style);
         break;
     case WM_COMMAND:
+        if (LOWORD(w) >= 150 && LOWORD(w) <= 153 && HIWORD(w) == BN_CLICKED) {
+            if (LOWORD(w) == 150) {
+                if (recording)
+                    setShortcut(binding);
+                else {
+                    recording = true;
+                    SetFocus(GetDlgItem(window, 150));
+                    SetDlgItemTextW(window, 150, L"请按下组合键…");
+                    bindingHint(L"按 Esc 取消录入，按退格键或 Delete 清除。");
+                }
+            } else if (LOWORD(w) == 153)
+                setShortcut(0);
+            else
+                acceptBinding(LOWORD(w) == 151 ? hotkey::copilot : hotkey::space);
+            return true;
+        }
         if ((LOWORD(w) == 15 && HIWORD(w) == CBN_SELCHANGE) || (LOWORD(w) == 16 && HIWORD(w) == BN_CLICKED)) {
             int theme = int(SendDlgItemMessageW(window, 15, CB_GETCURSEL, 0, 0));
             applyStyle((theme == 0 ? 4 : theme - 1) | (IsDlgButtonChecked(window, 16) ? 2 : 0));

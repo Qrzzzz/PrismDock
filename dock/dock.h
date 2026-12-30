@@ -1,5 +1,6 @@
 #pragma once
 #include "label.h"
+#include "status.h"
 #include <future>
 #include "animation/genie.h"
 #include "recent.h"
@@ -11,9 +12,10 @@ struct Model {
     vector<Pin> items;
     Recent recent;
     bool shareView = false, snipping = false;
+    double wheelUntil = 0;
     vector<integration::Icon> icons;
     struct Running {
-        int count = 0, front = -1;
+        int count = 0, front = -1, unread = 0, progress = -1;
         bool operator==(const Running&) const = default;
     };
     vector<Running> running;
@@ -55,6 +57,18 @@ struct Model {
                 if (w.h == front)
                     running[i].front = running[i].count;
                 ++running[i].count;
+                if (config.badges || config.progress) {
+                    wchar_t title[384]{};
+                    auto length = GetWindowTextW(w.h, title, 384);
+                    if (config.badges)
+                        running[i].unread = std::max(running[i].unread, status::unread(title));
+                    if (config.progress) {
+                        CharLowerBuffW(title, length);
+                        int progress = status::progress(title);
+                        if (progress >= 0 && (running[i].progress < 0 || w.h == front))
+                            running[i].progress = progress;
+                    }
+                }
             });
     }
     // Resolve the clicked target again. Explorer may have navigated in the same HWND.
@@ -104,10 +118,17 @@ class Dock {
          refresh = false;
     POINT pointer{-1000, -1000}, down{}, keyboardCursor{};
     int held = -1, over = -1, removing = -1;
-    double previous = 0, next = 0, edgeUntil = 0;
+    double previous = 0, next = 0, edgeUntil = 0, edgeStart = 0;
     RECT hit{}, lastRegion{};
     bool external = false, trashHover = false;
     int insertion = -1;
+    int wheelTile = -1, wheelDelta = 0, dragTarget = -1;
+    HWND wheelWindow{}, dragWindow{};
+    double targetSince = 0;
+    bool switched = false, choosingDrop = false;
+    void wheel(POINT, int);
+    void switchDrop();
+    void trackDrop();
     Motion opening;
     HWND label{};
     LabelSurface floating;

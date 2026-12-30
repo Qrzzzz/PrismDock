@@ -447,6 +447,13 @@ class PreviewPanel {
     bool shown() const { return h != nullptr; }
 
     bool sourceIs(HWND dock) const { return h && source == dock; }
+    HWND dropWindow(POINT p) const {
+        RECT r{};
+        if (!h || !GetWindowRect(h, &r) || !PtInRect(&r, p))
+            return nullptr;
+        int i = first + (p.x - r.left) / cell + (p.y - r.top) / height * cols;
+        return i >= first && i < end() && items[i].valid() ? items[i].handle : nullptr;
+    }
     bool returnTo(HWND dock, int index) {
         if (retiring || !sourceIs(dock) || index < 0 || index != hoverTile)
             return false;
@@ -608,6 +615,7 @@ class Preview {
   public:
     double advance(double now) { return std::min(panels[0].advance(now), panels[1].advance(now)); }
     bool shown() const { return panels[active].shown(); }
+    HWND dropWindow(POINT p) const { return panels[active].dropWindow(p); }
     bool sourceIs(HWND dock) const { return panels[active].sourceIs(dock); }
     bool returnTo(HWND dock, int index) { return panels[active].returnTo(dock, index); }
     void leave() { panels[active].leave(); }

@@ -98,9 +98,10 @@ struct Dialog {
     }
     vector<int> controls(HWND h) const {
         vector<int> values{panel.appearance(), fileLimit, int(SendDlgItemMessageW(h, 17, TBM_GETPOS, 0, 0))};
-        for (int k : {10, 12, 13, 14, 19})
+        values.push_back(panel.shortcut());
+        for (int k : {10, 12, 13, 14, 161, 163})
             values.push_back(int(SendDlgItemMessageW(h, k, CB_GETCURSEL, 0, 0)));
-        for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 56, 57, 58, 59})
+        for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 56, 57, 58, 59, 155, 164, 165, 166, 167, 168})
             values.push_back(IsDlgButtonChecked(h, k));
         for (int k = 20; k <= 28; ++k)
             values.push_back(int(SendDlgItemMessageW(h, k, TBM_GETPOS, 0, 0)));
@@ -283,6 +284,8 @@ struct Dialog {
             catalog.draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l), panel.theme());
             return TRUE;
         }
+        static constexpr int previews[] = {0, 150, 250, 360, 500, 750, 1000};
+        static constexpr int edges[] = {0, 100, 250, 500};
         auto loadControls = [&] {
             auto combo = [&](int k, int i, const vector<wstring>& options) {
                 send(k, CB_RESETCONTENT);
@@ -291,7 +294,26 @@ struct Dialog {
                 send(k, CB_SETCURSEL, i);
             };
             combo(10, int(cfg.mode), {L"仅在桌面显示", L"智能隐藏", L"始终显示"});
-            combo(19, cfg.shortcut, {L"关闭", L"Copilot 键", L"Ctrl + Alt + 空格"});
+            panel.setShortcut(cfg.shortcut);
+            auto delays = [&](int k, int value, const auto& options) {
+                vector<wstring> labels;
+                int index = 0;
+                for (int ms : options) {
+                    if (ms == value)
+                        index = int(labels.size());
+                    labels.push_back(ms ? std::to_wstring(ms) + L" 毫秒" : L"立即");
+                }
+                combo(k, index, labels);
+            };
+            delays(161, cfg.previewDelay, previews);
+            delays(163, cfg.edgeDelay, edges);
+            CheckDlgButton(h, 155, cfg.digits);
+            CheckDlgButton(h, 164, cfg.wheel);
+            CheckDlgButton(h, 165, cfg.dragSwitch);
+            CheckDlgButton(h, 166, cfg.pinLock);
+            CheckDlgButton(h, 167, cfg.badges);
+            CheckDlgButton(h, 168, cfg.progress);
+
             combo(13, cfg.side, {L"底部", L"顶部", L"左侧", L"右侧"});
             combo(14, cfg.theme, {L"跟随系统", L"浅色", L"深色"});
             combo(15, cfg.appearance >= 4 ? 0 : 1 + (cfg.appearance & 1), {L"跟随系统", L"浅色", L"深色"});
@@ -351,10 +373,21 @@ struct Dialog {
             next.genie = IsDlgButtonChecked(h, 59);
             next.trashHint = IsDlgButtonChecked(h, 58);
             next.compactMenu = IsDlgButtonChecked(h, 18);
-            next.shortcut = selected(19);
+            next.shortcut = panel.shortcut();
+            next.previewDelay = previews[selected(161)];
+            next.edgeDelay = edges[selected(163)];
+            next.digits = IsDlgButtonChecked(h, 155);
+            next.wheel = IsDlgButtonChecked(h, 164);
+            next.dragSwitch = IsDlgButtonChecked(h, 165);
+            next.pinLock = IsDlgButtonChecked(h, 166);
+            next.badges = IsDlgButtonChecked(h, 167);
+            next.progress = IsDlgButtonChecked(h, 168);
+
             next.shiftLaunch = IsDlgButtonChecked(h, 56);
             next.overflow = IsDlgButtonChecked(h, 57);
-            layoutChanged |= next.overflow != cfg.overflow || next.shortcut != cfg.shortcut;
+            layoutChanged |= next.overflow != cfg.overflow || next.shortcut != cfg.shortcut ||
+                             cfg.edgeDelay != next.edgeDelay || cfg.badges != next.badges ||
+                             cfg.progress != next.progress;
             next.adaptive = IsDlgButtonChecked(h, 35);
             next.pins = draft;
             next.excluded = excluded;

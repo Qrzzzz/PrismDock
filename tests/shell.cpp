@@ -1,4 +1,5 @@
 #include "shell/integration.h"
+#include "dock/status.h"
 #include "settings/dialogs.h"
 #include <cstdio>
 using namespace integration;
@@ -55,6 +56,11 @@ static bool shortcuts() {
            pinKey(p) != pinKey({L"https://example.org/中文?ID=ab#X"}) && load(p)->image;
 }
 static int run() {
+    if (status::unread(L"(12) 收件箱") != 12 || status::unread(L"[99+] 消息") != 100 ||
+        status::unread(L"[2026] 项目") || status::progress(L"正在下载 48%") != 48 ||
+        status::progress(L"已完成 100%") != -1 || status::progress(L"缩放 90%") != -1)
+        return 7;
+    puts("PASS title counters and task percentages");
     if (!shortcuts())
         return 6;
     puts("PASS nested Shell and UTF-8 web shortcuts survive source removal");
