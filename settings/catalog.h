@@ -47,15 +47,21 @@ struct Catalog {
                 return true;
         return false;
     }
-    void init(HWND h, const vector<Pin>& pins) {
+    static wstring displayLabel(const Pin& pin) {
+        auto label = pin.name.empty() ? (integration::isWeb(pin.path) ? integration::webHost(pin.path)
+                                                                      : fs::path(pin.path).filename().wstring())
+                                      : pin.name;
+        if (auto pos = label.find(L'\n'); pos != wstring::npos)
+            label.resize(pos);
+        return label.empty() ? pin.path : label;
+    }
+    void init(HWND h, const vector<Pin>& pins, int rowHeight) {
         list = GetDlgItem(h, 50);
-        SendDlgItemMessageW(h, 51, EM_SETCUEBANNER, FALSE, LPARAM(L"应用名称或 Steam"));
-        SendMessageW(list, LB_SETITEMHEIGHT, 0, MulDiv(48, GetDpiForWindow(h), 96));
+        SendDlgItemMessageW(h, 51, EM_SETCUEBANNER, FALSE, LPARAM(L"搜索应用、网页或 Steam…"));
+        SendMessageW(list, LB_SETITEMHEIGHT, 0, rowHeight);
         // Allow immediate selection while the Shell resolves the full list and display names.
-        for (auto& pin : pins) {
-            auto label = pin.name.empty() ? fs::path(pin.path).filename().wstring() : pin.name;
-            entries.push_back({pin, false, true, true, label.empty() ? pin.path : label});
-        }
+        for (auto& pin : pins)
+            entries.push_back({pin, false, true, true, displayLabel(pin)});
         start(h, {});
         filter(h);
     }
@@ -128,7 +134,8 @@ struct Catalog {
         GetClientRect(list, &r);
         int first = int(SendMessageW(list, LB_GETTOPINDEX, 0, 0));
         int count = int(SendMessageW(list, LB_GETCOUNT, 0, 0));
-        int end = std::min(count, first + int(r.bottom / SendMessageW(list, LB_GETITEMHEIGHT, 0, 0)) + 2);
+        int rowH = std::max(1, int(SendMessageW(list, LB_GETITEMHEIGHT, 0, 0)));
+        int end = std::min(count, first + int(r.bottom / rowH) + 2);
         vector<size_t> indices;
         for (int i = first; i < end; i++)
             if (!row(i).icon)
@@ -141,18 +148,59 @@ struct Catalog {
             return;
         auto job = std::move(task);
         if (job->indices.empty()) {
-            for (size_t i = 0; i < entries.size(); ++i)
+            for (size_t i = 0; i < entries.size() && i < job->rows.size(); ++i) {
                 job->rows[i].checked = entries[i].checked;
+                job->rows[i].pin = entries[i].pin;
+                job->rows[i].label = entries[i].label;
+            }
             entries = std::move(job->rows);
             filter(h);
         } else {
             for (size_t i = 0; i < job->indices.size(); i++)
-                entries[job->indices[i]].icon = std::move(job->rows[i].icon);
+                if (job->indices[i] < entries.size())
+                    entries[job->indices[i]].icon = std::move(job->rows[i].icon);
             InvalidateRect(list, nullptr, FALSE);
         }
         visible(h);
     }
     Entry& row(int i) { return entries[SendMessageW(list, LB_GETITEMDATA, i, 0)]; }
+    void addPin(HWND h, Pin pin) {
+        sync(h);
+        auto key = integration::pinKey(pin);
+        for (auto& e : entries) {
+            if (integration::pinKey(e.pin) == key) {
+                e.pin = std::move(pin);
+                e.checked = true;
+                e.pinned = true;
+                e.label = displayLabel(e.pin);
+                e.icon.reset();
+                filter(h);
+                visible(h);
+                return;
+            }
+        }
+        Entry added{std::move(pin), false, true, true};
+        added.label = displayLabel(added.pin);
+        entries.insert(entries.begin(), std::move(added));
+        filter(h);
+        visible(h);
+    }
+    void updateRow(HWND h, int listIndex, Pin updated) {
+        if (listIndex < 0 || listIndex >= int(SendMessageW(list, LB_GETCOUNT, 0, 0)))
+            return;
+        auto& e = row(listIndex);
+        e.pin = std::move(updated);
+        e.label = e.pin.name.empty() ? integration::title(e.pin) : e.pin.name;
+        if (auto pos = e.label.find(L'\n'); pos != wstring::npos)
+            e.label.resize(pos);
+        if (e.label.empty())
+            e.label = displayLabel(e.pin);
+        e.icon.reset();
+        RECT r{};
+        if (SendMessageW(list, LB_GETITEMRECT, listIndex, LPARAM(&r)) != LB_ERR)
+            InvalidateRect(list, &r, FALSE);
+        visible(h);
+    }
     void sync(HWND h) {
         int n = int(SendMessageW(list, LB_GETCOUNT, 0, 0));
         for (int i = 0; i < n; i++)
@@ -164,7 +212,10 @@ struct Catalog {
         if (count > 256)
             label = L"最多可固定 256 项";
         SetDlgItemTextW(h, 53, label.c_str());
-        EnableWindow(GetDlgItem(h, IDOK), count > 0 && count <= 256 && !(task && task->indices.empty()));
+        bool loading = task && task->indices.empty();
+        EnableWindow(GetDlgItem(h, IDOK), count > 0 && count <= 256 && !loading);
+        if (auto addWeb = GetDlgItem(h, 58))
+            EnableWindow(addWeb, !loading);
     }
     void filter(HWND h) {
         wchar_t q[256]{};
@@ -193,76 +244,27 @@ struct Catalog {
         InvalidateRect(list, nullptr, TRUE);
         sync(h);
     }
-    void draw(DRAWITEMSTRUCT& d, const Palette& colors) {
+    void draw(DRAWITEMSTRUCT& d, const Panel& panel) {
         if (d.itemID == UINT(-1))
             return;
         auto& e = row(d.itemID);
         if (!e.icon && !task)
             SetTimer(GetParent(list), loadIcons, 65, nullptr);
-        auto r = d.rcItem;
-        int unit = (r.bottom - r.top) / 4;
-        bool on = d.itemState & ODS_SELECTED;
-        HDC dc{};
-        auto buffer = BeginBufferedPaint(d.hDC, &r, BPBF_TOPDOWNDIB, nullptr, &dc);
-        if (!buffer)
-            dc = d.hDC;
-        auto solid = colors;
-        solid.acrylic = false;
-        Paint p{dc, nullptr, solid, r};
-        if (buffer)
-            GetBufferedPaintBits(buffer, &p.bits, &p.pitch);
-        p.fill(r, colors.paper);
-        if (on) {
-            auto mark = r;
-            InflateRect(&mark, -unit / 3, -unit / 6);
-            p.fill(mark, surface::mix(colors.paper, colors.accent, colors.dark ? .12f : .08f), unit / 2);
-        }
-        int side = unit * 5 / 2;
-        if (e.icon && e.icon->image)
-            DrawIconEx(dc, r.left + unit, r.top + (r.bottom - r.top - side) / 2, e.icon->image, side, side, 0,
-                       nullptr, DI_NORMAL);
-        RECT check{r.right - 3 * unit, r.top + unit, r.right - unit, r.top + 3 * unit};
-        InflateRect(&check, -unit / 5, -unit / 5);
-        p.fill(check, on ? colors.accent : colors.muted, unit / 3);
-        if (on) {
-            auto pen = CreatePen(PS_SOLID, std::max(1, unit / 6), colors.onAccent);
-            auto old = SelectObject(dc, pen);
-            MoveToEx(dc, check.left + unit / 3, check.top + unit * 4 / 5, nullptr);
-            LineTo(dc, check.left + unit * 2 / 3, check.bottom - unit / 2);
-            LineTo(dc, check.right - unit / 4, check.top + unit / 2);
-            SelectObject(dc, old);
-            DeleteObject(pen);
-        } else {
-            InflateRect(&check, -1, -1);
-            p.fill(check, colors.control, unit / 3 - 1);
-        }
-        r.left += 9 * unit / 2;
-        r.right -= 4 * unit;
-        auto font = (HFONT)SendMessageW(list, WM_GETFONT, 0, 0);
+        bool on = (d.itemState & ODS_SELECTED) != 0;
         bool steam = e.pin.path.starts_with(L"steam://");
         bool web = integration::isWeb(e.pin.path);
-        if (e.pinned || steam || web) {
-            auto tag = r;
-            tag.left = tag.right - ((steam || web) && e.pinned ? 10 : 6) * unit;
-            r.right = tag.left - unit / 2;
-            auto caption = web     ? (e.pinned ? L"网页 · 已固定" : L"网页")
-                           : steam ? (e.pinned ? L"Steam · 已固定" : L"Steam")
-                                   : L"已固定";
-            p.text(tag, caption, font, colors.muted, DT_RIGHT);
-        }
-        if (web) {
-            auto detail = r;
-            detail.top = r.bottom = (r.top + r.bottom) / 2;
-            auto address = e.pin.path.substr(0, e.pin.path.find_first_of(L"?#"));
-            p.text(detail, address.c_str(), font, colors.muted);
-        }
-        p.text(r, e.label.c_str(), font, colors.text);
-        if ((d.itemState & ODS_FOCUS) && !(d.itemState & ODS_NOFOCUSRECT))
-            DrawFocusRect(dc, &d.rcItem);
-        if (buffer) {
-            BufferedPaintSetAlpha(buffer, nullptr, 255);
-            EndBufferedPaint(buffer, TRUE);
-        }
+        wstring badge = web     ? (e.pinned ? L"网页 · 已固定" : L"网页")
+                        : steam ? (e.pinned ? L"Steam · 已固定" : L"Steam")
+                        : e.pinned ? L"已固定"
+                                   : L"";
+        wstring subtitle;
+        if (web)
+            subtitle = e.pin.path.substr(0, e.pin.path.find_first_of(L"?#"));
+        else if (steam)
+            subtitle = L"Steam 游戏";
+        else if (!e.pin.path.starts_with(apps) && e.pin.path != bin)
+            subtitle = e.pin.path;
+        panel.drawListRow(d, e.icon ? e.icon->image : nullptr, e.label, subtitle, badge, on, true, on);
     }
 };
 } // namespace settings
