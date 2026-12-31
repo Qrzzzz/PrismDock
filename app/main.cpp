@@ -310,10 +310,10 @@ class App {
         c = std::move(next);
         return true;
     }
-    void rebuild() {
+    void rebuild(bool applyingSettings = false) {
         logEvent(L"rebuild");
         // Settings are modeless. A session change must still release or restore the surfaces.
-        if (model.modal && !(preferences && (locked || docks.empty()))) {
+        if (!applyingSettings && model.modal && !(preferences && (locked || docks.empty()))) {
             pendingReset = true;
             return;
         }
@@ -827,6 +827,12 @@ class App {
                     if (!locked)
                         evaluate();
                 }
+            }
+            return 0;
+        case settings::Dialog::imported:
+            if (preferences && preferences->window == HWND(l)) {
+                model.settingsVisual.reset();
+                rebuild(true);
             }
             return 0;
         case settings::Dialog::closed:

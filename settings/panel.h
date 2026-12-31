@@ -10,7 +10,7 @@ using surface::Paint;
 using surface::Palette;
 class Panel {
   public:
-    enum Page { General, Layout, Appearance, Apps, About, Lab, Interaction, Keys, All };
+    enum Page { General, Layout, Appearance, Apps, About, Lab, Interaction, Keys, Backup, All };
 
   private:
     enum Kind { Nav, Action, Toggle, Selector, Slider, Label, Number, Field, List };
@@ -39,7 +39,7 @@ class Panel {
     double scale{}, lastTick{};
     Palette colors{};
     wstring status;
-    bool reduceMotion{}, transparent{}, sheet{}, dirty{}, warningSheet{};
+    bool reduceMotion{}, transparent{}, sheet{}, dirty{}, warningSheet{}, advanced{};
     int sheetId{};
     wstring sheetTitle, sheetSubtitle, sheetBody, emptyText;
     wstring previewTitle, previewDetail, errorText;
@@ -77,6 +77,7 @@ class Panel {
     void drawScrollbar(Paint& p);
     void drawUpdateCard(Paint& p);
     void drawItem(Paint& p, Item& item);
+    bool showsSheetItem(int id) const { return sheetId != 102 || id < 172 || id > 179 || advanced; }
     void paint(HWND h, Item* item, HDC target = nullptr);
     void change(int id);
     void checkResult();
@@ -109,11 +110,12 @@ class Panel {
     RECT listEditRect(RECT itemRect) const;
     void drawListRow(DRAWITEMSTRUCT& d, HICON icon, const wstring& title, const wstring& subtitle,
                      const wstring& badge, bool checked, bool hasCheckbox, bool hasEdit) const;
-    bool changingPage(int id) const { return !sheet && id >= 80 && id <= 87 && id != 80 + page; }
+    bool changingPage(int id) const { return !sheet && id >= 80 && id < 80 + All && id != 80 + page; }
     void applyStyle(int next);
     void setPins(size_t count);
     void setDirty(bool value);
     void setPreview(HICON icon, const wstring& title, const wstring& detail);
+    void showAdvanced(bool expanded);
     void setError(int fieldId, const wstring& message);
     void setEmptyText(const wstring& text);
     void note(const wstring& text);

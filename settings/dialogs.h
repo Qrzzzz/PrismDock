@@ -5,35 +5,65 @@
 #include <commdlg.h>
 #include <knownfolders.h>
 namespace settings {
-inline wstring choose(HWND h, bool dir = false, bool icon = false) {
-    ComPtr<IFileOpenDialog> d;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d))))
-        return {};
-    DWORD flags;
-    d->GetOptions(&flags);
-    d->SetOptions(flags | FOS_FORCEFILESYSTEM | FOS_NODEREFERENCELINKS | (dir ? FOS_PICKFOLDERS : 0));
-    COMDLG_FILTERSPEC filter{L"图标和程序", L"*.ico;*.exe;*.dll"};
-    if (icon)
-        d->SetFileTypes(1, &filter);
+inline constexpr COMDLG_FILTERSPEC iconFilter{
+    L"图标、图片和程序", L"*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.exe;*.dll"};
+inline constexpr COMDLG_FILTERSPEC configFilter{L"PrismDock 配置文件", L"*.ini"};
+inline wstring fileDialogResult(HWND h, IFileDialog& dialog) {
     ComPtr<IShellItem> item;
     PWSTR path = nullptr;
-    if (FAILED(d->Show(h)) || FAILED(d->GetResult(&item)) ||
+    if (FAILED(dialog.Show(h)) || FAILED(dialog.GetResult(&item)) ||
         FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
         return {};
     wstring result(path);
     CoTaskMemFree(path);
     return result;
 }
-inline wstring normalizeWebUrl(wstring url) {
-    auto first = url.find_first_not_of(L" \t\r\n");
+inline wstring choose(HWND h, bool dir = false, const COMDLG_FILTERSPEC* filter = nullptr) {
+    ComPtr<IFileOpenDialog> d;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d))))
+        return {};
+    DWORD flags;
+    d->GetOptions(&flags);
+    d->SetOptions(flags | FOS_FORCEFILESYSTEM | FOS_NODEREFERENCELINKS | (dir ? FOS_PICKFOLDERS : 0));
+    if (filter)
+        d->SetFileTypes(1, filter);
+    return fileDialogResult(h, *d.Get());
+}
+inline wstring chooseBackup(HWND h) {
+    ComPtr<IFileSaveDialog> d;
+    if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d))))
+        return {};
+    d->SetOptions(FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_OVERWRITEPROMPT);
+    d->SetFileTypes(1, &configFilter);
+    d->SetDefaultExtension(L"ini");
+    d->SetFileName(L"PrismDock.ini");
+    return fileDialogResult(h, *d.Get());
+}
+inline wstring trimField(wstring text) {
+    auto first = text.find_first_not_of(L" \t\r\n");
     if (first == wstring::npos)
         return {};
-    auto last = url.find_last_not_of(L" \t\r\n");
-    url = url.substr(first, last - first + 1);
+    auto last = text.find_last_not_of(L" \t\r\n");
+    return text.substr(first, last - first + 1);
+}
+inline wstring normalizeWebUrl(wstring url) {
+    url = trimField(std::move(url));
     if (url.find(L"://") == wstring::npos && url.find(L'.') != wstring::npos &&
         url.find_first_of(L" \t\r\n\\") == wstring::npos)
         url = L"https://" + url;
     return url;
+}
+inline wstring editText(HWND h, int id) {
+    int capacity = GetWindowTextLengthW(GetDlgItem(h, id)) + 1;
+    wstring text(capacity, L'\0');
+    text.resize(GetDlgItemTextW(h, id, text.data(), capacity));
+    return text;
+}
+inline wstring editPath(HWND h, int id) {
+    auto text = trimField(editText(h, id));
+    if (text.size() >= 2 && text.front() == L'"' && text.back() == L'"')
+        text = text.substr(1, text.size() - 2);
+    return text;
 }
 struct Dialog {
     struct BlacklistRow {
@@ -54,10 +84,11 @@ struct Dialog {
     int id{}, parentStyle = -1;
     bool layoutChanged = false, deferredSave = false, initializing = false;
     HWND window{};
-    static constexpr UINT closed = WM_APP + 64, previewChanged = WM_APP + 66;
+    static constexpr UINT closed = WM_APP + 64, previewChanged = WM_APP + 66, imported = WM_APP + 68;
     vector<HWND> guides;
     static constexpr UINT guideTimer = 78;
     static constexpr UINT previewTimer = 80;
+    static constexpr UINT editorPreviewTimer = 81;
     bool previewQueued = false;
     static constexpr int previews[] = {0, 150, 250, 360, 500, 750, 1000};
     static constexpr int edges[] = {0, 100, 250, 500};
@@ -244,17 +275,21 @@ struct Dialog {
             return SendDlgItemMessageW(h, k, msg, a, b);
         };
         auto selected = [&](int k) { return int(send(k, CB_GETCURSEL)); };
-        auto refreshPreview = [&](bool reloadIcon) {
-            wchar_t buf[8192]{};
+        auto readEditor = [&] {
             Pin draftPin = pin;
-            if (id == 105) {
-                GetDlgItemTextW(h, 44, buf, 8192);
-                draftPin.path = normalizeWebUrl(buf);
+            draftPin.name = editText(h, 40);
+            draftPin.icon = editPath(h, 41);
+            if (id == 105)
+                draftPin.path = normalizeWebUrl(editText(h, 44));
+            else {
+                draftPin.path = editPath(h, 175);
+                draftPin.arguments = editText(h, 176);
+                draftPin.directory = editPath(h, 177);
             }
-            GetDlgItemTextW(h, 40, buf, 8192);
-            draftPin.name = buf;
-            GetDlgItemTextW(h, 41, buf, 8192);
-            draftPin.icon = buf;
+            return draftPin;
+        };
+        auto refreshPreview = [&](bool reloadIcon) {
+            auto draftPin = readEditor();
             if (reloadIcon || !previewAsset) {
                 Pin iconPin = draftPin;
                 if (id == 105 && iconPin.path.empty())
@@ -277,6 +312,11 @@ struct Dialog {
             }
             panel.setPreview(previewAsset ? previewAsset->image : nullptr, title, detail);
         };
+        if ((id == 102 || id == 105) && m == WM_TIMER && w == editorPreviewTimer) {
+            KillTimer(h, editorPreviewTimer);
+            refreshPreview(true);
+            return TRUE;
+        }
         static constexpr int lo[] = {24, 0, 0, 0, 25, 0, 0, 0, 0},
                              hi[] = {100, 32, 70, 150, 100, 42, 24, 95, 8};
         static constexpr int anchors[] = {50, 9, 24, 10, 96, 18, 4, 22, Config::defaultRecent};
@@ -328,14 +368,14 @@ struct Dialog {
             auto page = panel.currentPage();
             static constexpr const wchar_t* scopes[] = {
                 L"显示模式、显示器、交互动画、节能模式和开机自启动。",
-                L"停靠位置、自动适配图标大小、图标大小、图标间距、圆角半径和屏幕边距。",
-                L"设置窗口主题、亚克力背景、程序坞主题、不透明度、折射厚度、磨砂半径、着色强度和图标映色。",
+                L"停靠位置、自动适配图标大小、图标大小、图标间距和屏幕边距。",
+                L"设置窗口主题、亚克力背景、程序坞主题、圆角半径、不透明度、折射厚度、磨砂半径、着色强度和图标映色。",
                 L"固定项列表、锁定与溢出、最近使用与文件数量上限、黑名单、右键菜单、回收站提示和桌面图标。",
                 L"",
                 L"窗口收放动画、未读消息角标和任务进度。",
                 L"悬停名称和预览延迟、触边开关与停留时间和安全区、滚轮切换、拖放唤出和 Shift 新开窗口。",
-                L"全局唤出快捷键和数字键快速启动。"};
-            if (page == Panel::About ||
+                L"全局唤出快捷键和数字键快速启动。", L""};
+            if (!*Panel::resetLabel(page) ||
                 !confirm(h, panel.appearance(), Panel::resetLabel(page),
                          wstring(L"将恢复默认值：") + scopes[page] + L"\n点击「保存」后保留这些更改。",
                          L"恢复默认", L"取消", true, true))
@@ -354,7 +394,7 @@ struct Dialog {
             case Panel::Layout:
                 select(13, defaults.side);
                 check(35, true);
-                for (int i = 0; i < 4; ++i)
+                for (int i : {0, 1, 3})
                     setSlider(i, defaults.*fields[i]);
                 queuePreview(h);
                 break;
@@ -363,6 +403,7 @@ struct Dialog {
                 select(15, 0);
                 check(16, (defaults.appearance & 2) != 0);
                 panel.applyStyle(defaults.appearance);
+                setSlider(2, defaults.radius);
                 for (int i = 4; i < 8; ++i)
                     setSlider(i, defaults.*fields[i]);
                 check(169, defaults.reflections);
@@ -563,6 +604,9 @@ struct Dialog {
             CheckDlgButton(h, 30, cfg.motion);
             CheckDlgButton(h, 31, cfg.eco);
             CheckDlgButton(h, 32, startup());
+            if (panel.appearance() != cfg.appearance)
+                panel.applyStyle(cfg.appearance);
+            SetDlgItemTextW(h, 196, cfg.file.c_str());
             savedControls = controls(h);
             panel.setDirty(false);
         };
@@ -660,11 +704,16 @@ struct Dialog {
                     send(44, EM_SETLIMITTEXT, 8190);
                     send(44, EM_SETCUEBANNER, FALSE, LPARAM(L"https://example.com（可直接输入域名）"));
                     send(40, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用网站域名"));
-                    send(41, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用默认网页图标（支持 .ico / .exe / .dll）"));
+                    send(41, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用默认网页图标"));
                     SetDlgItemTextW(h, 44, pin.path.c_str());
                 } else {
                     send(40, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用默认名称"));
-                    send(41, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用默认图标（支持 .ico / .exe / .dll）"));
+                    send(41, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用默认图标"));
+                    send(176, EM_SETCUEBANNER, FALSE, LPARAM(L"以应用支持的命令行格式输入"));
+                    send(177, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用系统默认目录"));
+                    SetDlgItemTextW(h, 175, pin.path.c_str());
+                    SetDlgItemTextW(h, 176, pin.arguments.c_str());
+                    SetDlgItemTextW(h, 177, pin.directory.c_str());
                 }
                 SetDlgItemTextW(h, 40, pin.name.c_str());
                 SetDlgItemTextW(h, 41, pin.icon.c_str());
@@ -679,14 +728,12 @@ struct Dialog {
             return FALSE;
         int k = LOWORD(w);
         if ((id == 102 || id == 105) && !initializing && HIWORD(w) == EN_CHANGE) {
-            if (k == 44) {
+            if (k == 44 || k == 175 || k == 176)
                 panel.setError(0, L"");
-                refreshPreview(true);
-            } else if (k == 40) {
+            if (k == 40)
                 refreshPreview(false);
-            } else if (k == 41) {
-                refreshPreview(true);
-            }
+            else if (k == 41 || k == 44 || k == 175 || k == 177)
+                SetTimer(h, editorPreviewTimer, 120, nullptr);
             return TRUE;
         }
         if (id == 103) {
@@ -741,6 +788,84 @@ struct Dialog {
             }
         }
         if (id == 101) {
+            if (k >= 180 && k <= 183) {
+                struct Preset {
+                    int radius, opacity, bend, blur, tint;
+                    bool reflections;
+                };
+                static constexpr Preset presets[] = {{28, 94, 36, 6, 14, true},
+                                                     {26, 96, 7, 20, 44, false},
+                                                     {16, 72, 3, 2, 9, false},
+                                                     {16, 100, 0, 0, 95, false}};
+                const auto& preset = presets[k - 180];
+                setSlider(2, preset.radius);
+                setSlider(4, preset.opacity);
+                setSlider(5, preset.bend);
+                setSlider(6, preset.blur);
+                setSlider(7, preset.tint);
+                CheckDlgButton(h, 169, preset.reflections);
+                queuePreview(h);
+            }
+            if (k == 191) {
+                auto path = chooseBackup(h);
+                if (!path.empty()) {
+                    if (cfg.exportTo(path))
+                        panel.note(L"已导出配置");
+                    else
+                        confirm(h, panel.appearance(), L"无法导出配置",
+                                L"请确认 PrismDock.ini 已保存，并选择另一个可写入的路径。", L"知道了", L"",
+                                true, false);
+                }
+            }
+            if (k == 193) {
+                auto path = choose(h, false, &configFilter);
+                if (path.empty())
+                    return TRUE;
+                Config next;
+                next.file = std::move(path);
+                if (!next.load(true)) {
+                    confirm(h, panel.appearance(), L"配置文件无效",
+                            L"无法读取有效的 [Prism] 配置。请选择 PrismDock 导出的 INI 文件。", L"知道了",
+                            L"", true, false);
+                    return TRUE;
+                }
+                if (integration::desktopBinHidden() && !integration::ensureBin(next.pins)) {
+                    confirm(h, panel.appearance(), L"无法导入配置",
+                            L"固定项已满，无法为已隐藏的桌面回收站保留位置。", L"知道了", L"", true, false);
+                    return TRUE;
+                }
+                wstring message = L"导入将覆盖当前 PrismDock.ini，并立即刷新程序坞。";
+                if (modified(h))
+                    message += L"\n设置窗口中未保存的更改也将被替换。";
+                if (!confirm(h, panel.appearance(), L"导入并覆盖配置？", message, L"导入并覆盖", L"取消",
+                             true, true))
+                    return TRUE;
+                next.file = cfg.file;
+                if (!next.save()) {
+                    confirm(h, panel.appearance(), L"无法导入配置",
+                            L"无法写入 PrismDock.ini。请检查配置目录的写入权限。", L"知道了", L"", true,
+                            false);
+                    return TRUE;
+                }
+                cfg = std::move(next);
+                KillTimer(h, previewTimer);
+                previewQueued = false;
+                loadControls();
+                panel.note(L"已导入并应用配置");
+                SendMessageW(GetWindow(h, GW_OWNER), imported, 0, LPARAM(h));
+            }
+            if (k == 195) {
+                PIDLIST_ABSOLUTE file = nullptr;
+                HRESULT result = SHParseDisplayName(cfg.file.c_str(), nullptr, &file, 0, nullptr);
+                if (SUCCEEDED(result)) {
+                    result = SHOpenFolderAndSelectItems(file, 0, nullptr, 0);
+                    CoTaskMemFree(file);
+                }
+                if (FAILED(result) &&
+                    INT_PTR(ShellExecuteW(h, L"open", cfg.file.parent_path().c_str(), nullptr, nullptr,
+                                          SW_SHOWNORMAL)) <= 32)
+                    panel.note(L"无法打开配置目录");
+            }
             if (k == 35)
                 readout(0);
             if (((k == 13 || k == 14) && HIWORD(w) == CBN_SELCHANGE) ||
@@ -797,13 +922,20 @@ struct Dialog {
         }
         if (id == 102 || id == 105) {
             if (k == 42) {
-                auto s = choose(h, false, true);
+                auto s = choose(h, false, &iconFilter);
                 if (!s.empty())
                     SetDlgItemTextW(h, 41, s.c_str());
             }
             if (k == 43) {
                 SetDlgItemTextW(h, 40, L"");
                 SetDlgItemTextW(h, 41, L"");
+            }
+            if (id == 102 && k == 171 && HIWORD(w) == BN_CLICKED)
+                panel.showAdvanced(!IsWindowVisible(GetDlgItem(h, 175)));
+            if (id == 102 && (k == 178 || k == 179)) {
+                auto path = choose(h, k == 179);
+                if (!path.empty())
+                    SetDlgItemTextW(h, k == 178 ? 175 : 177, path.c_str());
             }
         }
         if (k == IDCANCEL) {
@@ -825,16 +957,14 @@ struct Dialog {
                 if (selectedPins.empty() || selectedPins.size() > 256)
                     return TRUE;
             } else if (id == 102 || id == 105) {
-                wchar_t text[8192]{};
+                auto next = readEditor();
                 if (id == 105) {
-                    GetDlgItemTextW(h, 44, text, 8192);
-                    wstring url = normalizeWebUrl(text);
-                    if (integration::webHost(url).empty()) {
+                    if (integration::webHost(next.path).empty()) {
                         panel.setError(44, L"请输入有效的网址，例如 https://example.com");
                         SetFocus(GetDlgItem(h, 44));
                         return TRUE;
                     }
-                    auto key = integration::pinKey(Pin{url});
+                    auto key = integration::pinKey(Pin{next.path});
                     for (auto& other : cfg.pins)
                         if (other.path != pin.path && integration::pinKey(other) == key) {
                             panel.setError(44, L"该网页已经固定在程序坞中");
@@ -847,14 +977,22 @@ struct Dialog {
                         return TRUE;
                     }
                     panel.setError(0, L"");
-                    pin.path = std::move(url);
+                    if (next.name.empty())
+                        next.name = integration::webHost(next.path);
+                } else {
+                    auto key = integration::pinKey(next);
+                    if (next.path.empty() ||
+                        (key != integration::pinKey(pin) &&
+                         std::any_of(cfg.pins.begin(), cfg.pins.end(),
+                                     [&](auto& other) { return integration::pinKey(other) == key; }))) {
+                        panel.showAdvanced(true);
+                        panel.setError(175, next.path.empty() ? L"请输入目标路径"
+                                                             : L"相同目标和启动参数的项目已固定");
+                        SetFocus(GetDlgItem(h, 175));
+                        return TRUE;
+                    }
                 }
-                GetDlgItemTextW(h, 40, text, 8192);
-                pin.name = text;
-                GetDlgItemTextW(h, 41, text, 8192);
-                pin.icon = text;
-                if (id == 105 && pin.name.empty())
-                    pin.name = integration::webHost(pin.path);
+                pin = std::move(next);
             } else {
                 if (!saveControls())
                     return TRUE;

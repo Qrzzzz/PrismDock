@@ -37,7 +37,7 @@ struct Config : DockVisual {
                            [&](auto& x) { return !_wcsicmp(x.c_str(), path.c_str()); });
     }
     fs::path file = folder() / L"PrismDock.ini";
-    void load() {
+    bool load(bool validate = false) {
         // Read the pin and exclusion strings in one pass, including large UTF-16 profiles.
         vector<wchar_t> section(8192);
         while (GetPrivateProfileSectionW(L"Prism", section.data(), DWORD(section.size()), file.c_str()) ==
@@ -60,8 +60,21 @@ struct Config : DockVisual {
             auto found = strings.find(key);
             return found == strings.end() ? wstring{} : wstring(found->second);
         };
+        bool recognized = strings.contains(L"monitor"), valid = true;
         auto n = [&](const wchar_t* k, int d, int a, int b) {
-            return std::clamp(int(GetPrivateProfileIntW(L"Prism", k, d, file.c_str())), a, b);
+            if (!validate)
+                return std::clamp(int(GetPrivateProfileIntW(L"Prism", k, d, file.c_str())), a, b);
+            wstring key(k);
+            CharLowerBuffW(key.data(), DWORD(key.size()));
+            auto found = strings.find(key);
+            if (found == strings.end())
+                return d;
+            recognized = true;
+            wstring value(found->second);
+            wchar_t* end = nullptr;
+            auto number = wcstoll(value.c_str(), &end, 10);
+            valid &= end != value.c_str() && *end == L'\0';
+            return int(std::clamp(number, static_cast<long long>(a), static_cast<long long>(b)));
         };
         mode = Mode(n(L"mode", 0, 0, 2));
         side = n(L"side", 0, 0, 3);
@@ -105,6 +118,8 @@ struct Config : DockVisual {
             auto path = get(L"exclude" + std::to_wstring(i));
             if (!path.empty())
                 excluded.push_back(path);
+            else if (validate)
+                valid = false;
         }
         pins.clear();
         count = n(L"count", 0, 0, 256);
@@ -117,10 +132,12 @@ struct Config : DockVisual {
                 if (args.starts_with(L":"))
                     args.erase(0, 1);
                 pins.push_back({path, get(L"name" + k), get(L"icon" + k), args, get(L"dir" + k)});
-            }
+            } else if (validate)
+                valid = false;
         }
         if (pins.empty())
             resetPins();
+        return !validate || (valid && recognized);
     }
     void resetPins() {
         wchar_t dir[MAX_PATH];
@@ -136,6 +153,19 @@ struct Config : DockVisual {
         pins.push_back(
             {L"ms-settings:", L"设置", wstring(dir) + L"\\ImmersiveControlPanel\\SystemSettings.exe"});
         pins.push_back({bin, L"回收站"});
+    }
+    bool exportTo(const fs::path& destination) const {
+        std::error_code error;
+        if (fs::equivalent(file, destination, error))
+            return false;
+        auto tmp = destination;
+        tmp += L".new";
+        if (!CopyFileW(file.c_str(), tmp.c_str(), TRUE))
+            return false;
+        if (MoveFileExW(tmp.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return true;
+        DeleteFileW(tmp.c_str());
+        return false;
     }
     bool save() const {
         auto tmp = file;

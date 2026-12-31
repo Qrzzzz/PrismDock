@@ -7,7 +7,7 @@ namespace settings {
 const wchar_t* Panel::resetLabel(Page page) {
     static constexpr const wchar_t* labels[] = {L"重置常规设置", L"重置布局参数", L"重置外观参数",
                                                 L"重置应用与文件设置", L"", L"重置实验室设置",
-                                                L"重置交互设置", L"重置快捷键设置"};
+                                                L"重置交互设置", L"重置快捷键设置", L""};
     return labels[page];
 }
 
@@ -19,13 +19,14 @@ void Panel::create(HWND h, int choice) {
     sheetId = 101;
     BufferedPaintInit();
     textTheme = OpenThemeData(h, L"Window");
-    items = {{All, 80, Nav, 14, 100, 168, 42, L"常规"},
-             {All, 81, Nav, 14, 148, 168, 42, L"布局与尺寸"},
-             {All, 82, Nav, 14, 196, 168, 42, L"外观与材质"},
-             {All, 83, Nav, 14, 244, 168, 42, L"应用与文件"},
-             {All, 86, Nav, 14, 292, 168, 42, L"交互与操作"},
-             {All, 87, Nav, 14, 340, 168, 42, L"快捷键"},
-             {All, 85, Nav, 14, 388, 168, 42, L"实验室"},
+    items = {{All, 80, Nav, 14, 91, 168, 42, L"常规"},
+             {All, 81, Nav, 14, 134, 168, 42, L"布局与尺寸"},
+             {All, 82, Nav, 14, 177, 168, 42, L"外观与材质"},
+             {All, 83, Nav, 14, 220, 168, 42, L"应用与文件"},
+             {All, 86, Nav, 14, 263, 168, 42, L"交互与操作"},
+             {All, 87, Nav, 14, 306, 168, 42, L"快捷键"},
+             {All, 85, Nav, 14, 349, 168, 42, L"实验室"},
+             {All, 88, Nav, 14, 392, 168, 42, L"配置与备份"},
              {Keys, 150, Action, 228, 100, 438, 54, L"点击录入快捷键"},
              {Keys, 153, Action, 680, 109, 86, 36, L"清除"},
              {Keys, 154, Label, 228, 158, 538, 26, L""},
@@ -59,12 +60,16 @@ void Panel::create(HWND h, int choice) {
              {Layout, 13, Selector, 540, 81, 226, 34, L"停靠位置"},
              {Layout, 35, Toggle, 228, 137, 538, 36, L"自动适配图标大小"},
 
-             {Appearance, 113, Label, 228, 75, 180, 34, L"设置窗口主题"},
-             {Appearance, 15, Selector, 540, 75, 226, 34, L"设置窗口主题"},
-             {Appearance, 16, Toggle, 228, 130, 538, 36, L"亚克力背景"},
-             {Appearance, 114, Label, 228, 199, 186, 34, L"程序坞主题"},
-             {Appearance, 14, Selector, 540, 199, 226, 34, L"程序坞主题"},
-             {Appearance, 169, Toggle, 228, 427, 538, 38, L"图标映色"},
+             {Appearance, 180, Action, 228, 107, 127, 38, L"液态玻璃"},
+             {Appearance, 181, Action, 365, 107, 127, 38, L"柔和磨砂"},
+             {Appearance, 182, Action, 502, 107, 127, 38, L"极简半透"},
+             {Appearance, 183, Action, 639, 107, 127, 38, L"高对比实色"},
+             {Appearance, 114, Label, 228, 175, 186, 34, L"程序坞主题"},
+             {Appearance, 14, Selector, 540, 175, 226, 34, L"程序坞主题"},
+             {Appearance, 169, Toggle, 228, 437, 538, 38, L"图标映色"},
+             {Appearance, 113, Label, 228, 504, 180, 34, L"设置窗口主题"},
+             {Appearance, 15, Selector, 540, 504, 226, 34, L"设置窗口主题"},
+             {Appearance, 16, Toggle, 228, 552, 538, 36, L"亚克力背景"},
 
              {Apps, 115, Label, 228, 76, 154, 36, L"固定项"},
              {Apps, 45, Action, 402, 76, 112, 36, L"固定网页…"},
@@ -77,6 +82,14 @@ void Panel::create(HWND h, int choice) {
              {Apps, 18, Toggle, 228, 391, 538, 36, L"精简图标右键菜单"},
              {Apps, 58, Toggle, 228, 444, 538, 36, L"拖入回收站前显示提示"},
              {Apps, 36, Toggle, 228, 488, 538, 36, L"隐藏桌面上的回收站"},
+
+             {Backup, 190, Label, 228, 81, 370, 42, L"备份当前配置"},
+             {Backup, 191, Action, 618, 82, 148, 38, L"导出配置…"},
+             {Backup, 192, Label, 228, 149, 370, 42, L"从备份恢复"},
+             {Backup, 193, Action, 618, 150, 148, 38, L"导入配置…"},
+             {Backup, 194, Label, 228, 217, 370, 42, L"配置文件位置"},
+             {Backup, 195, Action, 618, 218, 148, 38, L"打开配置目录"},
+             {Backup, 196, Label, 228, 272, 538, 28, L""},
 
              {About, 117, Label, 228, 150, 390, 36, L"当前版本"},
              {About, 94, Action, 630, 150, 136, 36, L"检查更新"},
@@ -91,8 +104,9 @@ void Panel::create(HWND h, int choice) {
                                      L"不透明度",     L"折射厚度",        L"磨砂半径", L"着色强度",
                                      L"最近使用上限", L"文件与文件夹上限"};
     for (int i = 0; i < 10; i++) {
-        int y = i < 4 ? 200 + 54 * i : i < 8 ? 250 + 44 * (i - 4) : 224 + 48 * (i - 8);
-        int pageId = i < 4 ? Layout : i < 8 ? Appearance : Apps;
+        static constexpr int rows[] = {200, 254, 218, 308, 262, 306, 350, 394, 224, 272};
+        int y = rows[i];
+        int pageId = i == 2 ? Appearance : i < 4 ? Layout : i < 8 ? Appearance : Apps;
         items.push_back({pageId, 120 + i, Label, 228, y, 122, 36, names[i]});
         items.push_back({pageId, 20 + i, Slider, 355, y, 340, 36, names[i]});
         items.push_back({pageId, 60 + i, Number, 700, y + 8, 66, 21, L""});
@@ -177,7 +191,7 @@ void Panel::createSheet(HWND h, int choice, int dialogId, bool editing, bool def
         baseWidth = 640;
         baseHeight = 560;
         sheetTitle = L"管理固定项";
-        sheetSubtitle = L"勾选要固定到程序坞的应用与网页，已勾选项可点击右侧「编辑」修改名称或图标";
+        sheetSubtitle = L"勾选要固定的应用与网页。点击已勾选项右侧的「编辑」可修改项目。";
         emptyText = L"没有匹配的固定项或应用";
         SetWindowTextW(h, sheetTitle.c_str());
         items = {{All, 51, Field, 24, 78, 344, 34, L""},
@@ -201,7 +215,7 @@ void Panel::createSheet(HWND h, int choice, int dialogId, bool editing, bool def
                  {All, IDOK, Action, 464, 408, 92, 36, L"确定"}};
     } else {
         baseWidth = 480;
-        baseHeight = 356;
+        baseHeight = 404;
         sheetTitle = L"编辑项目";
         sheetSubtitle = L"自定义该固定项在程序坞中显示的名称与图标";
         SetWindowTextW(h, sheetTitle.c_str());
@@ -210,9 +224,18 @@ void Panel::createSheet(HWND h, int choice, int dialogId, bool editing, bool def
                  {All, 142, Label, 24, 220, 432, 20, L"图标（可选）"},
                  {All, 41, Field, 24, 244, 342, 34, L""},
                  {All, 42, Action, 374, 244, 82, 34, L"浏览…"},
-                 {All, 43, Action, 24, 304, 96, 36, L"恢复默认"},
-                 {All, IDCANCEL, Action, 264, 304, 90, 36, L"取消"},
-                 {All, IDOK, Action, 364, 304, 92, 36, L"保存"}};
+                 {All, 171, Action, 24, 294, 148, 34, L"展开高级设置"},
+                 {All, 172, Label, 24, 340, 432, 20, L"目标路径"},
+                 {All, 175, Field, 24, 364, 342, 34, L""},
+                 {All, 178, Action, 374, 364, 82, 34, L"浏览…"},
+                 {All, 173, Label, 24, 420, 432, 20, L"启动参数（可选）"},
+                 {All, 176, Field, 24, 444, 432, 34, L""},
+                 {All, 174, Label, 24, 500, 432, 20, L"工作目录（可选）"},
+                 {All, 177, Field, 24, 524, 342, 34, L""},
+                 {All, 179, Action, 374, 524, 82, 34, L"浏览…"},
+                 {All, 43, Action, 24, 352, 148, 36, L"清除名称与图标"},
+                 {All, IDCANCEL, Action, 264, 352, 90, 36, L"取消"},
+                 {All, IDOK, Action, 364, 352, 92, 36, L"保存"}};
     }
     for (auto& it : items) {
         DWORD flags = WS_CHILD | WS_VISIBLE | WS_TABSTOP;
@@ -233,6 +256,8 @@ void Panel::createSheet(HWND h, int choice, int dialogId, bool editing, bool def
         } else {
             flags |= it.id == IDOK ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON;
         }
+        if (!showsSheetItem(it.id))
+            flags &= ~WS_VISIBLE;
         it.handle = CreateWindowExW(0, cls, it.text, flags, 0, 0, 1, 1, h, HMENU(INT_PTR(it.id)),
                                     GetModuleHandleW(nullptr), nullptr);
         SetWindowSubclass(it.handle, controlProc, it.id, DWORD_PTR(this));
@@ -555,15 +580,28 @@ void Panel::setPreview(HICON icon, const wstring& title, const wstring& detail) 
         InvalidateRect(window, &r, FALSE);
     }
 }
+void Panel::showAdvanced(bool expanded) {
+    if (advanced == expanded)
+        return;
+    advanced = expanded;
+    constexpr int height = 232;
+    baseHeight += advanced ? height : -height;
+    for (auto& item : items)
+        if (item.id == 43 || item.id == IDOK || item.id == IDCANCEL)
+            item.y += advanced ? height : -height;
+    SetDlgItemTextW(window, 171, advanced ? L"收起高级设置" : L"展开高级设置");
+    layout();
+    for (const auto& item : items)
+        ShowWindow(item.handle, showsSheetItem(item.id) ? SW_SHOWNA : SW_HIDE);
+    RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
 void Panel::setError(int fieldId, const wstring& message) {
     if (errorField == fieldId && errorText == message)
         return;
     errorField = fieldId;
     errorText = message;
-    if (window && sheet) {
-        auto r = area(24, 148, baseWidth - 48, baseHeight - 210);
-        InvalidateRect(window, &r, FALSE);
-    }
+    if (window && sheet)
+        InvalidateRect(window, nullptr, FALSE);
 }
 void Panel::setEmptyText(const wstring& text) {
     if (emptyText == text)
@@ -631,7 +669,7 @@ void Panel::pollUpdate() {
     }
 }
 void Panel::change(int id) {
-    if (id >= 80 && id <= 87)
+    if (id >= 80 && id < 80 + All)
         switchPage(Page(id - 80));
     else if (id == 94) {
         if ((update && update->running) || updateProgress.phase == UpdateProgress::Running)
@@ -837,7 +875,7 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
         if (sheet) {
             POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             for (const auto& it : items) {
-                if (it.kind != Field)
+                if (it.kind != Field || !showsSheetItem(it.id))
                     continue;
                 auto box = area(it.x, it.y, it.w, it.h);
                 if (PtInRect(&box, pt)) {

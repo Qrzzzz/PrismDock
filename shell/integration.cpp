@@ -8,6 +8,7 @@
 #include <exdisp.h>
 #include <shlguid.h>
 #include <shlwapi.h>
+#include <wincodec.h>
 namespace integration {
 bool ensureBin(vector<Pin>& pins) {
     if (std::any_of(pins.begin(), pins.end(), [](auto& p) { return p.path == bin; }))
@@ -264,6 +265,66 @@ static HICON shellImage(const wstring& path, SIIGBF flags) {
     DeleteObject(bitmap);
     return result;
 }
+static HICON bitmapIcon(const wstring& path) {
+    ComPtr<IWICImagingFactory> imaging;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    UINT width = 0, height = 0;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&imaging))) ||
+        FAILED(imaging->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                  WICDecodeMetadataCacheOnDemand, &decoder)) ||
+        FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&width, &height)) || !width || !height)
+        return nullptr;
+
+    ComPtr<IWICBitmapSource> source = frame;
+    UINT side = std::max(width, height);
+    if (side > 256) {
+        width = std::max(1u, UINT(uint64_t(width) * 256 / side));
+        height = std::max(1u, UINT(uint64_t(height) * 256 / side));
+        side = 256;
+        ComPtr<IWICFormatConverter> premultiplied;
+        ComPtr<IWICBitmapScaler> scaler;
+        if (FAILED(imaging->CreateFormatConverter(&premultiplied)) ||
+            FAILED(premultiplied->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
+                                            WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) ||
+            FAILED(imaging->CreateBitmapScaler(&scaler)) ||
+            FAILED(scaler->Initialize(premultiplied.Get(), width, height, WICBitmapInterpolationModeFant)))
+            return nullptr;
+        source = scaler;
+    }
+    // DrawIconEx and the renderer's WIC upload each premultiply the HICON's straight alpha.
+    ComPtr<IWICFormatConverter> converted;
+    vector<BYTE> pixels(width * height * 4);
+    if (FAILED(imaging->CreateFormatConverter(&converted)) ||
+        FAILED(converted->Initialize(source.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone,
+                                     nullptr, 0, WICBitmapPaletteTypeCustom)) ||
+        FAILED(converted->CopyPixels(nullptr, width * 4, UINT(pixels.size()), pixels.data())))
+        return nullptr;
+    BITMAPINFO info{{sizeof(BITMAPINFOHEADER), LONG(side), -LONG(side), 1, 32, BI_RGB}};
+    void* bits = nullptr;
+    auto color = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!color)
+        return nullptr;
+    auto dest = static_cast<BYTE*>(bits);
+    std::fill_n(dest, side * side * 4, BYTE{});
+    UINT x = (side - width) / 2, y = (side - height) / 2, stride = ((side + 15) / 16) * 2;
+    vector<BYTE> maskBits(stride * side, 0xff);
+    for (UINT row = 0; row < height; ++row) {
+        auto src = pixels.data() + row * width * 4;
+        std::copy_n(src, width * 4, dest + ((y + row) * side + x) * 4);
+        for (UINT col = 0; col < width; ++col)
+            if (src[col * 4 + 3])
+                maskBits[(y + row) * stride + (x + col) / 8] &= BYTE(~(0x80 >> ((x + col) % 8)));
+    }
+    auto mask = CreateBitmap(side, side, 1, 1, maskBits.data());
+    ICONINFO icon{TRUE, 0, 0, mask, color};
+    auto result = mask ? CreateIconIndirect(&icon) : nullptr;
+    if (mask)
+        DeleteObject(mask);
+    DeleteObject(color);
+    return result;
+}
 Icon load(const Pin& p, int binState) {
     auto a = std::make_shared<Asset>();
     a->path = p.path;
@@ -317,7 +378,13 @@ Icon load(const Pin& p, int binState) {
         }
     }
     auto ext = fs::path(path).extension();
-    if (p.path.starts_with(L"steam://rungameid/")) {
+    if (!p.icon.empty())
+        for (auto supported : {L".png", L".jpg", L".jpeg", L".bmp", L".gif", L".tif", L".tiff"})
+            if (!_wcsicmp(ext.c_str(), supported)) {
+                a->image = bitmapIcon(path);
+                break;
+            }
+    if (!a->image && p.path.starts_with(L"steam://rungameid/")) {
         a->image = steamGameIcon(p, path);
         if (!a->image && !_wcsicmp(ext.c_str(), L".jpg"))
             a->image = shellImage(path, SIIGBF_THUMBNAILONLY);

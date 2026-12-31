@@ -70,13 +70,16 @@ struct Catalog {
     struct Work {
         vector<Entry> rows;
         vector<size_t> indices;
+        size_t initialPins = 0;
         std::atomic<bool> done{};
     };
     std::shared_ptr<Work> task;
     void start(HWND h, vector<size_t> indices) {
         task = std::make_shared<Work>();
-        if (indices.empty())
+        if (indices.empty()) {
             task->rows = entries;
+            task->initialPins = entries.size();
+        }
         for (auto i : indices)
             task->rows.push_back(entries[i]);
         task->indices = std::move(indices);
@@ -148,16 +151,16 @@ struct Catalog {
             return;
         auto job = std::move(task);
         if (job->indices.empty()) {
-            for (size_t i = 0; i < entries.size() && i < job->rows.size(); ++i) {
-                job->rows[i].checked = entries[i].checked;
-                job->rows[i].pin = entries[i].pin;
-                job->rows[i].label = entries[i].label;
-            }
-            entries = std::move(job->rows);
+            std::set<integration::PinKey> seen;
+            for (auto& entry : entries)
+                seen.insert(integration::pinKey(entry.pin));
+            for (size_t i = job->initialPins; i < job->rows.size(); ++i)
+                if (seen.insert(integration::pinKey(job->rows[i].pin)).second)
+                    entries.push_back(std::move(job->rows[i]));
             filter(h);
         } else {
             for (size_t i = 0; i < job->indices.size(); i++)
-                if (job->indices[i] < entries.size())
+                if (job->indices[i] < entries.size() && entries[job->indices[i]].pin == job->rows[i].pin)
                     entries[job->indices[i]].icon = std::move(job->rows[i].icon);
             InvalidateRect(list, nullptr, FALSE);
         }
@@ -189,6 +192,8 @@ struct Catalog {
         if (listIndex < 0 || listIndex >= int(SendMessageW(list, LB_GETCOUNT, 0, 0)))
             return;
         auto& e = row(listIndex);
+        auto oldKey = integration::pinKey(e.pin);
+        auto newKey = integration::pinKey(updated);
         e.pin = std::move(updated);
         e.label = e.pin.name.empty() ? integration::title(e.pin) : e.pin.name;
         if (auto pos = e.label.find(L'\n'); pos != wstring::npos)
@@ -196,6 +201,19 @@ struct Catalog {
         if (e.label.empty())
             e.label = displayLabel(e.pin);
         e.icon.reset();
+        if (oldKey != newKey) {
+            auto duplicate = std::find_if(entries.begin(), entries.end(), [&](auto& other) {
+                return &other != &e && !other.checked && integration::pinKey(other.pin) == newKey;
+            });
+            if (duplicate != entries.end()) {
+                if (task && !task->indices.empty())
+                    task.reset();
+                entries.erase(duplicate);
+            }
+            filter(h);
+            visible(h);
+            return;
+        }
         RECT r{};
         if (SendMessageW(list, LB_GETITEMRECT, listIndex, LPARAM(&r)) != LB_ERR)
             InvalidateRect(list, &r, FALSE);

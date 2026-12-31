@@ -2,6 +2,7 @@
 #include "dock/status.h"
 #include "settings/dialogs.h"
 #include <cstdio>
+#include <wincodec.h>
 using namespace integration;
 static int count = 0;
 static void CALLBACK chooseApp(HWND, UINT, UINT_PTR id, DWORD) {
@@ -55,6 +56,37 @@ static bool shortcuts() {
            pinKey(p) == pinKey({L"https://example.org/中文?ID=Ab#X"}) &&
            pinKey(p) != pinKey({L"https://example.org/中文?ID=ab#X"}) && load(p)->image;
 }
+static bool pngIcon() {
+    // A 2×1 PNG with one semi-transparent red pixel and one transparent pixel.
+    static constexpr BYTE png[] = {
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0xf4, 0x22, 0x7f, 0x8a, 0x00, 0x00, 0x00,
+        0x0f, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xd0,
+        0xc0, 0x00, 0x04, 0x00, 0x0a, 0x81, 0x01, 0x80, 0x0d, 0x80, 0xfe, 0xe7,
+        0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+    auto path = fs::temp_directory_path() /
+                (L"PrismIcon-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                 std::to_wstring(GetTickCount64()) + L".png");
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(png), sizeof png);
+    auto icon = load({L"https://example.org", L"", path.wstring()});
+    fs::remove(path);
+    ComPtr<IWICImagingFactory> imaging;
+    ComPtr<IWICBitmap> bitmap;
+    ComPtr<IWICFormatConverter> converted;
+    check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&imaging)));
+    check(imaging->CreateBitmapFromHICON(icon->image, &bitmap));
+    check(imaging->CreateFormatConverter(&converted));
+    check(converted->Initialize(bitmap.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
+                                nullptr, 0, WICBitmapPaletteTypeCustom));
+    UINT w = 0, h = 0;
+    check(converted->GetSize(&w, &h));
+    if (w != 2 || h != 2)
+        return false;
+    std::array<BYTE, 16> pixels{};
+    check(converted->CopyPixels(nullptr, 8, UINT(pixels.size()), pixels.data()));
+    return pixels == std::array<BYTE, 16>{0, 0, 128, 128};
+}
 static int run() {
     if (status::unread(L"(12) 收件箱") != 12 || status::unread(L"[99+] 消息") != 100 ||
         status::unread(L"[2026] 项目") || status::progress(L"正在下载 48%") != 48 ||
@@ -64,6 +96,9 @@ static int run() {
     if (!shortcuts())
         return 6;
     puts("PASS nested Shell and UTF-8 web shortcuts survive source removal");
+    if (!pngIcon())
+        return 9;
+    puts("PASS custom PNG preserves alpha in the renderer's WIC icon upload");
     Config cfg;
     settings::Dialog d{cfg};
     auto timer = SetTimer(nullptr, 0, 700, chooseApp);

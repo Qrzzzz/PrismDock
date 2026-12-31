@@ -123,7 +123,7 @@ void Panel::drawListRow(DRAWITEMSTRUCT& d, HICON icon, const wstring& title, con
 void Panel::draw(Paint& p) {
     auto dc = p.dc;
     static const wchar_t* headings[] = {L"常规",       L"布局与尺寸", L"外观与材质", L"应用与文件",
-                                        L"关于与更新", L"实验室",     L"交互与操作", L"快捷键"};
+                                        L"关于与更新", L"实验室",     L"交互与操作", L"快捷键", L"配置与备份"};
     auto& c = colors;
     if (sheet) {
         p.fill(p.clip, c.paper);
@@ -151,6 +151,8 @@ void Panel::draw(Paint& p) {
         }
         auto danger = c.dark ? RGB(255, 138, 128) : RGB(196, 43, 28);
         for (const auto& it : items) {
+            if (!showsSheetItem(it.id))
+                continue;
             if (it.kind == Field) {
                 auto box = area(it.x, it.y, it.w, it.h);
                 bool focused = GetFocus() == it.handle;
@@ -215,8 +217,13 @@ void Panel::drawPage(Paint& p) {
     } else if (page == Layout) {
         divider(186);
     } else if (page == Appearance) {
-        divider(180);
-        divider(242);
+        p.text(content(228, 71, 218, 28), L"材质预设", strong, c.text);
+        p.text(content(456, 71, 310, 28), L"即时预览，可继续微调", small, c.muted, DT_RIGHT);
+        divider(160);
+        divider(489);
+    } else if (page == Backup) {
+        divider(134);
+        divider(202);
     } else if (page == Apps) {
         divider(211);
         divider(378);
@@ -447,6 +454,12 @@ void Panel::drawItem(Paint& p, Item& it) {
                 detail = L"拖动滑块，在屏幕边缘预览范围";
             if (id == 116)
                 detail = L"只影响最近使用，不影响固定项";
+            if (id == 190)
+                detail = L"导出上次保存的 PrismDock.ini";
+            if (id == 192)
+                detail = L"导入后覆盖当前配置并立即应用";
+            if (id == 194)
+                detail = L"在资源管理器中选中 PrismDock.ini";
             if (id == 110) {
                 auto mode = SendDlgItemMessageW(window, 10, CB_GETCURSEL, 0, 0);
                 detail = mode == 0   ? L"应用获得焦点时隐藏"
@@ -462,7 +475,7 @@ void Panel::drawItem(Paint& p, Item& it) {
             p.text(r, detail, small, c.muted);
             break;
         }
-        bool mutedLabel = id == 154 || (sheet && id == 53);
+        bool mutedLabel = id == 154 || id == 196 || (sheet && id == 53);
         p.text(r, caption, mutedLabel ? small : body, mutedLabel ? c.muted : ink);
         break;
     }
@@ -481,7 +494,7 @@ void Panel::drawItem(Paint& p, Item& it) {
         break;
     case Nav: {
         static constexpr const wchar_t* glyphs[] = {L"\uE154", L"\uE12C", L"\uE1DD", L"\uE0CF",
-                                                    L"\uE0F9", L"\uE0D5", L"\uE28E", L"\uE284"};
+                                                    L"\uE0F9", L"\uE0D5", L"\uE28E", L"\uE284", L"\uE0CF"};
         float mark = it.mark;
         float wash = (down ? .13f : .075f) * hover;
         auto face = mix(mix(c.rail, c.text, wash), c.accent, mark * (c.dark ? .21f : .11f));
