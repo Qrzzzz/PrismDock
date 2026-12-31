@@ -249,6 +249,21 @@ wstring title(const Pin& p, bool menu) {
     auto name = path.stem().wstring();
     return name.empty() ? p.path : name;
 }
+static HICON shellImage(const wstring& path, SIIGBF flags) {
+    ComPtr<IShellItemImageFactory> factory;
+    HBITMAP bitmap{};
+    if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&factory))) ||
+        FAILED(factory->GetImage({256, 256}, flags, &bitmap)))
+        return nullptr;
+    BITMAP info{};
+    GetObjectW(bitmap, sizeof info, &info);
+    auto mask = CreateBitmap(info.bmWidth, info.bmHeight, 1, 1, nullptr);
+    ICONINFO icon{TRUE, 0, 0, mask, bitmap};
+    auto result = CreateIconIndirect(&icon);
+    DeleteObject(mask);
+    DeleteObject(bitmap);
+    return result;
+}
 Icon load(const Pin& p, int binState) {
     auto a = std::make_shared<Asset>();
     a->path = p.path;
@@ -285,7 +300,7 @@ Icon load(const Pin& p, int binState) {
         wchar_t dll[MAX_PATH];
         GetSystemDirectoryW(dll, MAX_PATH);
         wstring path = wstring(dll) + L"\\shell32.dll";
-        SHDefExtractIconW(path.c_str(), binState ? 32 : 31, 0, &a->image, nullptr, MAKELONG(96, 32));
+        SHDefExtractIconW(path.c_str(), binState ? 32 : 31, 0, &a->image, nullptr, MAKELONG(256, 32));
     }
     bool web = isWeb(p.path);
     auto path = p.icon.empty() ? (web ? wstring{} : fileTarget(p.path)) : p.icon;
@@ -302,13 +317,16 @@ Icon load(const Pin& p, int binState) {
         }
     }
     auto ext = fs::path(path).extension();
-    if (p.path.starts_with(L"steam://") && ext == L".jpg")
-        a->image = steamIcon(path);
+    if (p.path.starts_with(L"steam://rungameid/")) {
+        a->image = steamGameIcon(p, path);
+        if (!a->image && !_wcsicmp(ext.c_str(), L".jpg"))
+            a->image = shellImage(path, SIIGBF_THUMBNAILONLY);
+    }
     // Prefer the embedded, high-resolution application icon without opening Shell image lists.
     if (!a->image && (!_wcsicmp(ext.c_str(), L".exe") || !_wcsicmp(ext.c_str(), L".dll")))
-        SHDefExtractIconW(path.c_str(), index, 0, &a->image, nullptr, MAKELONG(96, 32));
+        SHDefExtractIconW(path.c_str(), index, 0, &a->image, nullptr, MAKELONG(256, 32));
     if (!a->image && !_wcsicmp(ext.c_str(), L".ico"))
-        a->image = (HICON)LoadImageW(nullptr, path.c_str(), IMAGE_ICON, 96, 96, LR_LOADFROMFILE);
+        a->image = (HICON)LoadImageW(nullptr, path.c_str(), IMAGE_ICON, 256, 256, LR_LOADFROMFILE);
     if (!a->image && web) {
         // Use the registered Internet Shortcut icon without resolving a URL or fetching a favicon.
         SHFILEINFOW info{};
@@ -316,6 +334,8 @@ Icon load(const Pin& p, int binState) {
                            SHGFI_USEFILEATTRIBUTES | SHGFI_ICON | SHGFI_LARGEICON))
             a->image = info.hIcon;
     }
+    if (!a->image && (path.starts_with(apps) || !_wcsicmp(ext.c_str(), L".lnk")))
+        a->image = shellImage(path, SIIGBF_ICONONLY);
     if (!a->image && !web) {
         PIDLIST_ABSOLUTE pidl = nullptr;
         SHParseDisplayName(path.c_str(), nullptr, &pidl, 0, nullptr);
@@ -420,7 +440,8 @@ void Loader::start(HWND h) {
                 IconBatch batch;
                 for (auto& pin : pins) {
                     auto it = std::find_if(sources.begin(), sources.end(), [&](auto& old) {
-                        return old.path == pin.path && old.icon == pin.icon;
+                        return old.path == pin.path && old.icon == pin.icon &&
+                               old.directory == pin.directory;
                     });
                     Icon icon;
                     if (it != sources.end())

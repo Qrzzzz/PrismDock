@@ -6,13 +6,14 @@ static constexpr int badgeHeight = 40;
 static int badgeWidth(int number) {
     return number > 99 ? 72 : number > 9 ? 54 : badgeHeight;
 }
-integration::Icon status::badge(int number, bool key) {
+integration::Icon status::badge(int number, Mark mark) {
     // Cache small antialiased glyphs for both the Direct3D and GDI surfaces.
-    static integration::Icon cache[110];
-    auto& icon = cache[key ? 100 + number : number];
+    static integration::Icon counts[101], digits[4][9];
+    bool key = mark != Mark::Unread;
+    auto& icon = key ? digits[int(mark) - 1][number - 1] : counts[number];
     if (icon)
         return icon;
-    const int d = badgeWidth(number);
+    const int d = key ? 32 : badgeWidth(number);
     BITMAPINFO info{{sizeof(BITMAPINFOHEADER), d, -d, 1, 32, BI_RGB}};
     RGBQUAD* bits = nullptr;
     auto dc = CreateCompatibleDC(nullptr);
@@ -23,21 +24,28 @@ integration::Icon status::badge(int number, bool key) {
     }
     auto old = SelectObject(dc, bitmap);
     RECT bounds{0, -1, d, d - 1};
-    auto font = CreateFontW(-28, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY,
-                            0, L"Segoe UI");
+    auto font = CreateFontW(key ? -26 : -28, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                            ANTIALIASED_QUALITY, 0, L"Segoe UI");
     auto previous = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(255, 255, 255));
     auto text = number > 99 ? L"99+" : std::to_wstring(number);
     DrawTextW(dc, text.c_str(), -1, &bounds, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     GdiFlush();
-    COLORREF color = key ? RGB(0, 122, 255) : RGB(255, 59, 48);
+    constexpr COLORREF colors[]{RGB(255, 59, 48), RGB(55, 62, 73), RGB(221, 227, 235),
+                                RGB(0, 101, 210), RGB(106, 194, 255)};
+    auto color = colors[int(mark)];
     for (int i = 0; i < d * d; ++i) {
         float x = i % d + .5f - d / 2, y = i / d + .5f - d / 2;
+        float light = bits[i].rgbRed / 255.f;
+        if (key) {
+            auto ink = [&](BYTE v) { return BYTE(v * light); };
+            bits[i] = {ink(GetBValue(color)), ink(GetGValue(color)), ink(GetRValue(color)), ink(255)};
+            continue;
+        }
         x = std::max(0.f, std::abs(x) - (d - badgeHeight) * .5f);
         float dist = std::sqrt(x * x + y * y);
         float alpha = std::clamp((badgeHeight * .5f - dist) * .65f, 0.f, 1.f);
-        float light = bits[i].rgbRed / 255.f;
         auto blend = [&](BYTE channel) { return BYTE((channel + (255 - channel) * light) * alpha); };
         bits[i] = {blend(GetBValue(color)), blend(GetGValue(color)), blend(GetRValue(color)),
                    BYTE(alpha * 255)};
@@ -280,6 +288,9 @@ void Dock::navigate(UINT key) {
     int n = int(tiles.size());
     if (!n || key == VK_ESCAPE || key == VK_RETURN) {
         model.keyboard = nullptr;
+        model.repeatDelay = 0;
+        KillTimer(model.hub, 13);
+        KillTimer(model.hub, 14);
         int selected = std::exchange(over, -1);
         inside = false;
         schedule();
@@ -486,6 +497,10 @@ void Dock::tick(double now) {
     // independent of the spring that handles changes to the slot order.
     float full = extent.value + space + magnification;
     float offset = (l.span - length - space) * .5f + l.pad, shift = -magnification * .5f;
+    bool numbered = model.keyboard == h && c.digits;
+    moving |= numbers.step(numbered ? 1.f : 0.f, dt, anim, 40);
+    // Make room for a single baseline of digits in the running-indicator gutter.
+    float lift = l.inward * l.pad * .5f * numbers.value;
     float cross = l.cross;
     float ghost = 0;
     dividerPos = 0;
@@ -533,24 +548,44 @@ void Dock::tick(double now) {
             moving = true;
         }
         float b = cross + l.inward * ((size - l.icon) * .5f + bounce - (1 - t.entry.value) * l.icon * .18f);
-        b += t.dragCross * t.lift.value;
+        b += t.dragCross * t.lift.value + lift;
         float factor = std::clamp(t.entry.value, 0.f, 1.f) * shown;
         auto state = i < int(model.running.size()) ? model.running[i] : Model::Running{};
         sprites.push_back({t.icon && i != l.more ? t.icon->image : nullptr, l.vertical ? b : pos,
                            l.vertical ? pos : b, size * (.68f + .32f * t.entry.value), state.count, factor,
                            t.icon, state.front, i == l.more, state.progress});
+        if (c.reflections && t.zoom.value > .01f) {
+            float zoom = std::min(t.zoom.value / .48f, 1.f);
+            float distance = std::abs(t.dragCross * t.lift.value) / l.icon;
+            sprites.back().reflection = zoom * zoom * std::clamp(1.25f - distance, 0.f, 1.f);
+        }
     }
     for (int i = 0; i < n; ++i) {
         if (i == l.more)
             continue;
-        bool key = model.keyboard == h && c.digits && i < 9 && i < int(c.pins.size());
+        bool key = numbers.value > .01f && i < 9 && i < int(c.pins.size());
         int number = key ? i + 1 : (i < int(model.running.size()) ? model.running[i].unread : 0);
         if (!number || i == lifted)
             continue;
-        auto icon = status::badge(number, key);
+        auto mark = status::Mark::Unread;
+        if (key) {
+            bool selected = over == i && numbered;
+            mark = selected ? (model.dark ? status::Mark::SelectedDark : status::Mark::SelectedLight)
+                            : (model.dark ? status::Mark::Dark : status::Mark::Light);
+        }
+        auto icon = status::badge(number, mark);
         if (!icon)
             continue;
         auto& s = sprites[i];
+        if (key) {
+            s.running = 0;
+            float side = std::round(l.pad * 4 / 3);
+            float baseline = l.cross - l.inward * (l.icon * .5f + l.pad / 6);
+            float x = l.vertical ? baseline : s.x, y = l.vertical ? s.y : baseline;
+            sprites.push_back({icon->image, std::round(x), std::round(y), side, 0,
+                               s.opacity * numbers.value, icon});
+            continue;
+        }
         float height = std::max(s.size * .35f, 15 * l.dpi);
         float side = height * badgeWidth(number) / badgeHeight;
         sprites.push_back({icon->image, s.x + s.size * .56f - side * .5f, s.y - s.size * .56f + height * .5f,
@@ -863,11 +898,23 @@ void Dock::input(UINT m, WPARAM keys, LPARAM lp) {
             tracking = false;
             return;
         }
-        POINT cursor{};
-        if (m == WM_MOUSEMOVE && GetCursorPos(&cursor) && cursor.x == keyboardCursor.x &&
-            cursor.y == keyboardCursor.y)
+        if (m == WM_MOUSEMOVE && held < 0) {
+            // Moving the surface under a stationary pointer also generates WM_MOUSEMOVE.
+            POINT cursor{};
+            if (!GetCursorPos(&cursor) ||
+                (abs(cursor.x - keyboardCursor.x) < 3 * l.dpi &&
+                 abs(cursor.y - keyboardCursor.y) < 3 * l.dpi))
+                return;
+            keyboardCursor = cursor;
+        }
+        if (m == WM_LBUTTONUP && held < 0)
             return;
-        navigate(VK_ESCAPE);
+        model.repeatDelay = 0;
+        KillTimer(model.hub, 14);
+        if (m == WM_RBUTTONUP)
+            navigate(VK_ESCAPE);
+        else
+            SetTimer(model.hub, 13, 15000, nullptr);
     }
     if (m != WM_MOUSEMOVE && label)
         ShowWindow(label, SW_HIDE);
@@ -897,11 +944,14 @@ void Dock::input(UINT m, WPARAM keys, LPARAM lp) {
         held = over;
         down = p;
         drag = false;
-        SetCapture(h);
+        if (held >= 0)
+            SetCapture(h);
     }
     if (m == WM_LBUTTONUP && held >= 0) {
         int from = std::exchange(held, -1);
         bool moved = std::exchange(drag, false);
+        if (model.keyboard == h)
+            navigate(VK_ESCAPE);
         ReleaseCapture();
         // A quick drop can arrive before the first drag frame.
         if (moved && !c.pinLock && from < int(tiles.size()))

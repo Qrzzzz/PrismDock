@@ -1,3 +1,7 @@
+struct Reflection {
+    float3 first; float center;
+    float3 second; float inverseRadius;
+};
 cbuffer Params : register(b0) {
     float2 size, center;
     float2 halfSize;
@@ -5,7 +9,8 @@ cbuffer Params : register(b0) {
     float2 pointer;
     float thickness, frost;
     float dark, tint, live, scale;
-    float separator, vertical; float2 pad;
+    float separator, vertical, inward, pad;
+    Reflection reflections[3];
 };
 Texture2D scene : register(t0);
 SamplerState linearClamp : register(s0);
@@ -62,7 +67,7 @@ float4 ps(float4 pos : SV_POSITION) : SV_TARGET {
         }
         c = lerp(c, base, tint);
     }
-    // Keep the rim neutral. The long facets reflect a broad light source,
+    // The long facets reflect a broad light source,
     // while the key light follows the curvature around the upper left corner.
     float z = max(0., -d);
     float facet = smoothstep(.06, .98, abs(vertical > .5 ? n.x : n.y));
@@ -77,6 +82,21 @@ float4 ps(float4 pos : SV_POSITION) : SV_TARGET {
     float glint = rim * (.055 + .40 * facet + .27 * key * key + .32 * sparkle);
     c *= 1 - (.065 + .17 * (1 - facet) + .035 * (1 - upper)) * inner;
     c += .014 * (1 - p.y / halfSize.y) + inner * (.07 * facet + .08 * key + .12 * sparkle);
+    // Local color sits under the neutral specular highlight, never outside the glass.
+    [branch] if (reflections[0].inverseRadius > 0 && edge > .08) {
+        float axis = vertical > .5 ? pos.y : pos.x;
+        float facing = (vertical > .5 ? n.x : n.y) * inward;
+        float3 reflected = 0;
+        [unroll] for (int i = 0; i < 3; ++i) {
+            Reflection r = reflections[i];
+            float t = (axis - r.center) * r.inverseRadius;
+            float falloff = saturate(1 - t * t);
+            reflected += lerp(r.first, r.second, smoothstep(-.48, .48, t)) * falloff * falloff;
+        }
+        float peak = max(reflected.r, max(reflected.g, reflected.b));
+        float strength = (.23 * inner + .10 * edge) * (.76 + .24 * facing);
+        c += (reflected - c * peak) * strength * lerp(.86, 1., dark);
+    }
     c = lerp(c, 1., saturate(glint));
     if(separator>0){
         float2 localAxis=vertical>.5?pos.yx:pos.xy;
@@ -116,5 +136,5 @@ float4 iconPS(Vertex v) : SV_TARGET {
         float coverage = saturate(.5 + r - length(q));
         return float4(ink.rgb,1) * (coverage * ink.a);
     }
-    return scene.SampleLevel(linearClamp, v.uv, 0) * opacity;
+    return scene.Sample(linearClamp, v.uv) * opacity;
 }

@@ -17,7 +17,7 @@ struct Config {
     bool trashHint = true, genie = false, compactMenu = true, shiftLaunch = true, overflow = false;
     int shortcut = 0, previewDelay = 360, edgeDelay = 0;
     bool wheel = true, dragSwitch = true, pinLock = false, digits = true;
-    bool badges = false, progress = false;
+    bool badges = false, progress = false, reflections = true;
     int recent = 0, recentFiles = 8;
     wstring monitor;
     vector<Pin> pins;
@@ -63,6 +63,7 @@ struct Config {
         bend = n(L"bend", 18, 0, 42);
         blur = n(L"blur", 4, 0, 24);
         tint = n(L"tint", 22, 0, 95);
+        reflections = n(L"iconReflections", 1, 0, 1);
         theme = n(L"theme", 0, 0, 2);
         appearance = n(L"appearance", 6, 0, 6);
         edge = n(L"edge", 1, 0, 1);
@@ -147,6 +148,7 @@ struct Config {
         num(L"bend", bend);
         num(L"blur", blur);
         num(L"tint", tint);
+        num(L"iconReflections", reflections);
         num(L"theme", theme);
         if (appearance >= 0)
             num(L"appearance", appearance);

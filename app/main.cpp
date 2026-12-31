@@ -119,7 +119,7 @@ class App {
     static constexpr UINT SNIP = WM_APP + 12, NAVIGATE = WM_APP + 15;
     bool overlaySeen = false;
     bool claimed[256]{};
-    UINT repeatDelay = 0;
+    bool summonPending = false;
     HWND priorForeground{};
     // This hook runs on the controller thread. Leave window work to the message loop.
     static LRESULT CALLBACK keyboardEvent(int code, WPARAM w, LPARAM l) {
@@ -134,11 +134,11 @@ class App {
         // The primary key and the modifiers can be released in either order.
         if (!down && (claimed[key] || key == VK_LWIN || key == VK_RWIN ||
                       (key >= VK_LSHIFT && key <= VK_RMENU)))
-            repeatDelay = 0;
+            model.repeatDelay = 0;
         if (claimed[key]) {
             if (!down)
                 claimed[key] = false;
-            else if (!repeatDelay && model.keyboard && key >= VK_LEFT && key <= VK_DOWN)
+            else if (!model.repeatDelay && model.keyboard && key >= VK_LEFT && key <= VK_DOWN)
                 PostMessageW(h, NAVIGATE, key, 0);
             return true;
         }
@@ -155,22 +155,31 @@ class App {
         auto win = [&] { return pressed(VK_LWIN) || pressed(VK_RWIN); };
         if (key == VK_SNAPSHOT || (key == 'S' && pressed(VK_SHIFT) && win()))
             PostMessageW(h, SNIP, 0, 0);
-        if (!c.shortcut || model.modal || model.snipping || removing >= 0 || GetCapture())
+        if (!c.shortcut || model.modal || model.snipping || removing >= 0)
             return false;
-        UINT binding = hotkey::chord(c.shortcut);
-        bool summon = key == (binding & 255) && hotkey::modifiers() == (binding >> 8);
-        bool digit = model.keyboard && c.digits && key >= '1' && key <= '9' && !hotkey::modifiers();
-        bool navigation = model.keyboard && (digit || (key >= VK_LEFT && key <= VK_DOWN) ||
-                                             key == VK_RETURN || key == VK_ESCAPE);
-        if (summon || navigation) {
-            claimed[key] = PostMessageW(h, NAVIGATE, summon ? 0 : key, 0) != 0;
-            repeatDelay = summon && claimed[key] ? 450 : 0;
+        UINT binding = hotkey::chord(c.shortcut), mods = hotkey::modifiers();
+        bool summon = key == (binding & 255) && mods == (binding >> 8);
+        // The hook can receive the next key before the queued summon reaches the controller.
+        bool active = model.keyboard || summonPending;
+        bool digit = c.digits && key >= '1' && key <= '9' &&
+                     (!mods || ((summonPending || model.repeatDelay) && !(mods & ~(binding >> 8))));
+        bool navigation = active && (digit || (key >= VK_LEFT && key <= VK_DOWN) ||
+                                     key == VK_RETURN || key == VK_ESCAPE);
+        if (auto capture = GetCapture()) {
+            // The pressed tile owns this gesture. Never pass a competing selection to the foreground app.
+            claimed[key] = capture == model.keyboard && (navigation || summon);
             return claimed[key];
         }
-        if (model.keyboard) {
-            if (!(key >= VK_LSHIFT && key <= VK_RMENU) && key != VK_LWIN && key != VK_RWIN)
-                PostMessageW(h, NAVIGATE, VK_ESCAPE, 0);
+        if (summon || navigation) {
+            bool start = summon && !active;
+            claimed[key] = PostMessageW(h, NAVIGATE, start ? 0 : summon ? VK_RIGHT : key, summon) != 0;
+            if (start)
+                summonPending = claimed[key];
+            model.repeatDelay = summon && claimed[key] ? 450 : 0;
+            return claimed[key];
         }
+        if (active && !hotkey::modifier(key))
+            PostMessageW(h, NAVIGATE, VK_ESCAPE, 0);
         return false;
     }
     void monitorKeyboard(bool enabled) {
@@ -314,7 +323,8 @@ class App {
         if (waitingIcons)
             SetTimer(h, 11, 400, nullptr);
         model.keyboard = nullptr;
-        repeatDelay = 0;
+        summonPending = false;
+        model.repeatDelay = 0;
         docks.clear();
         model.items = c.pins;
         model.running.clear();
@@ -688,17 +698,19 @@ class App {
             if (pin.path == bin)
                 row(Empty, L"清空回收站…", loader.binState == 1 ? 0 : MF_GRAYED);
             else if (!choices.empty()) {
-                row(NewInstance, L"新建窗口");
-                row(Minimize, L"最小化所有窗口");
-                row(Restore, L"还原所有窗口");
-                row(Close, L"关闭所有窗口");
+                auto windows = CreatePopupMenu();
+                row(NewInstance, L"新建窗口", 0, windows);
+                row(Minimize, L"最小化所有窗口", 0, windows);
+                row(Restore, L"还原所有窗口", 0, windows);
+                row(Close, L"关闭所有窗口", 0, windows);
+                row(UINT_PTR(windows), L"窗口操作", MF_POPUP);
             }
         }
         if (icon && c.compactMenu) {
             sep();
             const auto& pin = model.items[index];
-            auto target = jumps.append(root, loader.jumpAppId(pin, model.iconFor(index), choices));
-            native.append(target, pin);
+            jumps.append(root, loader.jumpAppId(pin, model.iconFor(index), choices));
+            native.append(root, pin);
             auto dockMenu = CreatePopupMenu();
             row(UINT_PTR(dockMenu), L"PrismDock", MF_POPUP);
             m = dockMenu;
@@ -768,9 +780,18 @@ class App {
             }
             return 0;
         case NAVIGATE:
+            if (!w && !std::exchange(summonPending, false))
+                return 0;
+            if (model.keyboard) {
+                // Posted navigation can overtake a physical click still in the input queue.
+                MSG click{};
+                if (GetCapture() == model.keyboard ||
+                    PeekMessageW(&click, model.keyboard, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
+                    return 0;
+            }
             navigate(UINT(w));
-            if (!w && model.keyboard && repeatDelay)
-                SetTimer(h, 14, repeatDelay, nullptr);
+            if (l && model.keyboard && model.repeatDelay)
+                SetTimer(h, 14, model.repeatDelay, nullptr);
             return 0;
         case SNIP:
             beginSnip();
@@ -882,10 +903,10 @@ class App {
             }
             if (w == 15)
                 dismissUndo();
-            if (w == 14 && repeatDelay && model.keyboard && !locked && !model.modal && !model.snipping &&
+            if (w == 14 && model.repeatDelay && model.keyboard && !locked && !model.modal && !model.snipping &&
                 !GetCapture() && GetForegroundWindow() == priorForeground) {
-                repeatDelay = std::max(110u, repeatDelay * 3 / 4);
-                SetTimer(h, 14, repeatDelay, nullptr);
+                model.repeatDelay = std::max(110u, model.repeatDelay * 3 / 4);
+                SetTimer(h, 14, model.repeatDelay, nullptr);
                 navigate(VK_RIGHT);
             }
             if (w == 13 && model.keyboard)

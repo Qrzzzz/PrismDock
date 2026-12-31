@@ -48,5 +48,6 @@ inline int progress(std::wstring_view title) {
         value = value * 10 + (title[start++] - '0');
     return value < 100 ? value : -1;
 }
-integration::Icon badge(int number, bool key);
+enum class Mark { Unread, Light, Dark, SelectedLight, SelectedDark };
+integration::Icon badge(int number, Mark mark);
 } // namespace status

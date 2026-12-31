@@ -22,6 +22,7 @@ struct Model {
     vector<integration::Window> lastTasks;
     Preview preview;
     HWND hub{}, lastQQ{}, lastWeixin{}, keyboard{};
+    UINT repeatDelay = 0;
     bool modal = false, dark = false, systemMotion = true;
     bool animate() const { return config.motion && systemMotion; }
     std::function<void(wstring)> requestDrag;
@@ -112,7 +113,7 @@ class Dock {
     std::unique_ptr<Glass> glass;
     vector<Tile> tiles;
     vector<Sprite> sprites;
-    Motion reveal, extent, separator;
+    Motion reveal, extent, separator, numbers;
     float dividerPos = 0;
     bool wanted = false, desktop = false, inside = false, edge = false, tracking = false, drag = false,
          refresh = false;

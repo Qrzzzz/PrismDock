@@ -229,19 +229,13 @@ class List {
     }
 
   public:
-    HMENU append(HMENU root, wstring id) {
+    void append(HMENU root, wstring id) {
         if (id.empty())
-            return root;
+            return;
         appId = std::move(id);
-        auto popup = CreatePopupMenu();
-        load(popup);
-        if (entries.empty()) {
-            DestroyMenu(popup);
-            return root;
-        }
-        AppendMenuW(root, MF_POPUP, UINT_PTR(popup), L"跳转列表");
-        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
-        return popup;
+        load(root);
+        if (!entries.empty())
+            AppendMenuW(root, MF_SEPARATOR, 0, nullptr);
     }
     bool invoke(HWND owner, UINT id) {
         if (id < first || id - first >= entries.size())

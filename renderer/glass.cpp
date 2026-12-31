@@ -84,7 +84,7 @@ void Glass::prepare(HMONITOR monitor, RECT rect) {
     D3D11_SAMPLER_DESC sd{};
     sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sd.MaxLOD = 1;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
     check(dev->CreateSamplerState(&sd, &sampler));
     b.ByteWidth=32;
     check(dev->CreateBuffer(&b,nullptr,&spriteConstants));
@@ -309,11 +309,42 @@ void Glass::worker(ComPtr<IDXGIOutputDuplication> dup, ComPtr<ID3D11DeviceContex
             PostMessageW(window, LOST, WPARAM(hr), hr == DXGI_ERROR_ACCESS_LOST ? CaptureLost : DeviceLost);
     }
 }
-ID3D11ShaderResourceView* Glass::bitmap(const Sprite& sprite) {
+// Sample the premultiplied icon once at upload. Saturated pixels carry more weight
+// than white margins, while monochrome artwork contributes only a faint glint.
+static std::array<IconColor, 4> iconColors(const BYTE* pixels, UINT w, UINT h) {
+    std::array<IconColor, 4> colors{};
+    float weights[4]{};
+    UINT dx = std::max(1u, w / 24), dy = std::max(1u, h / 24);
+    for (UINT y = dy / 2; y < h; y += dy)
+        for (UINT x = dx / 2; x < w; x += dx) {
+            auto p = pixels + 4 * (y * w + x);
+            if (p[3] < 96)
+                continue;
+            auto [lo, hi] = std::minmax({p[0], p[1], p[2]});
+            float weight = (hi - lo) + .08f * p[3];
+            for (int side : {int(x >= w / 2), 2 + int(y >= h / 2)}) {
+                for (int i = 0; i < 3; ++i)
+                    colors[side][i] += p[2 - i] * weight;
+                weights[side] += p[3] * weight;
+            }
+        }
+    for (int i = 0; i < 4; ++i) {
+        auto& rgb = colors[i];
+        if (!weights[i])
+            continue;
+        auto [lo, hi] = std::minmax({rgb[0], rgb[1], rgb[2]});
+        float chroma = (hi - lo) / weights[i];
+        float gain = std::min(1.f, .10f + 2.5f * chroma);
+        for (auto& channel : rgb)
+            channel = gain * (.22f + .78f * (channel - lo) / std::max(hi - lo, 1.f));
+    }
+    return colors;
+}
+Glass::Bitmap* Glass::bitmap(const Sprite& sprite) {
     HICON icon = sprite.icon;
     for (auto& item : cache)
         if (item.icon == icon)
-            return item.view.Get();
+            return &item;
     ComPtr<IWICBitmap> b;
     ComPtr<IWICFormatConverter> c;
     if (!imaging && FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
@@ -330,9 +361,21 @@ ID3D11ShaderResourceView* Glass::bitmap(const Sprite& sprite) {
     d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.Usage=D3D11_USAGE_IMMUTABLE;
     ComPtr<ID3D11Texture2D> tex;ComPtr<ID3D11ShaderResourceView> view;
     D3D11_SUBRESOURCE_DATA data{buf.data(),d.Width*4,0};
-    check(dev->CreateTexture2D(&d,&data,&tex));check(dev->CreateShaderResourceView(tex.Get(),nullptr,&view));
-    cache.push_back({icon, sprite.owner, view});
-    return view.Get();
+    // Downsample large application artwork once, then sample the right level as the Dock zooms.
+    if (d.Width >= 128 && d.Height >= 128) {
+        d.MipLevels = 0;
+        d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags |= D3D11_BIND_RENDER_TARGET;
+        d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        check(dev->CreateTexture2D(&d, nullptr, &tex));
+        ctx->UpdateSubresource(tex.Get(), 0, nullptr, data.pSysMem, data.SysMemPitch, 0);
+    } else
+        check(dev->CreateTexture2D(&d, &data, &tex));
+    check(dev->CreateShaderResourceView(tex.Get(), nullptr, &view));
+    if (!d.MipLevels)
+        ctx->GenerateMips(view.Get());
+    cache.push_back({icon, sprite.owner, view, iconColors(buf.data(), d.Width, d.Height)});
+    return &cache.back();
 }
 void Glass::save(ID3D11Texture2D* src, const wchar_t* path) {
     if(!readback){
@@ -417,6 +460,33 @@ void Glass::render() {
         CoUninitialize();
 }
 void Glass::draw(Params u,const vector<Sprite>& icons,bool dump,bool debug){
+    std::erase_if(cache, [](auto& item) { return item.owner.expired(); });
+    // Limit the shader work regardless of the number of pins or animated tiles.
+    const Sprite* sources[3]{};
+    for (auto& s : icons) {
+        if (!s.icon || s.reflection <= 0 || s.size <= 0)
+            continue;
+        const Sprite* candidate = &s;
+        for (auto& slot : sources) {
+            if (!slot || slot->reflection < candidate->reflection)
+                std::swap(slot, candidate);
+            if (!candidate)
+                break;
+        }
+    }
+    for (int i = 0; i < 3 && sources[i]; ++i) {
+        auto& s = *sources[i];
+        if (auto image = bitmap(s)) {
+            int axis = u.vertical ? 2 : 0;
+            auto& out = u.reflections[i];
+            out.center = u.vertical ? s.y : s.x;
+            out.inverseRadius = .80f / s.size;
+            for (int k = 0; k < 3; ++k) {
+                out.first[k] = image->colors[axis][k] * s.reflection * s.opacity;
+                out.second[k] = image->colors[axis + 1][k] * s.reflection * s.opacity;
+            }
+        }
+    }
     std::unique_lock lock(pixels);
     D3D11_VIEWPORT viewport{0,0,float(width),float(height),0,1};
     ctx->OMSetBlendState(nullptr, nullptr, ~0u);
@@ -434,7 +504,6 @@ void Glass::draw(Params u,const vector<Sprite>& icons,bool dump,bool debug){
         save(back.Get(), L"glass.bmp");
     }
     lock.unlock();
-    std::erase_if(cache, [](auto& item) { return item.owner.expired(); });
     ctx->OMSetBlendState(blend.Get(),nullptr,~0u);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     ctx->VSSetShader(iconVS.Get(),nullptr,0);ctx->PSSetShader(iconPS.Get(),nullptr,0);
@@ -443,7 +512,8 @@ void Glass::draw(Params u,const vector<Sprite>& icons,bool dump,bool debug){
     ctx->PSSetConstantBuffers(1,1,spriteConstants.GetAddressOf());
     for(auto& i:icons){
         if (i.icon)
-            if (auto view = bitmap(i)) {
+            if (auto image = bitmap(i)) {
+                auto view = image->view.Get();
                 float params[8]{i.x - i.size * .5f, i.y - i.size * .5f, i.size, i.opacity};
                 ctx->UpdateSubresource(spriteConstants.Get(), 0, nullptr, params, 0, 0);
                 ctx->PSSetShaderResources(0, 1, &view);

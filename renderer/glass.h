@@ -6,9 +6,17 @@
 #include <wincodec.h>
 #include <condition_variable>
 
+using IconColor = std::array<float, 3>;
+struct Reflection {
+    IconColor first;
+    float center;
+    IconColor second;
+    float inverseRadius;
+};
 struct Params {
     float w, h, x, y, rx, ry, r, a, mx, my, bend, blur, dark, tint, live, dpi;
     float separator{}, vertical{}, inward{-1}, pad{};
+    Reflection reflections[3]{};
 };
 struct Sprite {
     HICON icon;
@@ -19,6 +27,7 @@ struct Sprite {
     int front = -1;
     bool more = false;
     int progress = -1;
+    float reflection = 0;
     void marks(float dpi, bool vertical, float inward, bool dark, const auto& draw) const {
         if (more) {
             float d = size * .105f;
@@ -84,6 +93,7 @@ class Glass {
         HICON icon;
         std::weak_ptr<void> owner;
         ComPtr<ID3D11ShaderResourceView> view;
+        std::array<IconColor, 4> colors; // left, right, top, bottom
     };
     vector<Bitmap> cache;
     // The UI hands off only the latest frame; never queue a backlog behind Present.
@@ -116,7 +126,7 @@ class Glass {
     std::atomic<bool> live = false;
     int width{}, height{};
     void worker(ComPtr<IDXGIOutputDuplication>, ComPtr<ID3D11DeviceContext>, ComPtr<ID3D11Texture2D>);
-    ID3D11ShaderResourceView* bitmap(const Sprite&);
+    Bitmap* bitmap(const Sprite&);
     void upload(const Params&);
     void save(ID3D11Texture2D*, const wchar_t*);
 

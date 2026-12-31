@@ -118,7 +118,7 @@ struct Dialog {
         values.push_back(panel.shortcut());
         for (int k : {10, 12, 13, 14, 161, 163})
             values.push_back(int(SendDlgItemMessageW(h, k, CB_GETCURSEL, 0, 0)));
-        for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 56, 57, 58, 59, 155, 164, 165, 166, 167, 168})
+        for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 56, 57, 58, 59, 155, 164, 165, 166, 167, 168, 169})
             values.push_back(IsDlgButtonChecked(h, k));
         for (int k = 20; k <= 28; ++k)
             values.push_back(int(SendDlgItemMessageW(h, k, TBM_GETPOS, 0, 0)));
@@ -411,6 +411,7 @@ struct Dialog {
             CheckDlgButton(h, 166, cfg.pinLock);
             CheckDlgButton(h, 167, cfg.badges);
             CheckDlgButton(h, 168, cfg.progress);
+            CheckDlgButton(h, 169, cfg.reflections);
 
             combo(13, cfg.side, {L"底部", L"顶部", L"左侧", L"右侧"});
             combo(14, cfg.theme, {L"跟随系统", L"浅色", L"深色"});
@@ -482,12 +483,13 @@ struct Dialog {
             next.pinLock = IsDlgButtonChecked(h, 166);
             next.badges = IsDlgButtonChecked(h, 167);
             next.progress = IsDlgButtonChecked(h, 168);
+            next.reflections = IsDlgButtonChecked(h, 169);
 
             next.shiftLaunch = IsDlgButtonChecked(h, 56);
             next.overflow = IsDlgButtonChecked(h, 57);
             layoutChanged |= next.overflow != cfg.overflow || next.shortcut != cfg.shortcut ||
                              cfg.edgeDelay != next.edgeDelay || cfg.badges != next.badges ||
-                             cfg.progress != next.progress;
+                             cfg.progress != next.progress || cfg.reflections != next.reflections;
             next.adaptive = IsDlgButtonChecked(h, 35);
             next.pins = draft;
             next.excluded = excluded;
@@ -632,7 +634,7 @@ struct Dialog {
                 sliders(true);
                 for (int cid : {10, 12, 13, 14})
                     send(cid, CB_SETCURSEL, 0);
-                for (int cid : {11, 30, 34, 58})
+                for (int cid : {11, 30, 34, 58, 169})
                     CheckDlgButton(h, cid, TRUE);
                 CheckDlgButton(h, 57, FALSE);
                 CheckDlgButton(h, 31, FALSE);

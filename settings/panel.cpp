@@ -59,6 +59,7 @@ void Panel::create(HWND h, int choice) {
              {Appearance, 16, Toggle, 228, 130, 538, 36, L"亚克力背景"},
              {Appearance, 114, Label, 228, 199, 186, 34, L"程序坞主题"},
              {Appearance, 14, Selector, 540, 199, 226, 34, L"程序坞主题"},
+             {Appearance, 169, Toggle, 228, 427, 538, 38, L"图标映色"},
 
              {Apps, 115, Label, 228, 76, 154, 36, L"固定项"},
              {Apps, 45, Action, 402, 76, 112, 36, L"固定网页…"},
@@ -84,7 +85,7 @@ void Panel::create(HWND h, int choice) {
                                      L"不透明度",     L"折射厚度",        L"磨砂半径", L"着色强度",
                                      L"最近使用上限", L"文件与文件夹上限"};
     for (int i = 0; i < 10; i++) {
-        int y = i < 4 ? 200 + 54 * i : i < 8 ? 252 + 54 * (i - 4) : 139 + 48 * (i - 8);
+        int y = i < 4 ? 200 + 54 * i : i < 8 ? 250 + 44 * (i - 4) : 139 + 48 * (i - 8);
         int pageId = i < 4 ? Layout : i < 8 ? Appearance : Apps;
         items.push_back({pageId, 120 + i, Label, 228, y, 122, 36, names[i]});
         items.push_back({pageId, 20 + i, Slider, 355, y, 340, 36, names[i]});

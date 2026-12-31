@@ -81,19 +81,50 @@ vector<Pin> steamApps() {
     }
     return result;
 }
-static HICON steamIcon(const wstring& path) {
-    ComPtr<IShellItemImageFactory> factory;
-    HBITMAP bitmap{};
-    if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&factory))) ||
-        FAILED(factory->GetImage({96, 96}, SIIGBF_THUMBNAILONLY, &bitmap)))
+// Old pins store Steam's 32 px library JPEG or the client shortcut icon.
+// Upgrade those at load time, without replacing a user's custom icon or launch URI.
+static HICON steamGameIcon(const Pin& pin, const fs::path& icon) {
+    if (pin.directory.empty() || !fs::path(pin.directory).is_absolute())
         return nullptr;
-    BITMAP info{};
-    GetObjectW(bitmap, sizeof info, &info);
-    auto mask = CreateBitmap(info.bmWidth, info.bmHeight, 1, 1, nullptr);
-    ICONINFO icon{TRUE, 0, 0, mask, bitmap};
-    auto result = CreateIconIndirect(&icon);
-    DeleteObject(mask);
-    DeleteObject(bitmap);
-    return result;
+    if (!pin.icon.empty()) {
+        auto root = steamRoot();
+        auto id = pin.path.substr(wcslen(L"steam://rungameid/"));
+        auto folder = icon.parent_path().make_preferred();
+        bool cached = icon.stem().native().size() == 40 &&
+                      (samePath(folder.native(), (root / L"steam" / L"games").native()) ||
+                       samePath(folder.native(), (root / L"appcache" / L"librarycache" / id).native()));
+        if (!cached && !samePath(icon.native(), (root / L"steam.exe").native()))
+            return nullptr;
+    }
+
+    // Only inspect the install root and common binary directories. Never run a candidate.
+    for (auto subdir : {L"", L"bin/x64", L"bin", L"Binaries/Win64"}) {
+        fs::path candidate;
+        std::error_code ec;
+        for (fs::directory_iterator it(fs::path(pin.directory) / subdir, ec), end; !ec && it != end;
+             it.increment(ec)) {
+            auto file = it->path();
+            if (_wcsicmp(file.extension().c_str(), L".exe"))
+                continue;
+            auto name = file.stem().wstring();
+            CharLowerBuffW(name.data(), DWORD(name.size()));
+            if (name.find(L"install") != wstring::npos || name.find(L"setup") != wstring::npos ||
+                name.find(L"crash") != wstring::npos || name.find(L"reporter") != wstring::npos ||
+                name.find(L"launcher") != wstring::npos || name.starts_with(L"unins"))
+                continue;
+            if (!candidate.empty()) {
+                candidate.clear();
+                break;
+            }
+            candidate = file;
+        }
+        if (!candidate.empty()) {
+            HICON image{};
+            SHDefExtractIconW(candidate.c_str(), 0, 0, &image, nullptr, MAKELONG(256, 32));
+            if (image)
+                return image;
+        }
+    }
+    return nullptr;
 }
 } // namespace integration
