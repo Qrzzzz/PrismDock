@@ -216,6 +216,12 @@ int wmain(int argc, wchar_t** argv) {
         expect(remaining && !FindWindowExW(nullptr, remaining, L"PrismFlowProbe", nullptr) &&
                    !find(L"PrismPreview"),
                "middle-clicking a thumbnail closes only its window");
+        send(1, 1);
+        auto stack = find(L"PrismDock.FolderStack");
+        expect(stack && IsWindowVisible(stack), "click opens a pinned folder's fan");
+        PostMessageW(stack, WM_KEYDOWN, VK_ESCAPE, 0);
+        Sleep(300);
+        expect(!IsWindow(stack), "Escape dismisses the folder fan");
         if (!pointer) {
             // Retry the same gesture after a failed write. A premature in-memory reorder reverses it.
             auto blocked = temp / L"PrismDock.ini.new";

@@ -9,6 +9,7 @@ bool setDesktopBinHidden(bool hidden);
 bool ensureBin(vector<Pin>& pins);
 struct Asset {
     HICON image{};
+    SIZE artwork{};
     wstring target, id, path;
     ~Asset() {
         if (image)
@@ -17,6 +18,7 @@ struct Asset {
 };
 using Icon = std::shared_ptr<Asset>;
 Icon load(const Pin&, int binState = -1);
+Icon fileThumbnail(const fs::path&);
 struct Window {
     HWND h;
     wstring exe, id;

@@ -38,8 +38,10 @@ enum Command {
 };
 class App {
     static constexpr UINT EDGE_MOVE = WM_APP + 9;
+    static constexpr UINT STACK_CLICK = WM_APP + 17;
     inline static HWND edgeHub{};
     inline static std::atomic<bool> edgePending{};
+    inline static std::atomic<bool> watchEdge{}, watchStack{};
     std::jthread edgeThread;
     HHOOK keyboardHook{};
     static constexpr UINT UNDO_PIN = WM_APP + 16;
@@ -223,6 +225,7 @@ class App {
         if (!active() || locked || model.snipping)
             return;
         model.preview.close();
+        model.folderStack.close();
         if (model.keyboard)
             navigate(VK_ESCAPE);
         model.snipping = true;
@@ -233,14 +236,22 @@ class App {
     inline static std::atomic<POINT> edgePoint{};
     // The hook must never wait for the UI thread to create a device or present a frame.
     static LRESULT CALLBACK pointerEvent(int code, WPARAM w, LPARAM l) {
-        if (code == HC_ACTION && w == WM_MOUSEMOVE && edgeHub) {
-            edgePoint = reinterpret_cast<MSLLHOOKSTRUCT*>(l)->pt;
-            if (!edgePending.exchange(true) && !PostMessageW(edgeHub, EDGE_MOVE, 0, 0))
-                edgePending = false;
+        if (code == HC_ACTION) {
+            auto p = reinterpret_cast<MSLLHOOKSTRUCT*>(l)->pt;
+            if (w == WM_MOUSEMOVE && watchEdge) {
+                edgePoint = p;
+                if (!edgePending.exchange(true) && !PostMessageW(edgeHub, EDGE_MOVE, 0, 0))
+                    edgePending = false;
+            } else if (watchStack && (w == WM_LBUTTONDOWN || w == WM_RBUTTONDOWN || w == WM_MBUTTONDOWN ||
+                                      w == WM_XBUTTONDOWN))
+                PostMessageW(edgeHub, STACK_CLICK, WPARAM(INT_PTR(p.x)), LPARAM(p.y));
         }
         return CallNextHookEx(nullptr, code, w, l);
     }
-    void monitorEdge(bool enabled) {
+    void monitorPointer(bool edge, bool stack) {
+        watchEdge = edge;
+        watchStack = stack;
+        bool enabled = edge || stack;
         if (enabled == edgeThread.joinable())
             return;
         if (!enabled) {
@@ -321,6 +332,7 @@ class App {
         }
         pendingReset = false;
         model.preview.close();
+        model.folderStack.close();
         // First show starts with icons in place, after the short-lived Shell batch.
         waitingIcons = docks.empty() && !locked;
         if (waitingIcons)
@@ -337,7 +349,7 @@ class App {
         watch::trackTitles = !locked && (c.badges || c.progress);
         if (locked) {
             dismissUndo();
-            monitorEdge(false);
+            monitorPointer(false, false);
             monitorKeyboard(false);
             return;
         }
@@ -355,6 +367,7 @@ class App {
         if (locked)
             return;
         if (!force && (!recentLimit || removing >= 0 || model.modal || model.preview.shown() ||
+                       model.folderStack.shown() ||
                        std::any_of(docks.begin(), docks.end(), [](auto& d) { return d->interacting(); })))
             return;
         auto next = model.recent.collect(c, model.icons, model.lastTasks, recentLimit);
@@ -424,13 +437,15 @@ class App {
                 d->evaluate();
         }
         monitorKeyboard((active() || c.shortcut || preferences) && !locked);
-        monitorEdge(!locked && c.mode == Mode::Intelligent && c.edge &&
+        bool edge = !locked && c.mode == Mode::Intelligent && c.edge &&
                     std::any_of(docks.begin(), docks.end(),
-                                [](auto& d) { return !d->displayed() || d->edgeActive(); }));
+                                [](auto& d) { return !d->displayed() || d->edgeActive(); });
+        monitorPointer(edge, !locked && model.folderStack.shown());
         if (!was && active())
             SetTimer(h, 4, 60, nullptr);
     }
     void update(bool resize) {
+        model.folderStack.close();
         model.items = c.pins;
         if (resize)
             recentLimit = Layout::limits(c, Layout::displays(c)).recent;
@@ -548,6 +563,7 @@ class App {
     void command(int id, int index = -1) {
         if (id == Settings) {
             model.preview.close();
+            model.folderStack.close();
             preferences.reset(new settings::Dialog{c});
             auto& dialog = *preferences;
             for (auto m : monitors) {
@@ -663,6 +679,7 @@ class App {
         if (model.modal || removing >= 0)
             return;
         model.modal = true;
+        model.folderStack.close();
         logEvent(L"menu requested");
         auto root = CreatePopupMenu();
         auto m = root;
@@ -1028,7 +1045,7 @@ class App {
         }
         case EDGE_MOVE: {
             edgePending = false;
-            if (!edgeThread.joinable() || locked)
+            if (!watchEdge || locked)
                 return 0;
             POINT p = edgePoint.load();
             for (auto& d : docks)
@@ -1036,6 +1053,9 @@ class App {
                     d->checkEdge(p);
             break;
         }
+        case STACK_CLICK:
+            model.folderStack.outsideClick({LONG(INT_PTR(w)), LONG(l)});
+            return 0;
         }
         return DefWindowProcW(h, m, w, l);
     }
@@ -1168,9 +1188,10 @@ class App {
         dismissUndo();
         if (preferences && preferences->window)
             DestroyWindow(preferences->window);
-        monitorEdge(false);
+        monitorPointer(false, false);
         monitorKeyboard(false);
         model.preview.close();
+        model.folderStack.close();
         docks.clear();
         watch::stop();
         if (binWatch)

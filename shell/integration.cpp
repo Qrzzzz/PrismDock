@@ -250,20 +250,27 @@ wstring title(const Pin& p, bool menu) {
     auto name = path.stem().wstring();
     return name.empty() ? p.path : name;
 }
-static HICON shellImage(const wstring& path, SIIGBF flags) {
+static HICON shellImage(const wstring& path, SIIGBF flags, int side = 256, SIZE* artwork = nullptr) {
     ComPtr<IShellItemImageFactory> factory;
     HBITMAP bitmap{};
     if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&factory))) ||
-        FAILED(factory->GetImage({256, 256}, flags, &bitmap)))
+        FAILED(factory->GetImage({side, side}, flags, &bitmap)))
         return nullptr;
     BITMAP info{};
     GetObjectW(bitmap, sizeof info, &info);
+    if (artwork)
+        *artwork = {info.bmWidth, info.bmHeight};
     auto mask = CreateBitmap(info.bmWidth, info.bmHeight, 1, 1, nullptr);
     ICONINFO icon{TRUE, 0, 0, mask, bitmap};
     auto result = CreateIconIndirect(&icon);
     DeleteObject(mask);
     DeleteObject(bitmap);
     return result;
+}
+Icon fileThumbnail(const fs::path& path) {
+    auto icon = std::make_shared<Asset>();
+    icon->image = shellImage(path.native(), SIIGBF_THUMBNAILONLY, 128, &icon->artwork);
+    return icon->image ? icon : nullptr;
 }
 static HICON bitmapIcon(const wstring& path) {
     ComPtr<IWICImagingFactory> imaging;

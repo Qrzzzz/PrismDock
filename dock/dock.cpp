@@ -144,6 +144,7 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
         }
         if (!choosingDrop)
             model.preview.close();
+        model.folderStack.dismiss();
         ScreenToClient(h, &p);
         if (model.keyboard == h)
             navigate(VK_ESCAPE);
@@ -395,7 +396,8 @@ void Dock::evaluate() {
     desktop = state.desktop;
     state.interaction = choosingDrop || model.keyboard == h || (inside && seconds() < model.wheelUntil) ||
                         (((held >= 0 || middleHeld >= 0) && desktop) ||
-                         ((model.modal || model.preview.shown()) && wanted && own(GetForegroundWindow())));
+                         ((model.modal || model.preview.shown() || model.folderStack.sourceIs(h)) && wanted &&
+                          own(GetForegroundWindow())));
     state.edge = edge;
     bool show = ((model.shareView || (model.settingsVisual && own(GetForegroundWindow()))) &&
                  !state.fullscreen && !state.switching) || visible(c.mode, state);
@@ -422,6 +424,8 @@ void Dock::evaluate() {
     wanted = show;
     if (!show && model.preview.sourceIs(h))
         model.preview.close();
+    if (!show && model.folderStack.sourceIs(h))
+        model.folderStack.close();
     logEvent((show ? L"show " : L"hide ") + cls(GetForegroundWindow()));
     if (show) {
         KillTimer(h, 4);
@@ -493,7 +497,7 @@ void Dock::checkEdge(POINT p) {
             corridor.left = l.mi.rcMonitor.left;
         if (c.side == 3)
             corridor.right = l.mi.rcMonitor.right;
-        bool within = at || PtInRect(&corridor, p) || model.preview.sourceIs(h);
+        bool within = at || PtInRect(&corridor, p) || model.preview.sourceIs(h) || model.folderStack.sourceIs(h);
         double remaining = edgeUntil - seconds();
         bool now = within || remaining > 0;
         if (now != edge) {
@@ -552,6 +556,7 @@ void Dock::tick(double now) {
     float length = l.length - (removing >= 0 ? l.step : 0.f);
     moving |= extent.step(length, dt, anim, 21, 15);
     float magnification = 0;
+    bool stackOpen = model.folderStack.sourceIs(h);
     if (!external && space < .01f && dragIcon) {
         dragIcon.reset();
     }
@@ -561,6 +566,7 @@ void Dock::tick(double now) {
                   (i + .5f - n * .5f);
         float z = external    ? ((trashHover && over == i) || dragTarget == i ? .32f : 0.f)
                   : held == i ? .48f
+                  : stackOpen ? t.zoom.value
                               : (inside && !drag ? .48f * expf(-.65f * d * d) : 0);
         moving |= t.zoom.step(z, dt, anim, inside ? 48.f : 26.f);
         moving |= t.lift.step(i == lifted ? 1.f : 0.f, dt, anim, 24, 19);
@@ -581,7 +587,7 @@ void Dock::tick(double now) {
     } else if (!numbered)
         numbersSince = -1;
     bool labelVisible = label && IsWindowVisible(label);
-    bool previewing = model.preview.shown();
+    bool previewing = model.preview.shown() || model.folderStack.shown();
     float cross = l.cross;
     float ghost = 0;
     dividerPos = 0;
@@ -632,17 +638,21 @@ void Dock::tick(double now) {
         b += t.dragCross * t.lift.value;
         float factor = std::clamp(t.entry.value, 0.f, 1.f) * shown;
         auto state = i < int(model.running.size()) ? model.running[i] : Model::Running{};
-        sprites.push_back({t.icon && i != l.more ? t.icon->image : nullptr, l.vertical ? b : pos,
+        bool expanded = model.folderStack.openedAt(h, i);
+        auto artwork = expanded ? FolderStack::collapseIcon(c.side) : t.icon;
+        if (expanded)
+            state = {};
+        sprites.push_back({artwork && i != l.more ? artwork->image : nullptr, l.vertical ? b : pos,
                            l.vertical ? pos : b, size * (.68f + .32f * t.entry.value), state.count, factor,
-                           t.icon, state.front, i == l.more, state.progress});
-        if (look.reflections && t.zoom.value > .01f) {
+                           artwork, state.front, i == l.more, state.progress});
+        if (!expanded && look.reflections && t.zoom.value > .01f) {
             float zoom = std::min(t.zoom.value / .48f, 1.f);
             float distance = std::abs(t.dragCross * t.lift.value) / l.icon;
             sprites.back().reflection = zoom * zoom * std::clamp(1.25f - distance, 0.f, 1.f);
         }
     }
     for (int i = 0; i < n; ++i) {
-        if (i == l.more || i == lifted)
+        if (i == l.more || i == lifted || model.folderStack.openedAt(h, i))
             continue;
         Sprite tileSprite = sprites[i];
         if (int unread = i < int(model.running.size()) ? model.running[i].unread : 0) {
@@ -856,6 +866,7 @@ void Dock::wheel(POINT pt, int delta) {
     if (label)
         ShowWindow(label, SW_HIDE);
     model.preview.close();
+    model.folderStack.dismiss();
     auto at = std::find(windows.begin(), windows.end(), wheelWindow);
     int count = int(windows.size());
     int index = at == windows.end() ? (steps > 0 ? 0 : -1) : int(at - windows.begin());
@@ -904,7 +915,7 @@ void Dock::trackDrop() {
     PostMessageW(model.hub, RECHECK, 0, 0);
 }
 void Dock::showLabel() {
-    if (model.modal || model.snipping || over < 0 || over >= int(sprites.size()) ||
+    if (model.modal || model.snipping || model.folderStack.shown() || over < 0 || over >= int(sprites.size()) ||
         over >= int(model.items.size()) || held >= 0 || middleHeld >= 0 || external || !inside || !wanted)
         return;
     // Hover must not synchronously enumerate Shell windows on the input thread.
@@ -933,7 +944,7 @@ void Dock::showLabel() {
                        labelPop.value);
     schedule();
 }
-void Dock::previewWindows(int i, const vector<integration::Window>& handles, bool passive) {
+RECT Dock::itemAnchor(int i) const {
     RECT anchor = l.rest;
     if (i < int(sprites.size())) {
         const auto& icon = sprites[i];
@@ -950,12 +961,20 @@ void Dock::previewWindows(int i, const vector<integration::Window>& handles, boo
             anchor.bottom = std::max<LONG>(anchor.bottom, y + r);
         }
     }
-    model.preview.open(handles, l.mi.rcWork, anchor, c.side, l.dpi, h, passive ? i : -1, model.animate(),
+    return anchor;
+}
+void Dock::previewWindows(int i, const vector<integration::Window>& handles, bool passive) {
+    model.preview.open(handles, l.mi.rcWork, itemAnchor(i), c.side, l.dpi, h, passive ? i : -1, model.animate(),
                        l.hz, {c.peek, c.middleClose});
 }
 void Dock::invoke(int i, Invoke action) {
     if (i < 0 || i >= int(tiles.size()) || i >= int(model.items.size()))
         return;
+    if (action == Invoke::Click && model.folderStack.openedAt(h, i)) {
+        model.folderStack.dismiss();
+        return;
+    }
+    model.folderStack.dismiss();
     if (i == l.more) {
         POINT p{l.rest.left + (l.rest.right - l.rest.left) / 2,
                 l.rest.top + (l.rest.bottom - l.rest.top) / 2};
@@ -968,6 +987,25 @@ void Dock::invoke(int i, Invoke action) {
     }
     KillTimer(h, Genie::timer);
     genie.stop();
+    if (action == Invoke::Click && i < int(c.pins.size())) {
+        const auto& pin = c.pins[i];
+        auto icon = model.iconFor(i);
+        fs::path folder = icon ? icon->target : integration::fileTarget(pin.path);
+        if (folder.is_absolute()) {
+            auto attributes = GetFileAttributesW(folder.c_str());
+            if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                model.preview.close();
+                auto launch = [shared = &model](const fs::path& path) {
+                    shared->launch(shared->hub, Pin{path.wstring()});
+                };
+                if (model.folderStack.open(h, model.hub, i, folder, l.mi.rcWork, itemAnchor(i), c.side,
+                                           l.dpi, model.animate(), std::move(launch))) {
+                    schedule();
+                    return;
+                }
+            }
+        }
+    }
     auto handles = action == Invoke::NewWindow ? vector<integration::Window>{} : model.targets(i);
     if (action == Invoke::Click && handles.size() == 1 && c.singleWindowClick == SingleWindowClick::NewWindow)
         handles.clear();
@@ -1139,6 +1177,9 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
         d->held = -1;
         d->middleHeld = -1;
         d->drag = false;
+        d->schedule();
+        return 0;
+    case FolderStack::changed:
         d->schedule();
         return 0;
     case WM_TIMER:

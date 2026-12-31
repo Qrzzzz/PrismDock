@@ -6,6 +6,7 @@
 #include "recent.h"
 #include "windowing/watch.h"
 #include "windowing/preview.h"
+#include "windowing/folder_stack.h"
 #include "shell/integration.h"
 struct Model {
     Config config;
@@ -28,6 +29,7 @@ struct Model {
     vector<Running> running;
     vector<integration::Window> lastTasks;
     Preview preview;
+    FolderStack folderStack;
     HWND hub{}, lastQQ{}, lastWeixin{}, keyboard{};
     UINT repeatDelay = 0;
     bool modal = false, dark = false, systemMotion = true;
@@ -150,6 +152,7 @@ class Dock {
     wstring dragPath;
     int lastInsert = -1;
     void showLabel();
+    RECT itemAnchor(int i) const;
     void previewWindows(int i, const vector<integration::Window>& handles, bool passive);
     int slot(POINT) const;
     int dragDestination(int from, POINT p) const {
