@@ -334,7 +334,7 @@ void Panel::drawUpdateCard(Paint& p) {
         auto state = updateProgress.steps[i];
         auto dot = content(244, rowY + 4, 16, 16);
         int dotRadius = std::max(2, int(dot.right - dot.left) / 2);
-        wchar_t numBuf[2]{wchar_t(L'1' + i), L' '};
+        wchar_t numBuf[2]{wchar_t(L'1' + i), L'\0'};
         if (state == UpdateProgress::Done) {
             p.fill(dot, success, dotRadius);
             p.text(dot, L"✓", small, RGB(255, 255, 255), DT_CENTER);

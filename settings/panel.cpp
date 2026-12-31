@@ -558,8 +558,7 @@ void Panel::change(int id) {
             }
             auto verTag = L"v" + formatVersion(*update->latest);
             auto prompt = L"准备下载并安装 PrismDock " + verTag +
-                          L"。
-将依次执行：获取校验清单、下载更新包、校验 SHA-256、解压核验，并安全重启替换程序。";
+                          L"。\n将依次执行：获取校验清单、下载更新包、校验 SHA-256、解压核验，并安全重启替换程序。";
             if (confirm(window, style, L"确认安装更新", prompt, L"开始更新", L"取消", false, true)) {
                 if (install && !install->statusFile.empty())
                     DeleteFileW(install->statusFile.c_str());
