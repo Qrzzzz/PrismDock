@@ -557,6 +557,8 @@ void Dock::tick(double now) {
     moving |= extent.step(length, dt, anim, 21, 15);
     float magnification = 0;
     bool stackOpen = model.folderStack.sourceIs(h);
+    if (stackOpen)
+        model.folderStack.setDark(model.dark);
     if (!external && space < .01f && dragIcon) {
         dragIcon.reset();
     }
@@ -639,7 +641,7 @@ void Dock::tick(double now) {
         float factor = std::clamp(t.entry.value, 0.f, 1.f) * shown;
         auto state = i < int(model.running.size()) ? model.running[i] : Model::Running{};
         bool expanded = model.folderStack.openedAt(h, i);
-        auto artwork = expanded ? FolderStack::collapseIcon(c.side) : t.icon;
+        auto artwork = expanded ? FolderStack::collapseIcon(c.side, model.dark) : t.icon;
         if (expanded)
             state = {};
         sprites.push_back({artwork && i != l.more ? artwork->image : nullptr, l.vertical ? b : pos,
@@ -999,7 +1001,7 @@ void Dock::invoke(int i, Invoke action) {
                     shared->launch(shared->hub, Pin{path.wstring()});
                 };
                 if (model.folderStack.open(h, model.hub, i, folder, l.mi.rcWork, itemAnchor(i), c.side,
-                                           l.dpi, model.animate(), std::move(launch))) {
+                                           l.dpi, model.dark, model.animate(), std::move(launch))) {
                     schedule();
                     return;
                 }

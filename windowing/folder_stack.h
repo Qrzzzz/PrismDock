@@ -1,26 +1,52 @@
 #pragma once
+#include "animation/motion.h"
 #include "shell/integration.h"
-#include <uxtheme.h>
 
 class FolderStack {
+    struct SpriteBitmap {
+        int width{}, height{};
+        vector<RGBQUAD> pixels;
+        vector<uint8_t> shadow;
+        int shadowPad{};
+        bool card{};
+    };
+    struct TextMask {
+        int width{}, height{};
+        vector<uint8_t> alpha;
+        wstring display;
+        bool truncated{};
+    };
     struct Entry {
         wstring name;
         integration::Icon icon;
+        bool thumbnail{};
+        bool directory{};
     };
     struct Job;
     struct Cell {
-        RECT picture{}, caption{};
+        float picX{}, picY{}, picW{}, picH{};
+        float capX{}, capY{}, capW{}, capH{};
+        float angle{};
+        Motion progress;
+        Motion hover;
+        double delay{};
+        TextMask caption;
+        SpriteBitmap artwork;
+        const integration::Asset* decodedIcon{};
+        bool decodedThumbnail{};
+        bool decodedDirectory{};
     };
     static constexpr int maxEntries = 7;
     static constexpr UINT_PTR frameTimer = 1;
+    static constexpr UINT_PTR revealTimer = 2;
     static constexpr UINT ready = WM_APP + 1;
     HWND window{}, source{}, hub{}, tooltip{};
     HDC dc{};
     HBITMAP bitmap{};
     RGBQUAD* bits{};
-    HFONT font{};
-    HTHEME theme{};
+    HFONT font{}, font2x{};
     RECT work{}, anchor{}, frame{};
+    float anchorX{}, anchorY{};
     Cell explorer;
     vector<Cell> cells;
     vector<Entry> entries;
@@ -28,14 +54,17 @@ class FolderStack {
     fs::path folder;
     std::function<void(const fs::path&)> openPath;
     int tile = -1, side{}, limit{}, hot = -1, pressed = -1;
-    float dpi = 1.f, opacity{};
-    double lastFrame{};
-    bool motion{}, retiring{}, loading{}, unreadable{}, tracking{};
+    float dpi = 1.f;
+    double lastFrame{}, animStart{}, retireStart{};
+    bool darkMode{}, motion{}, revealed{}, retiring{}, loading{}, unreadable{}, tracking{};
 
     int px(float value) const { return int(std::round(dpi * value)); }
     int inward() const { return side == 0 || side == 3 ? -1 : 1; }
     bool vertical() const { return side >= 2; }
     bool arrange();
+    void syncArtwork();
+    void prepareText(Cell& cell, const wstring& text, int maxWidth);
+    void beginReveal();
     void render();
     void present();
     void animate();
@@ -51,7 +80,8 @@ class FolderStack {
     static constexpr UINT changed = WM_APP + 68;
     ~FolderStack();
     bool open(HWND dock, HWND controller, int index, fs::path path, RECT workArea, RECT iconAnchor,
-              int dockSide, float scale, bool animate, std::function<void(const fs::path&)> launch);
+              int dockSide, float scale, bool dark, bool animate, std::function<void(const fs::path&)> launch);
+    void setDark(bool dark);
     bool shown() const { return window && !retiring; }
     HWND handle() const { return shown() ? window : nullptr; }
     bool sourceIs(HWND dock) const { return shown() && source == dock; }
@@ -59,5 +89,5 @@ class FolderStack {
     void outsideClick(POINT p);
     void dismiss();
     void close();
-    static integration::Icon collapseIcon(int side);
+    static integration::Icon collapseIcon(int side, bool dark = true);
 };
