@@ -18,14 +18,18 @@ struct DockVisual {
                adaptive == other.adaptive;
     }
 };
+enum class SingleWindowClick { Minimize, Activate, NewWindow };
 struct Config : DockVisual {
     static constexpr int defaultRecent = 3;
+    static constexpr int defaultPreviewDelay = 360;
     Mode mode = Mode::Desktop;
     // Appearance bits: dark, acrylic, follow system (overrides dark). Values 0–3 preserve legacy choices.
     int appearance = 6, edgeWidth = 1;
     bool edge = true, motion = true, eco = false, names = true;
-    bool trashHint = true, genie = false, compactMenu = true, shiftLaunch = true, overflow = false;
-    int shortcut = 0, previewDelay = 360, edgeDelay = 0;
+    bool trashHint = true, genie = false, compactMenu = true, overflow = false;
+    bool middleLaunch = true, middleClose = true, hoverPreviews = true, peek = true;
+    SingleWindowClick singleWindowClick = SingleWindowClick::Minimize;
+    int shortcut = 0, previewDelay = defaultPreviewDelay, edgeDelay = 0;
     bool wheel = true, dragSwitch = true, pinLock = false, digits = true;
     bool badges = false, progress = false;
     int recent = 0, recentFiles = 8;
@@ -94,7 +98,7 @@ struct Config : DockVisual {
         genie = n(L"genie", 0, 0, 1);
         trashHint = n(L"trashHint", 1, 0, 1);
         shortcut = n(L"shortcut", 0, 0, 4095);
-        previewDelay = n(L"previewDelay", 360, 0, 1000);
+        previewDelay = n(L"previewDelay", defaultPreviewDelay, 0, 1000);
         edgeDelay = n(L"edgeDelay", 0, 0, 500);
         wheel = n(L"wheel", 1, 0, 1);
         dragSwitch = n(L"dragSwitch", 1, 0, 1);
@@ -102,7 +106,11 @@ struct Config : DockVisual {
         digits = n(L"digits", 1, 0, 1);
         badges = n(L"badges", 0, 0, 1);
         progress = n(L"progress", 0, 0, 1);
-        shiftLaunch = n(L"shiftLaunch", 1, 0, 1);
+        middleLaunch = n(L"middleLaunch", 1, 0, 1);
+        middleClose = n(L"middleClose", 1, 0, 1);
+        hoverPreviews = n(L"hoverPreviews", 1, 0, 1);
+        peek = n(L"peek", 1, 0, 1);
+        singleWindowClick = SingleWindowClick(n(L"singleWindowClick", 0, 0, 2));
         overflow = n(L"overflow", 0, 0, 1);
         compactMenu = n(L"compactMenu", 1, 0, 1);
         names = n(L"names", 1, 0, 1);
@@ -206,7 +214,11 @@ struct Config : DockVisual {
         num(L"digits", digits);
         num(L"badges", badges);
         num(L"progress", progress);
-        num(L"shiftLaunch", shiftLaunch);
+        num(L"middleLaunch", middleLaunch);
+        num(L"middleClose", middleClose);
+        num(L"hoverPreviews", hoverPreviews);
+        num(L"peek", peek);
+        num(L"singleWindowClick", int(singleWindowClick));
         num(L"overflow", overflow);
         num(L"compactMenu", compactMenu);
         num(L"recent", recent);

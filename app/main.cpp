@@ -32,7 +32,9 @@ enum Command {
     Always,
     PinRecent,
     ExcludeRecent,
-    Snapshot
+    Snapshot,
+    RunAsAdministrator,
+    OpenFileLocation
 };
 class App {
     static constexpr UINT EDGE_MOVE = WM_APP + 9;
@@ -545,6 +547,7 @@ class App {
     }
     void command(int id, int index = -1) {
         if (id == Settings) {
+            model.preview.close();
             preferences.reset(new settings::Dialog{c});
             auto& dialog = *preferences;
             for (auto m : monitors) {
@@ -611,6 +614,16 @@ class App {
         if (index < 0 || index >= int(c.pins.size()))
             return;
         auto p = c.pins[index];
+        if (id == RunAsAdministrator || id == OpenFileLocation) {
+            auto actions = fileActions(p);
+            if (id == RunAsAdministrator) {
+                auto result = actions.administrator ? launchAsAdministrator(h, p) : E_FAIL;
+                if (FAILED(result) && result != HRESULT_FROM_WIN32(ERROR_CANCELLED))
+                    MessageBoxW(h, L"无法以管理员身份启动该程序。", L"PrismDock", MB_ICONWARNING);
+            } else if (actions.location.empty() || !openFileLocation(actions.location))
+                MessageBoxW(h, L"无法在资源管理器中定位该项目。", L"PrismDock", MB_ICONWARNING);
+            return;
+        }
         if (id == Edit) {
             dialog.pin = p;
             // Detach older shortcuts from their source files on save.
@@ -706,6 +719,11 @@ class App {
                 row(Close, L"关闭所有窗口", 0, windows);
                 row(UINT_PTR(windows), L"窗口操作", MF_POPUP);
             }
+            auto actions = fileActions(pin);
+            if (actions.administrator)
+                row(RunAsAdministrator, L"以管理员身份运行");
+            if (!actions.location.empty())
+                row(OpenFileLocation, L"打开文件所在位置");
         }
         if (icon && c.compactMenu) {
             sep();

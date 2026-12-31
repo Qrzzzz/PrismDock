@@ -229,12 +229,12 @@ void Panel::drawPage(Paint& p) {
         divider(378);
         divider(434);
     } else if (page == Interaction) {
-        p.text(content(228, 70, 538, 24), L"悬停", strong, c.text);
-        divider(191);
-        p.text(content(228, 202, 190, 30), L"触边唤出", strong, c.text);
-        p.text(content(438, 202, 328, 30), L"在「常规」中选择智能隐藏后可用", small, c.muted, DT_RIGHT);
-        divider(383);
-        p.text(content(228, 392, 538, 24), L"鼠标操作", strong, c.text);
+        p.text(content(228, 70, 538, 24), L"悬停与预览", strong, c.text);
+        divider(282);
+        p.text(content(228, 292, 538, 24), L"鼠标操作", strong, c.text);
+        divider(552);
+        p.text(content(228, 563, 190, 30), L"触边唤出", strong, c.text);
+        p.text(content(438, 563, 328, 30), L"在「常规」中选择智能隐藏后可用", small, c.muted, DT_RIGHT);
     } else if (page == Keys) {
         p.text(content(228, 64, 450, 28), L"全局唤出程序坞", strong, c.text);
         p.text(content(228, 197, 85, 34), L"常用预设", body, c.muted);
@@ -506,8 +506,9 @@ void Panel::drawItem(Paint& p, Item& it) {
         break;
     }
     case Toggle: {
-        if (!sheet && (id == 16 || id == 31 || id == 35 || id == 11 || id == 32 || id == 18 || id == 56 ||
-                       id == 57 || id == 36 || id == 155 || (id >= 164 && id <= 169))) {
+        if (!sheet && (id == 16 || id == 31 || id == 35 || id == 11 || id == 32 || id == 18 ||
+                       id == 57 || id == 36 || id == 155 || (id >= 164 && id <= 169) || id == 200 ||
+                       id == 202)) {
             auto line = r;
             line.bottom = px(20);
             p.text(line, caption, body, ink);
@@ -522,7 +523,8 @@ void Panel::drawItem(Paint& p, Item& it) {
                    : id == 167 ? L"识别标题前的未读数，如「(3) 收件箱」"
                    : id == 169 ? L"图标放大时，附近的玻璃边缘会映出淡淡的图标色"
                    : id == 168 ? L"识别下载、复制等任务标题中的百分比，在图标下沿显示进度"
-                   : id == 56  ? L"直接启动应用，能否新开窗口取决于应用本身"
+                   : id == 200 ? L"点击多窗口应用时可手动打开缩略图"
+                   : id == 202 ? L"直接启动应用，能否新开窗口取决于应用本身"
                    : id == 57  ? L"优先减少最近项，仍放不下时在末尾显示更多菜单"
                    : id == 36  ? L"隐藏后会自动固定到程序坞，恢复桌面图标后可取消固定"
                    : id == 18  ? L"直接显示跳转列表，折叠程序坞选项"

@@ -169,9 +169,10 @@ struct Dialog {
     vector<int> controls(HWND h) const {
         vector<int> values{panel.appearance(), fileLimit, int(SendDlgItemMessageW(h, 17, TBM_GETPOS, 0, 0))};
         values.push_back(panel.shortcut());
-        for (int k : {10, 12, 13, 14, 161, 163})
+        for (int k : {10, 12, 13, 14, 161, 163, 205})
             values.push_back(int(SendDlgItemMessageW(h, k, CB_GETCURSEL, 0, 0)));
-        for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 56, 57, 58, 59, 155, 164, 165, 166, 167, 168, 169})
+        for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 57, 58, 59, 155, 164, 165, 166, 167, 168, 169,
+                      200, 201, 202, 203})
             values.push_back(IsDlgButtonChecked(h, k));
         for (int k = 20; k <= 28; ++k)
             values.push_back(int(SendDlgItemMessageW(h, k, TBM_GETPOS, 0, 0)));
@@ -345,6 +346,11 @@ struct Dialog {
             for (int k : {17, 130, 162, 163})
                 EnableWindow(GetDlgItem(h, k), smart && IsDlgButtonChecked(h, 11));
         };
+        auto syncHover = [&] {
+            bool enabled = IsDlgButtonChecked(h, 200) != 0;
+            for (int k : {160, 161})
+                EnableWindow(GetDlgItem(h, k), enabled);
+        };
         auto setSlider = [&](int i, int value) {
             send(20 + i, TBM_SETPOS, TRUE, value);
             readout(i);
@@ -373,7 +379,7 @@ struct Dialog {
                 L"固定项列表、锁定与溢出、最近使用与文件数量上限、黑名单、右键菜单、回收站提示和桌面图标。",
                 L"",
                 L"窗口收放动画、未读消息角标和任务进度。",
-                L"悬停名称和预览延迟、触边开关与停留时间和安全区、滚轮切换、拖放唤出和 Shift 新开窗口。",
+                L"悬停名称、缩略图与延迟、Peek、单击行为、中键启动与关闭、滚轮切换、拖放唤出与触边设置。",
                 L"全局唤出快捷键和数字键快速启动。", L""};
             if (!*Panel::resetLabel(page) ||
                 !confirm(h, panel.appearance(), Panel::resetLabel(page),
@@ -425,6 +431,11 @@ struct Dialog {
                 break;
             case Panel::Interaction:
                 check(34, defaults.names);
+                check(200, defaults.hoverPreviews);
+                check(201, defaults.peek);
+                check(202, defaults.middleLaunch);
+                check(203, defaults.middleClose);
+                select(205, int(defaults.singleWindowClick));
                 select(161, int(std::find(std::begin(previews), std::end(previews), defaults.previewDelay) -
                                 std::begin(previews)));
                 check(11, defaults.edge);
@@ -432,7 +443,7 @@ struct Dialog {
                 send(17, TBM_SETPOS, TRUE, defaults.edgeWidth);
                 check(164, defaults.wheel);
                 check(165, defaults.dragSwitch);
-                check(56, defaults.shiftLaunch);
+                syncHover();
                 break;
             case Panel::Keys:
                 panel.setShortcut(defaults.shortcut);
@@ -564,6 +575,12 @@ struct Dialog {
             };
             delays(161, cfg.previewDelay, previews);
             delays(163, cfg.edgeDelay, edges);
+            combo(205, int(cfg.singleWindowClick), {L"在前台时最小化", L"仅激活窗口", L"启动新窗口"});
+            CheckDlgButton(h, 200, cfg.hoverPreviews);
+            CheckDlgButton(h, 201, cfg.peek);
+            CheckDlgButton(h, 202, cfg.middleLaunch);
+            CheckDlgButton(h, 203, cfg.middleClose);
+            syncHover();
             CheckDlgButton(h, 155, cfg.digits);
             CheckDlgButton(h, 164, cfg.wheel);
             CheckDlgButton(h, 165, cfg.dragSwitch);
@@ -596,7 +613,6 @@ struct Dialog {
             CheckDlgButton(h, 59, cfg.genie);
             CheckDlgButton(h, 58, cfg.trashHint);
             CheckDlgButton(h, 18, cfg.compactMenu);
-            CheckDlgButton(h, 56, cfg.shiftLaunch);
             CheckDlgButton(h, 57, cfg.overflow);
             CheckDlgButton(h, 36, integration::desktopBinHidden());
             CheckDlgButton(h, 11, cfg.edge);
@@ -645,7 +661,11 @@ struct Dialog {
             next.badges = IsDlgButtonChecked(h, 167);
             next.progress = IsDlgButtonChecked(h, 168);
 
-            next.shiftLaunch = IsDlgButtonChecked(h, 56);
+            next.hoverPreviews = IsDlgButtonChecked(h, 200);
+            next.peek = IsDlgButtonChecked(h, 201);
+            next.middleLaunch = IsDlgButtonChecked(h, 202);
+            next.middleClose = IsDlgButtonChecked(h, 203);
+            next.singleWindowClick = SingleWindowClick(selected(205));
             next.overflow = IsDlgButtonChecked(h, 57);
             layoutChanged |= next.overflow != cfg.overflow || next.shortcut != cfg.shortcut ||
                              cfg.edgeDelay != next.edgeDelay || cfg.badges != next.badges ||
@@ -855,13 +875,7 @@ struct Dialog {
                 SendMessageW(GetWindow(h, GW_OWNER), imported, 0, LPARAM(h));
             }
             if (k == 195) {
-                PIDLIST_ABSOLUTE file = nullptr;
-                HRESULT result = SHParseDisplayName(cfg.file.c_str(), nullptr, &file, 0, nullptr);
-                if (SUCCEEDED(result)) {
-                    result = SHOpenFolderAndSelectItems(file, 0, nullptr, 0);
-                    CoTaskMemFree(file);
-                }
-                if (FAILED(result) &&
+                if (!integration::openFileLocation(cfg.file) &&
                     INT_PTR(ShellExecuteW(h, L"open", cfg.file.parent_path().c_str(), nullptr, nullptr,
                                           SW_SHOWNORMAL)) <= 32)
                     panel.note(L"无法打开配置目录");
@@ -919,6 +933,8 @@ struct Dialog {
                 syncEdge();
                 InvalidateRect(GetDlgItem(h, 110), nullptr, FALSE);
             }
+            if (k == 200)
+                syncHover();
         }
         if (id == 102 || id == 105) {
             if (k == 42) {

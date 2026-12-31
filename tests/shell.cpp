@@ -47,12 +47,25 @@ static bool shortcuts() {
     cfg.pins = {p};
     if (!cfg.save())
         return false;
+    auto executable = folder() / L"ShellTest.exe";
+    auto executableLink = dir / L"程序.lnk";
+    check(link->SetPath(executable.c_str()));
+    check(save->Save(executableLink.c_str(), TRUE));
+    auto programActions = fileActions({executable.wstring()});
+    auto shortcutActions = fileActions({executableLink.wstring()});
+    auto folderActions = fileActions({dir.wstring()});
+    auto webActions = fileActions({p.path});
+    fs::remove(executableLink);
     fs::remove(lnk);
     fs::remove(url);
     cfg.load();
     fs::remove(cfg.file);
     fs::remove(dir);
-    return cfg.pins == vector<Pin>{p} && p.name == L"入口" && p.path == L"https://Example.org/中文?ID=Ab#X" &&
+    return programActions.administrator && samePath(programActions.location.native(), executable.native()) &&
+           shortcutActions.administrator && samePath(shortcutActions.location.native(), executable.native()) &&
+           !folderActions.administrator && samePath(folderActions.location.native(), dir.native()) &&
+           !webActions.administrator && webActions.location.empty() &&
+           cfg.pins == vector<Pin>{p} && p.name == L"入口" && p.path == L"https://Example.org/中文?ID=Ab#X" &&
            pinKey(p) == pinKey({L"https://example.org/中文?ID=Ab#X"}) &&
            pinKey(p) != pinKey({L"https://example.org/中文?ID=ab#X"}) && load(p)->image;
 }
@@ -95,7 +108,7 @@ static int run() {
     puts("PASS title counters and task percentages");
     if (!shortcuts())
         return 6;
-    puts("PASS nested Shell and UTF-8 web shortcuts survive source removal");
+    puts("PASS shortcut migration and file menu action eligibility");
     if (!pngIcon())
         return 9;
     puts("PASS custom PNG preserves alpha in the renderer's WIC icon upload");

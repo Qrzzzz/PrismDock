@@ -33,6 +33,13 @@ Caption windowCaption(const Window& window);
 bool clientMatch(const wstring& path, const wstring& exe);
 bool matches(const Window&, const Pin&, const Icon&);
 void activate(HWND);
+struct FileActions {
+    fs::path location;
+    bool administrator = false;
+};
+FileActions fileActions(const Pin&);
+bool openFileLocation(const fs::path&);
+HRESULT launchAsAdministrator(HWND, const Pin&);
 bool launch(HWND, const Pin&);
 wstring droppedWebLink(IDataObject*);
 bool isWeb(const wstring&);

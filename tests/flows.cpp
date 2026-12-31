@@ -187,10 +187,14 @@ int wmain(int argc, wchar_t** argv) {
         Sleep(380);
         PostMessageW(h, WM_LBUTTONDOWN, MK_LBUTTON | MK_SHIFT, pos);
         PostMessageW(h, WM_LBUTTONUP, MK_SHIFT, pos);
+        Sleep(450);
+        expect(fs::file_size(temp / L"starts.log") == 1, "Shift-click follows the usual single click action");
+        PostMessageW(h, WM_MBUTTONDOWN, MK_MBUTTON, pos);
+        PostMessageW(h, WM_MBUTTONUP, 0, pos);
         Sleep(1200);
         expect(FindWindowExW(nullptr, firstTarget, L"PrismFlowProbe", nullptr) ||
                    find(L"PrismFlowProbe") != firstTarget,
-               "Shift-click opens a second test window");
+               "middle-click opens a second test window");
         send(0, 0);
         auto preview = find(L"PrismPreview");
         expect(preview && IsWindowVisible(preview), "click opens multi-window chooser");
@@ -202,6 +206,16 @@ int wmain(int argc, wchar_t** argv) {
         if (pointer)
             expect(cls(GetForegroundWindow()) == L"PrismFlowProbe", "preview activates selected application");
         expect(!find(L"PrismPreview"), "selection closes chooser");
+        send(0, 0);
+        preview = find(L"PrismPreview");
+        expect(preview && IsWindowVisible(preview), "chooser reopens with two windows");
+        PostMessageW(preview, WM_MBUTTONDOWN, MK_MBUTTON, MAKELPARAM(60, 50));
+        PostMessageW(preview, WM_MBUTTONUP, 0, MAKELPARAM(60, 50));
+        Sleep(450);
+        auto remaining = find(L"PrismFlowProbe");
+        expect(remaining && !FindWindowExW(nullptr, remaining, L"PrismFlowProbe", nullptr) &&
+                   !find(L"PrismPreview"),
+               "middle-clicking a thumbnail closes only its window");
         if (!pointer) {
             // Retry the same gesture after a failed write. A premature in-memory reorder reverses it.
             auto blocked = temp / L"PrismDock.ini.new";

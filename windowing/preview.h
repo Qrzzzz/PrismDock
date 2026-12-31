@@ -2,11 +2,15 @@
 #include "windowing/watch.h"
 #include "shell/integration.h"
 #include "windowing/surface.h"
+struct PreviewOptions {
+    bool peek, middleClose;
+};
 class PreviewPanel {
     HWND h = nullptr, source = nullptr, peek = nullptr;
     HTHUMBNAIL large{};
-    int hoverTile = -1, pressed = -1;
+    int hoverTile = -1, pressed = -1, middlePressed = -1;
     bool closeHot{};
+    PreviewOptions options{};
     int first{}, rows{}, pad{}, wheel{};
     int totalRows() const { return (int(items.size()) + cols - 1) / cols; }
     int end() const { return std::min(int(items.size()), first + rows * cols); }
@@ -31,6 +35,15 @@ class PreviewPanel {
         r.bottom = r.top + buttonSize;
         return r;
     }
+    int thumbnailAt(POINT p) const {
+        if (p.x < 0 || p.y < 0 || p.x >= canvas.cx || p.y >= canvas.cy)
+            return -1;
+        int i = first + p.x / cell + p.y / height * cols;
+        if (i >= end())
+            return -1;
+        auto r = tileRect(i);
+        return PtInRect(&r, p) ? i : -1;
+    }
     static constexpr UINT_PTR dismiss = 1, reveal = 2;
     bool animate{}, retiring{}, fadingPeek{};
     float opacity{}, peekAlpha{};
@@ -50,7 +63,7 @@ class PreviewPanel {
             DestroyWindow(std::exchange(peek, nullptr));
     }
     void showPeek() {
-        if (closeHot || hover < 0 || hover >= int(items.size()))
+        if (!options.peek || middlePressed >= 0 || closeHot || hover < 0 || hover >= int(items.size()))
             return;
         hidePeek();
         auto target = items[hover].handle;
@@ -221,7 +234,7 @@ class PreviewPanel {
             hidePeek();
             tick(seconds(), true);
         }
-        if (hover >= 0)
+        if (options.peek && hover >= 0 && middlePressed < 0)
             SetTimer(h, reveal, switching ? 135 : 240, nullptr);
     }
     void choose(int i) {
@@ -231,6 +244,11 @@ class PreviewPanel {
         // Transfer focus while the chooser still owns the foreground. WM_ACTIVATE may close it.
         if (items[i].valid())
             integration::activate(target);
+        close();
+    }
+    void closeWindow(int i) {
+        if (items[i].valid())
+            PostMessageW(items[i].handle, WM_CLOSE, 0, 0);
         close();
     }
     void drawTile(int i) {
@@ -354,6 +372,28 @@ class PreviewPanel {
                 SendMessageW(h, WM_MOUSEMOVE, 0, MAKELPARAM(p.x, p.y));
             return 0;
         }
+        if (m == WM_CAPTURECHANGED)
+            s->middlePressed = -1;
+        if (m == WM_MBUTTONDOWN || m == WM_MBUTTONUP) {
+            if (!s->options.middleClose)
+                return 0;
+            int i = s->thumbnailAt({GET_X_LPARAM(l), GET_Y_LPARAM(l)});
+            if (m == WM_MBUTTONDOWN && i >= 0) {
+                s->middlePressed = i;
+                KillTimer(h, dismiss);
+                KillTimer(h, reveal);
+                s->hidePeek();
+                SetCapture(h);
+            } else if (m == WM_MBUTTONUP && s->middlePressed >= 0) {
+                int pressed = std::exchange(s->middlePressed, -1);
+                ReleaseCapture();
+                if (pressed == i)
+                    s->closeWindow(i);
+                else
+                    s->leave();
+            }
+            return 0;
+        }
         if (m == WM_MOUSEMOVE || m == WM_LBUTTONDOWN || m == WM_LBUTTONUP) {
             KillTimer(h, dismiss);
             int i = s->first + GET_X_LPARAM(l) / s->cell + GET_Y_LPARAM(l) / s->height * s->cols;
@@ -365,11 +405,9 @@ class PreviewPanel {
                 s->pressed = hit && s->hover == i ? i : -1;
             } else if (m == WM_LBUTTONUP) {
                 int pressed = std::exchange(s->pressed, -1);
-                if (hit && pressed == i) {
-                    if (s->items[i].valid())
-                        PostMessageW(s->items[i].handle, WM_CLOSE, 0, 0);
-                    s->close();
-                } else if (pressed < 0 && !hit)
+                if (hit && pressed == i)
+                    s->closeWindow(i);
+                else if (pressed < 0 && !hit)
                     s->choose(i);
             } else {
                 if (s->hover < 0) {
@@ -386,7 +424,7 @@ class PreviewPanel {
                     if (hit) {
                         KillTimer(h, reveal);
                         s->hidePeek();
-                    } else if (i == s->hover)
+                    } else if (i == s->hover && s->options.peek && s->middlePressed < 0)
                         SetTimer(h, reveal, 240, nullptr);
                 }
             }
@@ -438,6 +476,8 @@ class PreviewPanel {
             close();
             return;
         }
+        if (GetCapture() == h)
+            ReleaseCapture();
         retiring = true;
         KillTimer(h, reveal);
         fadingPeek = peek != nullptr;
@@ -489,12 +529,13 @@ class PreviewPanel {
     }
     ~PreviewPanel() { close(); }
     void open(const vector<integration::Window>& windows, RECT work, RECT anchor, int side, float dpi,
-              HWND dock, int tile, bool motion, int hz) {
+              HWND dock, int tile, bool motion, int hz, PreviewOptions controls) {
         close();
         if (windows.empty())
             return;
         retiring = false;
         animate = motion;
+        options = controls;
         interval = 1. / hz;
         source = dock;
         hoverTile = tile;
@@ -570,7 +611,7 @@ class PreviewPanel {
         x = std::clamp(x, int(work.left), std::max(int(work.left), int(work.right) - w));
         y = std::clamp(y, int(work.top), std::max(int(work.top), int(work.bottom) - hgt));
         SetWindowPos(h, HWND_TOPMOST, x, y, w, hgt, SWP_NOACTIVATE);
-        hover = pressed = -1;
+        hover = pressed = middlePressed = -1;
         closeHot = false;
         symbols = surface::symbols(int(14 * dpi));
         font = CreateFontW(-int(12 * dpi), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
@@ -625,12 +666,12 @@ class Preview {
             panel.close();
     }
     void open(const vector<integration::Window>& windows, RECT work, RECT anchor, int side, float dpi,
-              HWND dock, int tile, bool motion, int hz) {
+              HWND dock, int tile, bool motion, int hz, PreviewOptions controls) {
         if (motion && tile >= 0)
             fade();
         else
             close();
         active = 1 - active;
-        panels[active].open(windows, work, anchor, side, dpi, dock, tile, motion, hz);
+        panels[active].open(windows, work, anchor, side, dpi, dock, tile, motion, hz, controls);
     }
 };

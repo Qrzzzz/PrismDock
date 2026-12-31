@@ -757,21 +757,70 @@ void activate(HWND h) {
     auto popup = GetLastActivePopup(h);
     SetForegroundWindow(IsWindowVisible(popup) && !IsWindowEnabled(h) ? popup : h);
 }
-bool launch(HWND owner, const Pin& pin) {
-    auto path = fileTarget(pin.path);
+static DWORD localAttributes(const fs::path& path) {
+    if (!path.is_absolute())
+        return INVALID_FILE_ATTRIBUTES;
+    auto drive = GetDriveTypeW(path.root_path().c_str());
+    if (drive != DRIVE_FIXED && drive != DRIVE_REMOVABLE && drive != DRIVE_CDROM && drive != DRIVE_RAMDISK)
+        return INVALID_FILE_ATTRIBUTES;
+    return GetFileAttributesW(path.c_str());
+}
+FileActions fileActions(const Pin& pin) {
+    fs::path path(fileTarget(pin.path));
+    auto attrs = localAttributes(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES)
+        return {};
+    if (attrs & FILE_ATTRIBUTE_DIRECTORY)
+        return {path};
+    if (!_wcsicmp(path.extension().c_str(), L".lnk")) {
+        Pin target{path.wstring()};
+        if (!resolveShortcut(target))
+            return {path};
+        fs::path resolved(fileTarget(target.path));
+        attrs = localAttributes(resolved);
+        if (attrs == INVALID_FILE_ATTRIBUTES)
+            return {path};
+        path = std::move(resolved);
+    }
+    auto ext = path.extension();
+    return {path, !(attrs & FILE_ATTRIBUTE_DIRECTORY) &&
+                      (!_wcsicmp(ext.c_str(), L".exe") || !_wcsicmp(ext.c_str(), L".com"))};
+}
+bool openFileLocation(const fs::path& path) {
+    PIDLIST_ABSOLUTE item = nullptr;
+    if (FAILED(SHParseDisplayName(path.c_str(), nullptr, &item, 0, nullptr)))
+        return false;
+    auto hr = SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+    CoTaskMemFree(item);
+    return SUCCEEDED(hr);
+}
+static SHELLEXECUTEINFOW launchInfo(HWND owner, const Pin& pin, const wstring& path) {
     SHELLEXECUTEINFOW s{sizeof s};
     s.hwnd = owner;
     s.lpFile = path.c_str();
+    s.nShow = SW_SHOWNORMAL;
+    if (!isWeb(path)) {
+        if (!pin.arguments.empty())
+            s.lpParameters = pin.arguments.c_str();
+        if (!pin.directory.empty() && fs::path(path).is_absolute())
+            s.lpDirectory = pin.directory.c_str();
+    }
+    return s;
+}
+HRESULT launchAsAdministrator(HWND owner, const Pin& pin) {
+    auto path = fileTarget(pin.path);
+    auto s = launchInfo(owner, pin, path);
+    s.lpVerb = L"runas";
+    s.fMask = SEE_MASK_FLAG_NO_UI;
+    return ShellExecuteExW(&s) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+}
+bool launch(HWND owner, const Pin& pin) {
+    auto path = fileTarget(pin.path);
+    auto s = launchInfo(owner, pin, path);
     if (isWeb(path)) {
         s.lpVerb = L"open";
-        s.nShow = SW_SHOWNORMAL;
         return !webHost(path).empty() && ShellExecuteExW(&s);
     }
-    if (!pin.arguments.empty())
-        s.lpParameters = pin.arguments.c_str();
-    if (!pin.directory.empty() && fs::path(path).is_absolute())
-        s.lpDirectory = pin.directory.c_str();
-    s.nShow = SW_SHOWNORMAL;
     if (path.starts_with(apps)) {
         ComPtr<IApplicationActivationManager> a;
         DWORD pid = 0;

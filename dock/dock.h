@@ -125,7 +125,7 @@ class Dock {
     bool wanted = false, desktop = false, inside = false, edge = false, tracking = false, drag = false,
          refresh = false;
     POINT pointer{-1000, -1000}, down{}, keyboardCursor{};
-    int held = -1, over = -1, removing = -1;
+    int held = -1, middleHeld = -1, over = -1, removing = -1;
     double previous = 0, next = 0, edgeUntil = 0, edgeStart = 0;
     RECT hit{}, lastRegion{};
     bool external = false, trashHover = false;
@@ -174,8 +174,9 @@ class Dock {
     void background();
     void paint();
     void hover(POINT);
-    void invoke(int, bool fresh = false);
-    void input(UINT, WPARAM, LPARAM);
+    enum class Invoke { Keyboard, Click, NewWindow };
+    void invoke(int, Invoke);
+    void input(UINT, LPARAM);
     static LRESULT CALLBACK proc(HWND, UINT, WPARAM, LPARAM);
 
   public:
@@ -196,7 +197,9 @@ class Dock {
     void schedule() { refresh = true; }
     void tick(double);
     double deadline() const { return refresh ? next : 1e30; }
-    bool interacting() const { return held >= 0 || external || inside || model.keyboard == h; }
+    bool interacting() const {
+        return held >= 0 || middleHeld >= 0 || external || inside || model.keyboard == h;
+    }
     bool displayed() const { return wanted; }
     bool edgeActive() const { return edge; }
     const Layout& layout() const { return l; }

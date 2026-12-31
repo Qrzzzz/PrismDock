@@ -370,7 +370,7 @@ void Dock::navigate(UINT key) {
         inside = false;
         schedule();
         if (key == VK_RETURN && selected >= 0 && selected < n)
-            invoke(selected);
+            invoke(selected, Invoke::Keyboard);
         PostMessageW(model.hub, RECHECK, 0, 0);
         return;
     }
@@ -394,7 +394,7 @@ void Dock::evaluate() {
     auto state = watch::inspect(l.rest, l.mi.rcMonitor, edge ? Mode::Always : c.mode, desktop);
     desktop = state.desktop;
     state.interaction = choosingDrop || model.keyboard == h || (inside && seconds() < model.wheelUntil) ||
-                        ((held >= 0 && desktop) ||
+                        (((held >= 0 || middleHeld >= 0) && desktop) ||
                          ((model.modal || model.preview.shown()) && wanted && own(GetForegroundWindow())));
     state.edge = edge;
     bool show = ((model.shareView || (model.settingsVisual && own(GetForegroundWindow()))) &&
@@ -815,15 +815,14 @@ void Dock::hover(POINT p) {
             best = d;
         }
     }
-    if (last != over && held < 0) {
+    if (last != over && held < 0 && middleHeld < 0) {
         if (label)
             ShowWindow(label, SW_HIDE);
         KillTimer(h, 6);
         if (!model.preview.returnTo(h, over)) {
             model.preview.leave();
-            SetTimer(h, 6,
-                     last < 0 && !model.preview.shown() ? c.previewDelay : std::min(150, c.previewDelay),
-                     nullptr);
+            int delay = c.hoverPreviews ? c.previewDelay : Config::defaultPreviewDelay;
+            SetTimer(h, 6, last < 0 && !model.preview.shown() ? delay : std::min(150, delay), nullptr);
         }
     }
     if (held >= 0 && held != l.more && !model.modal &&
@@ -832,7 +831,7 @@ void Dock::hover(POINT p) {
     schedule();
 }
 void Dock::wheel(POINT pt, int delta) {
-    if (!c.wheel || model.modal || external || held >= 0 || !wanted || model.keyboard)
+    if (!c.wheel || model.modal || external || held >= 0 || middleHeld >= 0 || !wanted || model.keyboard)
         return;
     hover(pt);
     if (over < 0 || over == l.more)
@@ -906,11 +905,11 @@ void Dock::trackDrop() {
 }
 void Dock::showLabel() {
     if (model.modal || model.snipping || over < 0 || over >= int(sprites.size()) ||
-        over >= int(model.items.size()) || held >= 0 || external || !inside || !wanted)
+        over >= int(model.items.size()) || held >= 0 || middleHeld >= 0 || external || !inside || !wanted)
         return;
     // Hover must not synchronously enumerate Shell windows on the input thread.
     vector<integration::Window> handles;
-    if (model.keyboard != h && over != l.more)
+    if (c.hoverPreviews && model.keyboard != h && over != l.more)
         model.eachWindow(over, [&](auto& w) { handles.push_back(w); });
     if (!handles.empty()) {
         previewWindows(over, handles, true);
@@ -952,9 +951,11 @@ void Dock::previewWindows(int i, const vector<integration::Window>& handles, boo
         }
     }
     model.preview.open(handles, l.mi.rcWork, anchor, c.side, l.dpi, h, passive ? i : -1, model.animate(),
-                       l.hz);
+                       l.hz, {c.peek, c.middleClose});
 }
-void Dock::invoke(int i, bool fresh) {
+void Dock::invoke(int i, Invoke action) {
+    if (i < 0 || i >= int(tiles.size()) || i >= int(model.items.size()))
+        return;
     if (i == l.more) {
         POINT p{l.rest.left + (l.rest.right - l.rest.left) / 2,
                 l.rest.top + (l.rest.bottom - l.rest.top) / 2};
@@ -967,14 +968,17 @@ void Dock::invoke(int i, bool fresh) {
     }
     KillTimer(h, Genie::timer);
     genie.stop();
-    auto handles = fresh ? vector<integration::Window>{} : model.targets(i);
+    auto handles = action == Invoke::NewWindow ? vector<integration::Window>{} : model.targets(i);
+    if (action == Invoke::Click && handles.size() == 1 && c.singleWindowClick == SingleWindowClick::NewWindow)
+        handles.clear();
     logEvent(L"invoke matches " + std::to_wstring(handles.size()));
     if (handles.size() > 1)
         previewWindows(i, handles, false);
     else if (!handles.empty()) {
         auto target = handles.front().h;
         bool restore = IsIconic(target);
-        bool minimize = !restore && target == GetForegroundWindow() &&
+        bool minimize = (action != Invoke::Click || c.singleWindowClick == SingleWindowClick::Minimize) &&
+                        !restore && target == GetForegroundWindow() &&
                         (GetWindowLongPtrW(target, GWL_STYLE) & WS_MINIMIZEBOX);
         if (c.genie && model.animate() && !model.snipping && !handles.front().tray && (restore || minimize) &&
             i < int(sprites.size())) {
@@ -993,9 +997,12 @@ void Dock::invoke(int i, bool fresh) {
         model.launch(h, model.items[i]);
     }
 }
-void Dock::input(UINT m, WPARAM keys, LPARAM lp) {
+void Dock::input(UINT m, LPARAM lp) {
     POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-    if (external)
+    if (external || (m == WM_MBUTTONUP && middleHeld < 0))
+        return;
+    if (m == WM_MBUTTONDOWN &&
+        (!c.middleLaunch || model.modal || model.snipping || removing >= 0 || held >= 0 || !wanted))
         return;
     if (model.keyboard == h) {
         if (m == WM_MOUSELEAVE) {
@@ -1037,6 +1044,27 @@ void Dock::input(UINT m, WPARAM keys, LPARAM lp) {
         return;
     }
     hover(p);
+    if (m == WM_MBUTTONDOWN) {
+        if (over >= 0 && over != l.more && PtInRect(&hit, p)) {
+            middleHeld = over;
+            SetCapture(h);
+            KillTimer(h, 6);
+            model.preview.close();
+        }
+        return;
+    }
+    if (m == WM_MBUTTONUP) {
+        int from = std::exchange(middleHeld, -1);
+        ReleaseCapture();
+        if (from == over && from != l.more && c.middleLaunch && !model.modal && !model.snipping && wanted &&
+            PtInRect(&hit, p)) {
+            if (model.keyboard == h)
+                navigate(VK_ESCAPE);
+            invoke(from, Invoke::NewWindow);
+        }
+        PostMessageW(model.hub, RECHECK, 0, 0);
+        return;
+    }
     if (m == WM_LBUTTONDOWN || m == WM_RBUTTONUP) {
         KillTimer(h, 6);
         model.preview.close();
@@ -1044,7 +1072,7 @@ void Dock::input(UINT m, WPARAM keys, LPARAM lp) {
     if (trace && (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP))
         logEvent(L"gesture " + std::to_wstring(m) + L" over " + std::to_wstring(over) + L" held " +
                  std::to_wstring(held) + L" drag " + std::to_wstring(drag));
-    if (m == WM_LBUTTONDOWN && removing < 0) {
+    if (m == WM_LBUTTONDOWN && removing < 0 && middleHeld < 0) {
         held = over;
         down = p;
         drag = false;
@@ -1064,10 +1092,10 @@ void Dock::input(UINT m, WPARAM keys, LPARAM lp) {
             if (!c.pinLock)
                 model.move(from, dragDestination(from, p));
         } else
-            invoke(from, c.shiftLaunch && (keys & MK_SHIFT));
+            invoke(from, Invoke::Click);
         PostMessageW(model.hub, RECHECK, 0, 0);
     }
-    if (m == WM_RBUTTONUP && removing < 0) {
+    if (m == WM_RBUTTONUP && removing < 0 && middleHeld < 0) {
         ClientToScreen(h, &p);
         model.menu(over, p, over >= 0 && over == l.more);
     }
@@ -1102,11 +1130,14 @@ LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
     case WM_MOUSELEAVE:
     case WM_LBUTTONDOWN:
     case WM_LBUTTONUP:
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
     case WM_RBUTTONUP:
-        d->input(m, w, lp);
+        d->input(m, lp);
         return 0;
     case WM_CAPTURECHANGED:
         d->held = -1;
+        d->middleHeld = -1;
         d->drag = false;
         d->schedule();
         return 0;
