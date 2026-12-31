@@ -39,6 +39,10 @@ class Panel {
     HICON logo{};
     HANDLE textTheme{};
     std::shared_ptr<UpdateCheck> update;
+    std::shared_ptr<UpdateInstall> install;
+    UpdateProgress updateProgress;
+    float updateBarValue{}, updatePulse{};
+    static constexpr UINT updatePollTimer = 79;
     vector<Item> items;
     int px(int n) const { return int(std::round(scale * n)); }
     RECT area(int x, int y, int w, int h) const { return {px(x), px(y), px(x + w), px(y + h)}; }
@@ -47,14 +51,18 @@ class Panel {
     void freePreview();
     void switchPage(Page next);
     bool motionEnabled() const;
+    bool updateAnimating() const;
     void startMotion();
     void animate();
     void shiftPage(int offset);
     void draw(Paint& p);
+    void drawUpdateCard(Paint& p);
     void drawItem(Paint& p, Item& item);
     void paint(HWND h, Item* item, HDC target = nullptr);
     void change(int id);
     void checkResult();
+    void pollUpdate();
+    void invalidateUpdateCard();
     bool recording = false;
     int binding = 0;
     void bindingHint(const wchar_t* hint);

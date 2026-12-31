@@ -226,17 +226,146 @@ void Panel::draw(Paint& p) {
                c.muted);
         p.text(content(228, 382, 538, 25), L"不访问通知中心，不保存窗口标题。", small, c.muted);
     } else if (page == About) {
-        divider(177);
-        divider(303);
-        DrawIconEx(dc, px(228), px(83) + pageShift, logo, px(68), px(68), 0, nullptr, DI_NORMAL);
-        p.text(content(312, 83, 420, 38), L"PrismDock", heading, c.text);
-        p.text(content(313, 121, 420, 26), L"Windows x64    ·    MIT License", body, c.muted);
+        divider(138);
+        DrawIconEx(dc, px(228), px(70) + pageShift, logo, px(56), px(56), 0, nullptr, DI_NORMAL);
+        p.text(content(298, 70, 420, 32), L"PrismDock", heading, c.text);
+        p.text(content(299, 102, 420, 22), L"Windows x64    ·    MIT License", body, c.muted);
+        drawUpdateCard(p);
     }
     if (dirty) {
         p.fill(area(442, 508, 6, 6), c.accent, px(3));
         p.text(area(454, 492, 96, 38), L"有未保存更改", small, c.muted, DT_RIGHT);
     }
     p.text(area(20, 433, 162, 49), status.c_str(), small, c.muted, DT_WORDBREAK);
+}
+
+
+void Panel::drawUpdateCard(Paint& p) {
+    auto& c = colors;
+    auto content = [&](int x, int y, int w, int h) {
+        auto r = area(x, y, w, h);
+        OffsetRect(&r, 0, pageShift);
+        return r;
+    };
+    auto danger = c.dark ? RGB(255, 138, 128) : RGB(196, 43, 28);
+    auto success = c.dark ? RGB(63, 185, 80) : RGB(26, 127, 55);
+    bool failed = updateProgress.phase == UpdateProgress::Failed ||
+                  updateProgress.phase == UpdateProgress::CheckFailed;
+    bool running = updateProgress.phase == UpdateProgress::Running;
+    bool checking = updateProgress.phase == UpdateProgress::Checking;
+    bool active = running || checking;
+
+    auto card = content(228, 196, 538, 216);
+    auto border = failed ? mix(c.border, danger, .55f) : c.border;
+    p.fill(card, border, px(10));
+    InflateRect(&card, -1, -1);
+    p.fill(card, mix(c.paper, c.control, c.dark ? .72f : .88f), px(10) - 1);
+
+    p.text(content(244, 206, 376, 22), updateProgress.headline.c_str(), strong, failed ? danger : c.text);
+
+    wstring badge;
+    COLORREF badgeColor = c.muted;
+    if (running && updateProgress.percent >= 0) {
+        badge = std::to_wstring(updateProgress.percent) + L"%";
+        badgeColor = c.accent;
+    } else if (running) {
+        badge = L"进行中";
+        badgeColor = c.accent;
+    } else if (checking) {
+        badge = L"检查中";
+        badgeColor = c.accent;
+    } else if (updateProgress.phase == UpdateProgress::Available) {
+        badge = L"准备就绪";
+        badgeColor = c.accent;
+    } else if (updateProgress.phase == UpdateProgress::UpToDate) {
+        badge = L"已是最新";
+        badgeColor = success;
+    } else if (updateProgress.phase == UpdateProgress::Ahead) {
+        badge = L"开发版本";
+    } else if (failed) {
+        badge = L"已中止";
+        badgeColor = danger;
+    } else {
+        badge = L"手动更新";
+    }
+    p.text(content(624, 206, 126, 22), badge.c_str(), small, badgeColor, DT_RIGHT);
+
+    auto bar = content(244, 234, 506, 8);
+    int barRadius = std::max(2, int(bar.bottom - bar.top) / 2);
+    int barW = std::max<int>(1, bar.right - bar.left);
+    p.fill(bar, mix(c.border, c.muted, .18f), barRadius);
+    if (checking || (running && updateProgress.percent < 0)) {
+        int segW = std::max(px(48), barW * 32 / 100);
+        int pos = motionEnabled() ? int((barW + segW) * updatePulse) - segW : (barW - segW) / 2;
+        RECT seg{std::max<int>(bar.left, bar.left + pos), bar.top,
+                 std::min<int>(bar.right, bar.left + pos + segW), bar.bottom};
+        if (seg.right > seg.left)
+            p.fill(seg, c.accent, barRadius);
+    } else if (running && updateProgress.percent >= 0) {
+        float ratio = std::clamp(updateBarValue, 0.f, 1.f);
+        int fillW = int(std::round(barW * ratio));
+        if (fillW > 0) {
+            fillW = std::max(fillW, std::min(barW, barRadius * 2));
+            p.fill({bar.left, bar.top, bar.left + fillW, bar.bottom}, c.accent, barRadius);
+        }
+    } else if (updateProgress.phase == UpdateProgress::Failed) {
+        float ratio = updateBarValue > 0.f ? std::clamp(updateBarValue, 0.f, 1.f) : 0.12f;
+        int fillW = std::max(px(18), int(std::round(barW * ratio)));
+        p.fill({bar.left, bar.top, std::min<int>(bar.right, bar.left + fillW), bar.bottom}, danger,
+               barRadius);
+    } else if (updateProgress.phase == UpdateProgress::UpToDate) {
+        p.fill(bar, mix(c.paper, success, c.dark ? .45f : .35f), barRadius);
+    }
+
+    p.text(content(244, 247, 506, 18), updateProgress.detail.c_str(), small, failed ? danger : c.muted);
+    p.fill(content(244, 271, 506, 1), mix(c.paper, c.border, .65f));
+
+    static constexpr const wchar_t* stepTitles[UpdateProgress::stepCount] = {
+        L"获取校验清单", L"下载更新包", L"校验文件完整性", L"解压并核验版本", L"重启并替换程序"};
+    static constexpr const wchar_t* stepDefaults[UpdateProgress::stepCount] = {
+        L"连接 GitHub 读取 SHA256SUMS.txt 校验值",
+        L"下载便携版压缩包并实时显示进度与速度",
+        L"计算安装包 SHA-256 并与官方清单比对",
+        L"提取 PrismDock.exe 并核验产品与版本号",
+        L"安全退出旧版、替换文件并确认新版就绪"};
+
+    for (int i = 0; i < UpdateProgress::stepCount; ++i) {
+        int rowY = 278 + i * 25;
+        auto state = updateProgress.steps[i];
+        auto dot = content(244, rowY + 4, 16, 16);
+        int dotRadius = std::max(2, int(dot.right - dot.left) / 2);
+        wchar_t numBuf[2]{wchar_t(L'1' + i), L'\0'};
+        if (state == UpdateProgress::Done) {
+            p.fill(dot, success, dotRadius);
+            p.text(dot, L"✓", small, RGB(255, 255, 255), DT_CENTER);
+        } else if (state == UpdateProgress::Active) {
+            p.fill(dot, c.accent, dotRadius);
+            p.text(dot, numBuf, small, c.onAccent, DT_CENTER);
+        } else if (state == UpdateProgress::Error) {
+            p.fill(dot, danger, dotRadius);
+            p.text(dot, L"×", small, RGB(255, 255, 255), DT_CENTER);
+        } else {
+            p.fill(dot, c.border, dotRadius);
+            auto inner = dot;
+            InflateRect(&inner, -1, -1);
+            p.fill(inner, c.paper, std::max(1, dotRadius - 1));
+            p.text(dot, numBuf, small, c.muted, DT_CENTER);
+        }
+
+        COLORREF titleColor = state == UpdateProgress::Error    ? danger
+                              : state == UpdateProgress::Active ? c.text
+                              : state == UpdateProgress::Done   ? c.text
+                              : active                          ? c.muted
+                                                                : mix(c.text, c.muted, .25f);
+        p.text(content(268, rowY, 112, 24), stepTitles[i], small, titleColor);
+
+        const wstring& customDetail = updateProgress.stepDetails[i];
+        const wchar_t* desc = customDetail.empty() ? stepDefaults[i] : customDetail.c_str();
+        COLORREF descColor = state == UpdateProgress::Error    ? danger
+                             : state == UpdateProgress::Active ? c.accent
+                                                               : c.muted;
+        p.text(content(384, rowY, 366, 24), desc, small, descColor);
+    }
 }
 
 void Panel::drawItem(Paint& p, Item& it) {
@@ -295,7 +424,7 @@ void Panel::drawItem(Paint& p, Item& it) {
             p.text(r, detail, small, c.muted);
             break;
         }
-        bool mutedLabel = id == 118 || id == 154 || (sheet && id == 53);
+        bool mutedLabel = id == 154 || (sheet && id == 53);
         p.text(r, caption, mutedLabel ? small : body, mutedLabel ? c.muted : ink);
         break;
     }
@@ -523,7 +652,8 @@ void Panel::startMotion() {
 }
 void Panel::animate() {
     double now = seconds();
-    float step = float(1 - std::exp(-std::clamp(now - lastTick, .001, .065) * 21));
+    float dt = float(std::clamp(now - lastTick, .001, .065));
+    float step = float(1 - std::exp(-dt * 21));
     lastTick = now;
     bool more = false;
     bool instant = !motionEnabled();
@@ -569,6 +699,30 @@ void Panel::animate() {
                 InvalidateRect(window, &box, FALSE);
             } else {
                 InvalidateRect(i.handle, nullptr, FALSE);
+            }
+        }
+    }
+    if (!sheet && page == About && updateAnimating()) {
+        bool indeterminate = updateProgress.phase == UpdateProgress::Checking || updateProgress.percent < 0;
+        if (indeterminate) {
+            if (!instant) {
+                updatePulse += dt * 0.78f;
+                if (updatePulse >= 1.f)
+                    updatePulse -= 1.f;
+                auto barRect = area(240, 230, 514, 16);
+                InvalidateRect(window, &barRect, FALSE);
+                more = true;
+            }
+        } else {
+            float goal = std::clamp(updateProgress.percent / 100.f, 0.f, 1.f);
+            if (updateBarValue != goal) {
+                updateBarValue += (goal - updateBarValue) * step;
+                if (std::abs(goal - updateBarValue) < .004f || instant)
+                    updateBarValue = goal;
+                else
+                    more = true;
+                auto barRect = area(240, 230, 514, 16);
+                InvalidateRect(window, &barRect, FALSE);
             }
         }
     }

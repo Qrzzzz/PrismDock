@@ -71,12 +71,11 @@ void Panel::create(HWND h, int choice) {
              {Apps, 58, Toggle, 228, 351, 538, 36, L"拖入回收站前显示提示"},
              {Apps, 36, Toggle, 228, 413, 538, 36, L"隐藏桌面上的回收站"},
 
-             {About, 117, Label, 228, 195, 390, 38, L"当前版本"},
-             {About, 94, Action, 630, 195, 136, 38, L"检查更新"},
-             {About, 118, Label, 228, 246, 538, 38, L""},
-             {About, 95, Action, 228, 317, 150, 36, L"查看发布说明"},
-             {About, 96, Action, 390, 317, 128, 36, L"反馈问题"},
-             {About, 97, Action, 530, 317, 120, 36, L"项目主页"},
+             {About, 117, Label, 228, 150, 390, 36, L"当前版本"},
+             {About, 94, Action, 630, 150, 136, 36, L"检查更新"},
+             {About, 95, Action, 228, 426, 150, 36, L"查看发布说明"},
+             {About, 96, Action, 390, 426, 128, 36, L"反馈问题"},
+             {About, 97, Action, 530, 426, 120, 36, L"项目主页"},
 
              {All, 39, Action, 228, 492, 134, 38, L"重置显示参数"},
              {All, IDCANCEL, Action, 562, 492, 96, 38, L"取消"},
@@ -139,7 +138,10 @@ void Panel::create(HWND h, int choice) {
     applyStyle(choice);
     switchPage(General);
     SetDlgItemTextW(h, 117, (wstring(L"当前版本  ") + version).c_str());
-    SetDlgItemTextW(h, 118, L"手动检查 GitHub 正式版，不会自动下载或安装。");
+    updateProgress = {};
+    updateProgress.phase = UpdateProgress::Idle;
+    updateProgress.headline = L"手动检查更新";
+    updateProgress.detail = L"仅点击检查时连接 GitHub 正式版，确认后将按以下 5 个步骤完成安装。";
 }
 void Panel::createSheet(HWND h, int choice, int dialogId, bool editing, bool deferredSave) {
     window = h;
@@ -318,6 +320,10 @@ void Panel::freePreview() {
     }
 }
 Panel::~Panel() {
+    if (window)
+        KillTimer(window, updatePollTimer);
+    if (install && updateProgress.phase == UpdateProgress::Failed && !install->statusFile.empty())
+        DeleteFileW(install->statusFile.c_str());
     freePreview();
     if (textTheme)
         CloseThemeData(textTheme);
@@ -406,7 +412,7 @@ void Panel::switchPage(Page next) {
         navY = navGoal;
     transitionStart = seconds();
     page = next;
-    if (direction)
+    if (direction || (page == About && updateAnimating()))
         startMotion();
     shiftPage(direction * px(11));
     for (auto& item : items) {
@@ -485,53 +491,152 @@ void Panel::note(const wstring& text) {
     auto r = area(10, 431, 180, 54);
     InvalidateRect(window, &r, FALSE);
 }
+bool Panel::updateAnimating() const {
+    return updateProgress.phase == UpdateProgress::Checking ||
+           updateProgress.phase == UpdateProgress::Running;
+}
+void Panel::invalidateUpdateCard() {
+    if (window && !sheet && page == About) {
+        auto r = area(224, 192, 546, 224);
+        InvalidateRect(window, &r, FALSE);
+    }
+}
+void Panel::pollUpdate() {
+    if (!install) {
+        KillTimer(window, updatePollTimer);
+        return;
+    }
+    bool changed = readUpdateProgress(install->statusFile, updateProgress);
+    if (updateProgress.phase == UpdateProgress::Failed) {
+        KillTimer(window, updatePollTimer);
+        EnableWindow(GetDlgItem(window, 94), TRUE);
+        SetDlgItemTextW(window, 94, L"重试更新");
+        if (page != About)
+            note(L"更新失败，请查看「关于与更新」");
+        DeleteFileW(install->statusFile.c_str());
+        install.reset();
+        invalidateUpdateCard();
+        return;
+    }
+    if (install->exited()) {
+        readUpdateProgress(install->statusFile, updateProgress);
+        KillTimer(window, updatePollTimer);
+        if (updateProgress.phase != UpdateProgress::Failed) {
+            updateProgress.phase = UpdateProgress::Failed;
+            int step = std::clamp(updateProgress.currentStep, 0, UpdateProgress::stepCount - 1);
+            updateProgress.steps[step] = UpdateProgress::Error;
+            updateProgress.headline = L"更新未完成";
+            updateProgress.detail = L"更新程序已提前退出，请重试或前往发布页手动下载。";
+            updateProgress.stepDetails[step] = updateProgress.detail;
+        }
+        EnableWindow(GetDlgItem(window, 94), TRUE);
+        SetDlgItemTextW(window, 94, L"重试更新");
+        if (page != About)
+            note(L"更新失败，请查看「关于与更新」");
+        DeleteFileW(install->statusFile.c_str());
+        install.reset();
+        invalidateUpdateCard();
+        return;
+    }
+    if (changed) {
+        startMotion();
+        invalidateUpdateCard();
+    }
+}
 void Panel::change(int id) {
     if (id >= 80 && id <= 87)
         switchPage(Page(id - 80));
     else if (id == 94) {
-        if (update && update->running)
+        if ((update && update->running) || updateProgress.phase == UpdateProgress::Running)
             return;
         if (update && update->latest && *update->latest > parseVersion(version).value()) {
-            auto prompt = L"下载并安装 PrismDock v" + formatVersion(*update->latest) +
-                          L"？下载并校验后会重启程序。若有未保存的设置，本次更新会取消。";
-            if (confirm(window, style, L"确认更新", prompt, L"安装更新", L"取消", false, true)) {
-                if (installUpdate(GetWindow(window, GW_OWNER), *update->latest))
-                    SetDlgItemTextW(window, 118, L"正在下载并校验，完成后将重启。请先保存正在编辑的设置。");
-                else
-                    SetDlgItemTextW(window, 118, L"无法启动更新程序，请重试或打开发布说明。");
+            if (dirty) {
+                confirm(window, style, L"请先保存设置",
+                        L"当前有未保存的设置更改。请先点击右下角「保存」，再安装更新，以免丢失修改。",
+                        L"知道了", L"", true, false);
+                return;
+            }
+            auto verTag = L"v" + formatVersion(*update->latest);
+            auto prompt = L"准备下载并安装 PrismDock " + verTag +
+                          L"。\n将依次执行：获取校验清单、下载更新包、校验 SHA-256、解压核验，并安全重启替换程序。";
+            if (confirm(window, style, L"确认安装更新", prompt, L"开始更新", L"取消", false, true)) {
+                if (install && !install->statusFile.empty())
+                    DeleteFileW(install->statusFile.c_str());
+                install = UpdateInstall::start(GetWindow(window, GW_OWNER), window, *update->latest);
+                if (install) {
+                    updateProgress = {};
+                    updateProgress.phase = UpdateProgress::Running;
+                    updateProgress.target = *update->latest;
+                    updateProgress.currentStep = 0;
+                    updateProgress.steps[0] = UpdateProgress::Active;
+                    updateProgress.percent = -1;
+                    updateProgress.headline = L"正在更新至 PrismDock " + verTag + L"（第 1 / 5 步）";
+                    updateProgress.detail = L"正在启动更新程序并准备获取校验清单…";
+                    updateProgress.stepDetails[0] = L"正在启动更新程序…";
+                    updateBarValue = 0.f;
+                    SetDlgItemTextW(window, 94, L"正在更新…");
+                    EnableWindow(GetDlgItem(window, 94), FALSE);
+                    SetTimer(window, updatePollTimer, 120, nullptr);
+                    startMotion();
+                    invalidateUpdateCard();
+                } else {
+                    updateProgress.phase = UpdateProgress::Failed;
+                    updateProgress.headline = L"无法启动更新程序";
+                    updateProgress.detail = L"无法启动更新程序，请重试或打开发布说明手动下载。";
+                    SetDlgItemTextW(window, 94, L"重试更新");
+                    invalidateUpdateCard();
+                }
             }
             return;
         }
-        SetDlgItemTextW(window, 118, L"正在连接 GitHub…");
+        updateProgress = {};
+        updateProgress.phase = UpdateProgress::Checking;
+        updateProgress.headline = L"正在检查更新…";
+        updateProgress.detail = L"正在连接 GitHub 获取最新正式版信息…";
+        updateBarValue = 0.f;
         SetDlgItemTextW(window, 94, L"正在检查…");
         EnableWindow(GetDlgItem(window, 94), FALSE);
         update = UpdateCheck::start(window);
+        startMotion();
+        invalidateUpdateCard();
     } else if (id >= 95 && id <= 97) {
         const wchar_t* url = id == 95   ? latestUrl
                              : id == 96 ? L"https://github.com/Qrzzzz/PrismDock/issues"
                                         : L"https://github.com/Qrzzzz/PrismDock";
-        if (INT_PTR(ShellExecuteW(window, L"open", url, nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
-            SetDlgItemTextW(window, 118, L"无法打开浏览器，请检查默认浏览器设置。");
+        if (INT_PTR(ShellExecuteW(window, L"open", url, nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+            updateProgress.detail = L"无法打开浏览器，请检查默认浏览器设置。";
+            invalidateUpdateCard();
+        }
     }
 }
 void Panel::checkResult() {
     EnableWindow(GetDlgItem(window, 94), TRUE);
     SetDlgItemTextW(window, 94, L"再次检查");
-    wstring message;
-    if (!update->latest)
-        message = L"检查失败，请检查网络后重试，或直接查看发布说明。";
-    else {
+    updateProgress = {};
+    if (!update->latest) {
+        updateProgress.phase = UpdateProgress::CheckFailed;
+        updateProgress.headline = L"检查更新失败";
+        updateProgress.detail = L"无法连接 GitHub，请检查网络后重试，或点击下方查看发布说明。";
+    } else {
         auto local = parseVersion(version).value();
         auto tag = L"v" + formatVersion(*update->latest);
+        updateProgress.target = *update->latest;
         if (*update->latest > local) {
-            message = L"发现新版本 " + tag + L"，确认后将自动安装并重启。";
+            updateProgress.phase = UpdateProgress::Available;
+            updateProgress.headline = L"发现新版本 PrismDock " + tag;
+            updateProgress.detail = L"点击上方「安装更新…」后，将按以下步骤下载、校验并重启。";
             SetDlgItemTextW(window, 94, L"安装更新…");
-        } else if (*update->latest == local)
-            message = L"已是最新正式版 " + tag;
-        else
-            message = L"当前构建领先于最新正式版 " + tag;
+        } else if (*update->latest == local) {
+            updateProgress.phase = UpdateProgress::UpToDate;
+            updateProgress.headline = L"已是最新正式版 " + tag;
+            updateProgress.detail = L"当前版本与 GitHub 最新正式版一致，无需更新。";
+        } else {
+            updateProgress.phase = UpdateProgress::Ahead;
+            updateProgress.headline = L"当前构建领先于正式版 " + tag;
+            updateProgress.detail = L"你正在使用较新的开发或预览构建版本。";
+        }
     }
-    SetDlgItemTextW(window, 118, message.c_str());
+    invalidateUpdateCard();
 }
 void Panel::bindingHint(const wchar_t* hint) {
     SetDlgItemTextW(window, 154, hint);
@@ -612,6 +717,10 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
             animate();
             return true;
         }
+        if (w == updatePollTimer) {
+            pollUpdate();
+            return true;
+        }
         break;
     case WM_DPICHANGED: {
         auto r = reinterpret_cast<RECT*>(l);
@@ -680,6 +789,9 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
     case UpdateCheck::finished:
         if (update && w == WPARAM(update.get()) && !update->running)
             checkResult();
+        return true;
+    case UpdateInstall::progressMsg:
+        pollUpdate();
         return true;
     }
     return false;
