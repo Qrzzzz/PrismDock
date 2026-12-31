@@ -99,7 +99,7 @@ struct Model {
 };
 struct Tile {
     wstring path, arguments;
-    Motion center, zoom, entry, lift;
+    Motion center, zoom, entry, lift, keycap;
     float dragCross = 0;
     double bounce = -1;
     integration::Icon icon;
@@ -113,7 +113,7 @@ class Dock {
     std::unique_ptr<Glass> glass;
     vector<Tile> tiles;
     vector<Sprite> sprites;
-    Motion reveal, extent, separator, numbers;
+    Motion reveal, extent, separator, labelPop;
     float dividerPos = 0;
     bool wanted = false, desktop = false, inside = false, edge = false, tracking = false, drag = false,
          refresh = false;
@@ -135,7 +135,8 @@ class Dock {
     LabelSurface floating;
     Genie genie;
     int slide = 0;
-    int labelAxis = 0;
+    int labelAxis = 0, labelDigit = 0, numbersOrigin = 0;
+    double numbersSince = -1;
     wstring labelText;
     integration::Icon dragIcon;
     wstring dragPath;

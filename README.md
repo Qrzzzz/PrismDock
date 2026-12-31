@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://github.com/Qrzzzz/PrismDock/releases/latest"><strong>下载最新版</strong></a> ·
-  <a href="./docs/releases/v1.5.1.md">发布说明</a> ·
+  <a href="./docs/releases/v1.5.2.md">发布说明</a> ·
   <a href="#features">主要功能</a> ·
   <a href="./docs/BUILD.md">本地开发</a> ·
   <a href="https://github.com/Qrzzzz/PrismDock/issues">反馈问题</a>
@@ -30,7 +30,7 @@ PrismDock 是一款独立的 Windows 悬浮程序坞。你可以把常用软件�
 
 ## 📦 下载与安装
 
-**[下载 PrismDock 1.5.1 · Windows x64 便携版](https://github.com/Qrzzzz/PrismDock/releases/download/v1.5.1/PrismDock-1.5.1-win-x64.zip)**
+**[下载 PrismDock 1.5.2 · Windows x64 便携版](https://github.com/Qrzzzz/PrismDock/releases/download/v1.5.2/PrismDock-1.5.2-win-x64.zip)**
 
 1. 解压到当前用户可写的文件夹，双击 `PrismDock.exe`。首次运行默认开启当前用户的开机自启动。欢迎提示中可选「否」立即关闭，也可在「设置 → 常规」更改。已有配置升级时保留原选择。
 2. 按 **Win + D** 返回桌面。默认模式下，当你切换到应用窗口时，程序坞会自动收起。
@@ -66,7 +66,7 @@ PrismDock 是一款独立的 Windows 悬浮程序坞。你可以把常用软件�
 
 ### 操作窗口
 
-**键盘唤出**　打开「设置 → 快捷键」，点击录入区直接按组合键，或选择 Copilot 键、Ctrl + Alt + 空格预设。默认关闭。录入时 Esc 取消，退格键或 Delete 清除。普通按键需搭配 Ctrl、Alt 或 Win，也可单独使用可用的功能键。保存后生效。短按唤出，再按选择下一项。长按约半秒后自动逐项切换，速度逐渐加快，松开停在当前项。可用方向键微调，Enter 打开，Esc 收起。启用「数字键快速启动」后，唤出时会在前九个可见固定项的指示位显示数字。移动鼠标可以改选，仍可按数字直接打开对应固定项，或按 Enter 打开当前选中项。优先在鼠标所在的显示器唤出。Copilot 选项识别 Win + Shift + F23，启用后会接管这一组合。键盘发出其他信号或已被重映射时可选另一组快捷键。
+**键盘唤出**　打开「设置 → 快捷键」，点击录入区直接按组合键，或选择 Copilot 键、Ctrl + Alt + 空格预设。默认关闭。录入时 Esc 取消，退格键或 Delete 清除。普通按键需搭配 Ctrl、Alt 或 Win，也可单独使用可用的功能键。保存后生效。短按唤出，再按选择下一项。长按约半秒后自动逐项切换，速度逐渐加快，松开停在当前项。可用方向键微调，Enter 打开，Esc 收起。启用「数字键快速启动」后，唤出时会在前九个可见固定项上方浮起数字键帽，当前选中项的名称气泡左侧也会内嵌对应数字。移动鼠标可以改选，仍可按数字直接打开对应固定项，或按 Enter 打开当前选中项。优先在鼠标所在的显示器唤出。Copilot 选项识别 Win + Shift + F23，启用后会接管这一组合。键盘发出其他信号或已被重映射时可选另一组快捷键。
 
 **新开窗口**　按住 Shift 单击图标可直接启动应用，单实例应用可能复用原窗口。可在「设置 → 交互与操作」关闭。
 

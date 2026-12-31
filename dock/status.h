@@ -49,5 +49,14 @@ inline int progress(std::wstring_view title) {
     return value < 100 ? value : -1;
 }
 enum class Mark { Unread, Light, Dark, SelectedLight, SelectedDark };
-integration::Icon badge(int number, Mark mark);
+inline int keycapBox(float dpi) {
+    return std::max(16, int(std::round(20 * std::max(1.f, dpi))));
+}
+inline int keycapShadow(float dpi) {
+    return std::max(6, int(std::round(9 * std::max(1.f, dpi))));
+}
+inline int keycapSpan(float dpi) {
+    return keycapBox(dpi) + 2 * keycapShadow(dpi);
+}
+integration::Icon badge(int number, Mark mark, float dpi = 1.f);
 } // namespace status

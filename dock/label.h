@@ -7,12 +7,43 @@ struct LabelSurface {
     int w{}, h{};
     void* bits{};
     float priorTip{};
+    int priorDigit = 0;
+    bool priorDark = false, priorTrash = false;
     ~LabelSurface() {
         if (bitmap)
             DeleteObject(bitmap);
     }
+    POINT place(const Layout& l, const Sprite& icon, float pop) const {
+        float scale = l.dpi;
+        auto px = [scale](int v) { return int(std::round(v * scale)); };
+        int shadow = px(17);
+        int gap = int(icon.size * .5f) + px(15) - shadow;
+        int left = int(l.area.left + icon.x) + (l.vertical ? (l.inward > 0 ? gap : -gap - w) : -w / 2);
+        int top = int(l.area.top + icon.y) + (l.vertical ? -h / 2 : (l.inward > 0 ? gap : -gap - h));
+        int travel = int(std::round((1.f - pop) * 5.f * scale));
+        if (l.vertical)
+            left -= int(l.inward * travel);
+        else
+            top -= int(l.inward * travel);
+        auto work = l.mi.rcWork;
+        return {std::clamp(left, int(work.left), std::max(int(work.left), int(work.right) - w)),
+                std::clamp(top, int(work.top), std::max(int(work.top), int(work.bottom) - h))};
+    }
+    void present(HWND label, const Layout& l, const Sprite& icon, float pop) {
+        if (!label || !bitmap || !IsWindowVisible(label))
+            return;
+        HDC dc = CreateCompatibleDC(nullptr);
+        auto oldBitmap = SelectObject(dc, bitmap);
+        POINT origin{}, dest = place(l, icon, pop);
+        SIZE size{w, h};
+        BYTE alpha = BYTE(std::round(std::clamp(pop * 1.35f, 0.f, 1.f) * 255.f));
+        BLENDFUNCTION blend{AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA};
+        UpdateLayeredWindow(label, nullptr, &dest, &size, dc, &origin, 0, &blend, ULW_ALPHA);
+        SelectObject(dc, oldBitmap);
+        DeleteDC(dc);
+    }
     void drawLabel(HWND& label, HWND owner, const Layout& l, const Sprite& icon, const wstring& text,
-                   bool dark, int axis, bool trash = false) {
+                   bool dark, int axis, bool trash = false, int digit = 0, float pop = 1.f) {
         if (!label)
             label = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT,
@@ -22,9 +53,16 @@ struct LabelSurface {
         float scale = l.dpi;
         auto px = [scale](int v) { return int(std::round(v * scale)); };
         int shadow = px(17), padding = px(13);
-        bool reuse = bitmap && IsWindowVisible(label);
+        int keyBox = px(20), keyGap = px(8), leftPad = px(8);
+        bool hasDigit = digit > 0 && !trash;
+        int activeDigit = hasDigit ? digit : 0;
+        bool reuse = bitmap && IsWindowVisible(label) && priorDigit == activeDigit && priorDark == dark &&
+                     priorTrash == trash;
         HDC dc = CreateCompatibleDC(nullptr);
         if (!reuse) {
+            priorDigit = activeDigit;
+            priorDark = dark;
+            priorTrash = trash;
             SetWindowTextW(label, text.c_str());
 
             auto font =
@@ -60,7 +98,9 @@ struct LabelSurface {
                 while (start < text.size() && iswspace(text[start]))
                     ++start;
             }
-            w = std::clamp(widest, px(30), px(230)) + 2 * (padding + shadow);
+            int padLeft = hasDigit ? leftPad + keyBox + keyGap : padding;
+            int padRight = padding;
+            w = std::clamp(widest, px(30), px(230)) + padLeft + padRight + 2 * shadow;
             int row = extent.cy + px(2), content = row * int(lines.size());
             h = std::max(px(l.vertical ? 50 : 34), content + px(9)) + 2 * shadow;
             BITMAPINFO info{};
@@ -74,12 +114,24 @@ struct LabelSurface {
                 SetTextColor(dc, RGB(255, 255, 255));
                 SetBkMode(dc, TRANSPARENT);
                 int y0 = (h - content) / 2;
+                UINT align = hasDigit ? DT_LEFT : DT_CENTER;
                 for (auto& line : lines) {
-                    RECT caption{shadow + padding, y0, w - shadow - padding, y0 + row};
+                    RECT caption{shadow + padLeft, y0, w - shadow - padRight, y0 + row};
                     auto ellipsis = line.find(L'\\') == wstring::npos ? DT_END_ELLIPSIS : DT_PATH_ELLIPSIS;
                     DrawTextW(dc, line.c_str(), -1, &caption,
-                              DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX | ellipsis);
+                              DT_SINGLELINE | DT_VCENTER | align | DT_NOPREFIX | ellipsis);
                     y0 += row;
+                }
+                if (hasDigit) {
+                    auto keyFont = CreateFontW(-px(12), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                                               ANTIALIASED_QUALITY, 0, L"Segoe UI");
+                    auto prevFont = SelectObject(dc, keyFont);
+                    auto keyText = std::to_wstring(activeDigit);
+                    RECT keyRect{shadow + leftPad, (h - keyBox) / 2 - 1, shadow + leftPad + keyBox,
+                                 (h + keyBox) / 2 - 1};
+                    DrawTextW(dc, keyText.c_str(), -1, &keyRect, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+                    SelectObject(dc, prevFont);
+                    DeleteObject(keyFont);
                 }
                 GdiFlush();
                 SelectObject(dc, oldBitmap);
@@ -89,13 +141,7 @@ struct LabelSurface {
         }
         if (bitmap) {
             auto oldBitmap = SelectObject(dc, bitmap);
-            int gap = int(icon.size * .5f) + px(15) - shadow;
-            int left = int(l.area.left + icon.x) + (l.vertical ? (l.inward > 0 ? gap : -gap - w) : -w / 2);
-            int top = int(l.area.top + icon.y) + (l.vertical ? -h / 2 : (l.inward > 0 ? gap : -gap - h));
-            auto work = l.mi.rcWork;
-            POINT origin{},
-                dest{std::clamp(left, int(work.left), std::max(int(work.left), int(work.right) - w)),
-                     std::clamp(top, int(work.top), std::max(int(work.top), int(work.bottom) - h))};
+            POINT origin{}, dest = place(l, icon, pop);
             float half = (l.vertical ? h : w) * .5f;
             float limit = std::max(0.f, half - shadow - px(16));
             float point = std::clamp(axis + (l.vertical ? l.area.top - dest.y : l.area.left - dest.x) - half,
@@ -103,6 +149,8 @@ struct LabelSurface {
 
             auto data = static_cast<DWORD*>(bits);
             float radius = px(11);
+            float kx = shadow + leftPad + keyBox * .5f, ky = h * .5f;
+            float kh = keyBox * .5f, kr = 5.5f * scale;
             // While following the cursor, only re-shade the strip containing the old and new tip.
             RECT band{0, 0, w, h};
             if (reuse) {
@@ -138,6 +186,15 @@ struct LabelSurface {
                     float falloff = std::max(0.f, d) / (4.3f * scale);
                     float shade = (.11f + .13f * y / h) * expf(-.5f * falloff * falloff);
                     float panel = dark ? 35.f + rim * 47.f : 250.f - rim * 36.f;
+                    if (hasDigit && !reuse) {
+                        float kdx = fabsf(x + .5f - kx) - kh + kr;
+                        float kdy = fabsf(y + .5f - ky) - kh + kr;
+                        float kd = sqrtf(std::max(0.f, kdx) * std::max(0.f, kdx) +
+                                         std::max(0.f, kdy) * std::max(0.f, kdy)) -
+                                   kr + std::min(0.f, std::max(kdx, kdy));
+                        float inset = std::clamp(.5f - kd, 0.f, 1.f);
+                        panel = std::lerp(panel, dark ? 56.f : 232.f, inset);
+                    }
                     float fill = cover * (.93f + .07f * ink);
                     DWORD a = DWORD(.5f + 255 * (fill + shade * (1 - cover)));
                     DWORD value = DWORD(.5f + fill * std::lerp(panel, dark ? 251.f : 27.f, ink));
@@ -150,7 +207,8 @@ struct LabelSurface {
                         data[y * w + x] = (a << 24) | value * 0x010101;
                 }
             SIZE size{w, h};
-            BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+            BYTE alpha = BYTE(std::round(std::clamp(pop * 1.35f, 0.f, 1.f) * 255.f));
+            BLENDFUNCTION blend{AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA};
             UpdateLayeredWindow(label, nullptr, &dest, &size, dc, &origin, 0, &blend, ULW_ALPHA);
             ShowWindow(label, SW_SHOWNOACTIVATE);
             SelectObject(dc, oldBitmap);
