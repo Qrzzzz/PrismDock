@@ -54,9 +54,31 @@ struct Dialog {
     int id{}, parentStyle = -1;
     bool layoutChanged = false, deferredSave = false, initializing = false;
     HWND window{};
-    static constexpr UINT closed = WM_APP + 64, applied = WM_APP + 66;
+    static constexpr UINT closed = WM_APP + 64, previewChanged = WM_APP + 66;
     vector<HWND> guides;
     static constexpr UINT guideTimer = 78;
+    static constexpr UINT previewTimer = 80;
+    bool previewQueued = false;
+    static constexpr int previews[] = {0, 150, 250, 360, 500, 750, 1000};
+    static constexpr int edges[] = {0, 100, 250, 500};
+    static constexpr int DockVisual::* fields[] = {&DockVisual::size,    &DockVisual::gap,
+                                                   &DockVisual::radius,  &DockVisual::margin,
+                                                   &DockVisual::opacity, &DockVisual::bend,
+                                                   &DockVisual::blur,    &DockVisual::tint};
+    DockVisual visual(HWND h) const {
+        DockVisual result;
+        result.side = int(SendDlgItemMessageW(h, 13, CB_GETCURSEL, 0, 0));
+        result.theme = int(SendDlgItemMessageW(h, 14, CB_GETCURSEL, 0, 0));
+        result.adaptive = IsDlgButtonChecked(h, 35) != 0;
+        result.reflections = IsDlgButtonChecked(h, 169) != 0;
+        for (int i = 0; i < 8; ++i)
+            result.*fields[i] = int(SendDlgItemMessageW(h, 20 + i, TBM_GETPOS, 0, 0));
+        return result;
+    }
+    void queuePreview(HWND h) {
+        if (!previewQueued)
+            previewQueued = SetTimer(h, previewTimer, 35, nullptr) != 0;
+    }
     void hideGuides(HWND h) {
         KillTimer(h, guideTimer);
         for (auto guide : guides)
@@ -142,6 +164,13 @@ struct Dialog {
         } else
             EndDialog(h, result);
     }
+    void cancel(HWND h) {
+        if (id != 101 || !modified(h) ||
+            confirm(h, panel.appearance(), L"放弃未保存的更改？",
+                    L"关闭设置将放弃本次更改，程序坞会恢复到上次保存的状态。", L"放弃并关闭",
+                    L"继续编辑", true, true))
+            finish(h, IDCANCEL);
+    }
     bool show(HWND owner) {
         id = 101;
         window =
@@ -178,7 +207,13 @@ struct Dialog {
             if (m == WM_INITDIALOG)
                 panel.create(h, cfg.appearance);
             if (m == WM_CLOSE) {
-                finish(h, IDCANCEL);
+                cancel(h);
+                return TRUE;
+            }
+            if (m == WM_TIMER && w == previewTimer) {
+                KillTimer(h, previewTimer);
+                previewQueued = false;
+                SendMessageW(GetWindow(h, GW_OWNER), previewChanged, 0, LPARAM(h));
                 return TRUE;
             }
         } else if (m == WM_INITDIALOG) {
@@ -242,13 +277,9 @@ struct Dialog {
             }
             panel.setPreview(previewAsset ? previewAsset->image : nullptr, title, detail);
         };
-        using Field = int Config::*;
-        static constexpr Field fields[] = {&Config::size,   &Config::gap,     &Config::radius,
-                                           &Config::margin, &Config::opacity, &Config::bend,
-                                           &Config::blur,   &Config::tint,    &Config::recent};
         static constexpr int lo[] = {24, 0, 0, 0, 25, 0, 0, 0, 0},
                              hi[] = {100, 32, 70, 150, 100, 42, 24, 95, 8};
-        static constexpr int anchors[] = {50, 9, 24, 10, 96, 18, 4, 22, 3};
+        static constexpr int anchors[] = {50, 9, 24, 10, 96, 18, 4, 22, Config::defaultRecent};
         auto readout = [&](int i) {
             int v = int(send(20 + i, TBM_GETPOS));
             auto text = std::to_wstring(v);
@@ -271,24 +302,111 @@ struct Dialog {
         auto syncEdge = [&] {
             bool smart = selected(10) == int(Mode::Intelligent);
             EnableWindow(GetDlgItem(h, 11), smart);
-            for (int k : {17, 130})
+            for (int k : {17, 130, 162, 163})
                 EnableWindow(GetDlgItem(h, k), smart && IsDlgButtonChecked(h, 11));
         };
-        auto sliders = [&](bool reset) {
+        auto setSlider = [&](int i, int value) {
+            send(20 + i, TBM_SETPOS, TRUE, value);
+            readout(i);
+        };
+        auto sliders = [&] {
             send(17, TBM_SETRANGE, TRUE, MAKELONG(0, 2));
             send(17, TBM_CLEARTICS, FALSE);
             send(17, TBM_SETTIC, 0, 1);
-            send(17, TBM_SETPOS, TRUE, reset ? 1 : cfg.edgeWidth);
-            fileLimit = reset ? 8 : cfg.recentFiles;
-            CheckDlgButton(h, 35, reset || cfg.adaptive);
+            send(17, TBM_SETPOS, TRUE, cfg.edgeWidth);
+            fileLimit = cfg.recentFiles;
+            CheckDlgButton(h, 35, cfg.adaptive);
             for (int i = 0; i < 9; i++) {
                 send(20 + i, TBM_SETRANGE, TRUE, MAKELONG(lo[i], hi[i]));
                 send(20 + i, TBM_CLEARTICS, FALSE);
                 send(20 + i, TBM_SETTIC, 0, anchors[i]);
-                send(20 + i, TBM_SETPOS, TRUE, reset ? anchors[i] : cfg.*fields[i]);
-                readout(i);
+                setSlider(i, i < 8 ? cfg.*fields[i] : cfg.recent);
             }
             syncLimit();
+        };
+        auto resetPage = [&] {
+            auto page = panel.currentPage();
+            static constexpr const wchar_t* scopes[] = {
+                L"显示模式、显示器、交互动画、节能模式和开机自启动。",
+                L"停靠位置、自动适配图标大小、图标大小、图标间距、圆角半径和屏幕边距。",
+                L"设置窗口主题、亚克力背景、程序坞主题、不透明度、折射厚度、磨砂半径、着色强度和图标映色。",
+                L"固定项列表、锁定与溢出、最近使用与文件数量上限、黑名单、右键菜单、回收站提示和桌面图标。",
+                L"",
+                L"窗口收放动画、未读消息角标和任务进度。",
+                L"悬停名称和预览延迟、触边开关与停留时间和安全区、滚轮切换、拖放唤出和 Shift 新开窗口。",
+                L"全局唤出快捷键和数字键快速启动。"};
+            if (page == Panel::About ||
+                !confirm(h, panel.appearance(), Panel::resetLabel(page),
+                         wstring(L"将恢复默认值：") + scopes[page] + L"\n点击「保存」后保留这些更改。",
+                         L"恢复默认", L"取消", true, true))
+                return;
+            Config defaults;
+            auto check = [&](int k, bool enabled) { CheckDlgButton(h, k, enabled); };
+            auto select = [&](int k, int index) { send(k, CB_SETCURSEL, index); };
+            switch (page) {
+            case Panel::General:
+                select(10, int(defaults.mode));
+                select(12, 0);
+                check(30, defaults.motion);
+                check(31, defaults.eco);
+                check(32, false);
+                break;
+            case Panel::Layout:
+                select(13, defaults.side);
+                check(35, true);
+                for (int i = 0; i < 4; ++i)
+                    setSlider(i, defaults.*fields[i]);
+                queuePreview(h);
+                break;
+            case Panel::Appearance:
+                select(14, defaults.theme);
+                select(15, 0);
+                check(16, (defaults.appearance & 2) != 0);
+                panel.applyStyle(defaults.appearance);
+                for (int i = 4; i < 8; ++i)
+                    setSlider(i, defaults.*fields[i]);
+                check(169, defaults.reflections);
+                queuePreview(h);
+                break;
+            case Panel::Apps:
+                defaults.resetPins();
+                draft = std::move(defaults.pins);
+                excluded.clear();
+                panel.setPins(draft.size());
+                check(57, defaults.overflow);
+                check(166, defaults.pinLock);
+                check(18, defaults.compactMenu);
+                check(58, defaults.trashHint);
+                check(36, false);
+                setSlider(8, Config::defaultRecent);
+                fileLimit = defaults.recentFiles;
+                syncLimit();
+                break;
+            case Panel::Interaction:
+                check(34, defaults.names);
+                select(161, int(std::find(std::begin(previews), std::end(previews), defaults.previewDelay) -
+                                std::begin(previews)));
+                check(11, defaults.edge);
+                select(163, 0);
+                send(17, TBM_SETPOS, TRUE, defaults.edgeWidth);
+                check(164, defaults.wheel);
+                check(165, defaults.dragSwitch);
+                check(56, defaults.shiftLaunch);
+                break;
+            case Panel::Keys:
+                panel.setShortcut(defaults.shortcut);
+                check(155, defaults.digits);
+                break;
+            case Panel::Lab:
+                check(59, defaults.genie);
+                check(167, defaults.badges);
+                check(168, defaults.progress);
+                break;
+            default:
+                break;
+            }
+            syncEdge();
+            RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
         };
         if (id == 101 && m == WM_COMMAND && LOWORD(w) >= 60 && LOWORD(w) <= 69 && HIWORD(w) == EN_KILLFOCUS) {
             int i = LOWORD(w) - 60;
@@ -331,6 +449,8 @@ struct Dialog {
                 CheckDlgButton(h, 35, BST_UNCHECKED);
             InvalidateRect(HWND(l), nullptr, FALSE);
             readout(i);
+            if (i < 8)
+                queuePreview(h);
             panel.setDirty(modified(h));
             return TRUE;
         }
@@ -382,8 +502,6 @@ struct Dialog {
             }
             return TRUE;
         }
-        static constexpr int previews[] = {0, 150, 250, 360, 500, 750, 1000};
-        static constexpr int edges[] = {0, 100, 250, 500};
         auto loadControls = [&] {
             auto combo = [&](int k, int i, const vector<wstring>& options) {
                 send(k, CB_RESETCONTENT);
@@ -432,7 +550,7 @@ struct Dialog {
             draft = cfg.pins;
             excluded = cfg.excluded;
             panel.setPins(draft.size());
-            sliders(false);
+            sliders();
             CheckDlgButton(h, 34, cfg.names);
             CheckDlgButton(h, 59, cfg.genie);
             CheckDlgButton(h, 58, cfg.trashHint);
@@ -459,16 +577,15 @@ struct Dialog {
             panel.setPins(draft.size());
             int display = selected(12);
             const auto& monitor = display == int(monitors.size()) ? cfg.monitor : monitors.at(display);
+            auto look = visual(h);
             layoutChanged = cfg.mode != Mode(selected(10)) || cfg.edge != bool(IsDlgButtonChecked(h, 11)) ||
-                            cfg.side != selected(13) || cfg.monitor != monitor ||
-                            cfg.adaptive != bool(IsDlgButtonChecked(h, 35)) ||
+                            !cfg.sameLayout(look) || cfg.monitor != monitor || cfg.blur != look.blur ||
                             cfg.eco != bool(IsDlgButtonChecked(h, 31)) || cfg.excluded != excluded ||
-                            cfg.recentFiles != fileLimit || draft != cfg.pins;
-            for (int i : {0, 1, 3, 6, 8})
-                layoutChanged |= cfg.*fields[i] != int(send(20 + i, TBM_GETPOS));
+                            cfg.recentFiles != fileLimit || draft != cfg.pins ||
+                            cfg.recent != int(send(28, TBM_GETPOS));
             Config next = cfg;
-            for (int i = 0; i < 9; i++)
-                next.*fields[i] = int(send(20 + i, TBM_GETPOS));
+            static_cast<DockVisual&>(next) = look;
+            next.recent = int(send(28, TBM_GETPOS));
             next.recentFiles = fileLimit;
             next.names = IsDlgButtonChecked(h, 34);
             next.genie = IsDlgButtonChecked(h, 59);
@@ -483,20 +600,16 @@ struct Dialog {
             next.pinLock = IsDlgButtonChecked(h, 166);
             next.badges = IsDlgButtonChecked(h, 167);
             next.progress = IsDlgButtonChecked(h, 168);
-            next.reflections = IsDlgButtonChecked(h, 169);
 
             next.shiftLaunch = IsDlgButtonChecked(h, 56);
             next.overflow = IsDlgButtonChecked(h, 57);
             layoutChanged |= next.overflow != cfg.overflow || next.shortcut != cfg.shortcut ||
                              cfg.edgeDelay != next.edgeDelay || cfg.badges != next.badges ||
                              cfg.progress != next.progress || cfg.reflections != next.reflections;
-            next.adaptive = IsDlgButtonChecked(h, 35);
             next.pins = draft;
             next.excluded = excluded;
             next.mode = Mode(selected(10));
             next.monitor = monitor;
-            next.side = selected(13);
-            next.theme = selected(14);
             next.appearance = panel.appearance();
             next.edge = IsDlgButtonChecked(h, 11);
             next.edgeWidth = int(send(17, TBM_GETPOS));
@@ -630,15 +743,11 @@ struct Dialog {
         if (id == 101) {
             if (k == 35)
                 readout(0);
-            if (k == 39) {
-                sliders(true);
-                for (int cid : {10, 12, 13, 14})
-                    send(cid, CB_SETCURSEL, 0);
-                for (int cid : {11, 30, 34, 58, 169})
-                    CheckDlgButton(h, cid, TRUE);
-                CheckDlgButton(h, 57, FALSE);
-                CheckDlgButton(h, 31, FALSE);
-            }
+            if (((k == 13 || k == 14) && HIWORD(w) == CBN_SELCHANGE) ||
+                ((k == 35 || k == 169) && HIWORD(w) == BN_CLICKED))
+                queuePreview(h);
+            if (k == 39)
+                resetPage();
             if (k == 54) {
                 Dialog editor{cfg};
                 editor.parentStyle = panel.appearance();
@@ -681,7 +790,7 @@ struct Dialog {
                     panel.note(L"保存后恢复默认固定项");
                 }
             }
-            if (k == 10 || k == 11 || k == 39) {
+            if (k == 10 || k == 11) {
                 syncEdge();
                 InvalidateRect(GetDlgItem(h, 110), nullptr, FALSE);
             }
@@ -697,8 +806,10 @@ struct Dialog {
                 SetDlgItemTextW(h, 41, L"");
             }
         }
-        if (k == IDCANCEL)
-            finish(h, k);
+        if (k == IDCANCEL) {
+            cancel(h);
+            return TRUE;
+        }
         if (k == IDOK) {
             if (id == 104) {
                 EndDialog(h, IDOK);

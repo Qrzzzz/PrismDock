@@ -9,7 +9,7 @@ struct Layout {
     RECT area{}, rest{};
     bool vertical{};
     float dpi = 1, icon = 0, step = 0, pad = 0, cross = 0, length = 0, span = 0, depth = 0, inward = 1;
-    int hz = 60, more = -1;
+    int hz = 60, more = -1, recentCapacity = 0;
     struct Fit {
         int recent;
         float dpi, logical, scale;
@@ -110,6 +110,7 @@ struct Layout {
         dpi = fit.dpi;
         float scale = fit.scale, logical = fit.logical;
         more = fit.more;
+        recentCapacity = fit.recent;
         int capacity = more >= 0 ? more + 1 : int(c.pins.size()) + fit.recent;
         vertical = c.side >= 2;
         inward = c.side == 0 || c.side == 3 ? -1.f : 1.f;

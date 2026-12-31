@@ -293,7 +293,8 @@ class App {
         DWORD light = 1, len = sizeof light;
         RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                      L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &len);
-        model.dark = c.theme == 2 || (!c.theme && !light);
+        int style = model.visual().theme;
+        model.dark = style == 2 || (!style && !light);
         BOOL enabled = TRUE;
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0);
         model.systemMotion = enabled != FALSE;
@@ -309,10 +310,10 @@ class App {
         c = std::move(next);
         return true;
     }
-    void rebuild(bool applyingSettings = false) {
+    void rebuild() {
         logEvent(L"rebuild");
         // Settings are modeless. A session change must still release or restore the surfaces.
-        if (!applyingSettings && model.modal && !(preferences && (locked || docks.empty()))) {
+        if (model.modal && !(preferences && (locked || docks.empty()))) {
             pendingReset = true;
             return;
         }
@@ -813,23 +814,31 @@ class App {
             if (w)
                 PostQuitMessage(0);
             return 0;
-        case settings::Dialog::applied:
-            if (w || pendingReset)
-                rebuild(true);
-            else {
-                theme();
-                for (auto& d : docks)
-                    d->schedule();
+        case settings::Dialog::previewChanged:
+            if (preferences && preferences->window == HWND(l)) {
+                auto next = preferences->visual(HWND(l));
+                if (next != model.visual()) {
+                    bool geometry = !next.sameLayout(model.visual());
+                    bool first = !model.settingsVisual;
+                    model.settingsVisual = next;
+                    theme();
+                    for (auto& d : docks)
+                        d->updateVisual(geometry, first);
+                    if (!locked)
+                        evaluate();
+                }
             }
             return 0;
         case settings::Dialog::closed:
-            if (w == IDOK) {
+            if (w == IDOK)
                 pendingReset |= preferences->layoutChanged;
-                if (!pendingReset) {
-                    theme();
-                    for (auto& d : docks)
+            if (auto preview = std::exchange(model.settingsVisual, {}); !pendingReset) {
+                theme();
+                for (auto& d : docks)
+                    if (preview)
+                        d->updateVisual(!preview->sameLayout(c), true);
+                    else if (w == IDOK)
                         d->schedule();
-                }
             }
             preferences.reset();
             done();

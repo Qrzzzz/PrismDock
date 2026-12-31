@@ -8,16 +8,26 @@ struct Pin {
     bool operator==(const Pin&) const = default;
 };
 inline const wstring bin = L"shell:RecycleBinFolder", apps = L"shell:AppsFolder\\";
-struct Config {
+struct DockVisual {
+    int side = 0, size = 50, gap = 9, radius = 24, margin = 10, opacity = 96, bend = 18, blur = 4, tint = 22,
+        theme = 0;
+    bool adaptive = false, reflections = true;
+    bool operator==(const DockVisual&) const = default;
+    bool sameLayout(const DockVisual& other) const {
+        return side == other.side && size == other.size && gap == other.gap && margin == other.margin &&
+               adaptive == other.adaptive;
+    }
+};
+struct Config : DockVisual {
+    static constexpr int defaultRecent = 3;
     Mode mode = Mode::Desktop;
     // Appearance bits: dark, acrylic, follow system (overrides dark). Values 0–3 preserve legacy choices.
-    int side = 0, size = 50, gap = 9, radius = 24, margin = 10, opacity = 96, bend = 18, blur = 4, tint = 22,
-        theme = 0, appearance = 6, edgeWidth = 1;
-    bool edge = true, motion = true, eco = false, names = true, adaptive = false;
+    int appearance = 6, edgeWidth = 1;
+    bool edge = true, motion = true, eco = false, names = true;
     bool trashHint = true, genie = false, compactMenu = true, shiftLaunch = true, overflow = false;
     int shortcut = 0, previewDelay = 360, edgeDelay = 0;
     bool wheel = true, dragSwitch = true, pinLock = false, digits = true;
-    bool badges = false, progress = false, reflections = true;
+    bool badges = false, progress = false;
     int recent = 0, recentFiles = 8;
     wstring monitor;
     vector<Pin> pins;
@@ -83,7 +93,7 @@ struct Config {
         overflow = n(L"overflow", 0, 0, 1);
         compactMenu = n(L"compactMenu", 1, 0, 1);
         names = n(L"names", 1, 0, 1);
-        recent = n(L"recent", 3, 0, 8);
+        recent = n(L"recent", defaultRecent, 0, 8);
         recentFiles = n(L"recentFiles", 8, 0, 8);
         adaptive = n(L"adaptive", get(L"size").empty(), 0, 1);
         motion = n(L"motion", 1, 0, 1);

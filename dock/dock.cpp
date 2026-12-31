@@ -96,7 +96,7 @@ integration::Icon status::badge(int number, Mark mark, float dpi) {
 }
 static const wchar_t* dockClass = L"PrismDock.Surface";
 Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
-    l.init(monitor, c);
+    l.init(monitor, model.layoutConfig());
     auto r = l.area;
     WNDCLASSW wc{};
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -224,6 +224,8 @@ void Dock::reorder() {
     size_t count = model.items.size();
     if (l.more >= 0)
         count = std::min(count, size_t(l.more + 1));
+    else if (model.settingsVisual)
+        count = std::min(count, c.pins.size() + l.recentCapacity);
     l.resize(int(count), count > c.pins.size());
     if (tiles.empty())
         extent.value = l.length;
@@ -258,6 +260,44 @@ void Dock::reorder() {
     tiles = std::move(ordered);
     schedule();
 }
+void Dock::updateVisual(bool geometry, bool captureRange) {
+    if (geometry) {
+        auto oldArea = l.area;
+        l.init(l.monitor, model.layoutConfig());
+        bool reposition = !EqualRect(&oldArea, &l.area);
+        if (reposition) {
+            glass.reset();
+            prepared = {};
+            // The previous renderer can still have posted messages for this HWND.
+            MSG message{};
+            while (PeekMessageW(&message, h, FRAME, LOST, PM_REMOVE)) {}
+            if (material != Material::Software)
+                material = Material::Cold;
+            slide = 0;
+            SetWindowPos(h, nullptr, l.area.left, l.area.top, l.area.right - l.area.left,
+                         l.area.bottom - l.area.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if (label)
+            ShowWindow(label, SW_HIDE);
+        KillTimer(h, 6);
+        inside = false;
+        over = -1;
+        reorder();
+        extent = {l.length, 0};
+        for (size_t i = 0; i < tiles.size(); ++i)
+            tiles[i].center = {l.span * .5f + (i + .5f - tiles.size() * .5f) * l.step +
+                                   (i < c.pins.size() ? -.5f : .5f) * l.divider, 0};
+        if (wanted && reposition) {
+            background();
+            captureRange = false;
+        }
+    }
+    if (captureRange && glass && wanted && !model.shareView && !model.snipping) {
+        glass->pause();
+        background();
+    }
+    schedule();
+}
 void Dock::initRenderer() {
     try {
         glass = prepared.valid() ? prepared.get() : std::make_unique<Glass>();
@@ -275,7 +315,8 @@ void Dock::background() {
         initRenderer();
     if (glass && !model.snipping && (!model.shareView || !glass->ready())) {
         // Refraction bends inwards. Only the outermost blur taps extend past the glass.
-        auto crop = l.box(l.span * .5f, l.cross, l.span * .5f, l.icon * .5f + l.pad + c.blur * l.dpi + 2);
+        int blur = model.settingsVisual ? 24 : c.blur;
+        auto crop = l.box(l.span * .5f, l.cross, l.span * .5f, l.icon * .5f + l.pad + blur * l.dpi + 2);
         if (glass->start(crop, c.eco)) {
             material = Material::Real;
             KillTimer(h, 2);
@@ -356,7 +397,8 @@ void Dock::evaluate() {
                         ((held >= 0 && desktop) ||
                          ((model.modal || model.preview.shown()) && wanted && own(GetForegroundWindow())));
     state.edge = edge;
-    bool show = (model.shareView && !state.fullscreen && !state.switching) || visible(c.mode, state);
+    bool show = ((model.shareView || (model.settingsVisual && own(GetForegroundWindow()))) &&
+                 !state.fullscreen && !state.switching) || visible(c.mode, state);
     if (c.mode == Mode::Intelligent && !show && external && !state.fullscreen && !state.switching)
         show = true;
     if (!show && model.keyboard == h)
@@ -467,6 +509,7 @@ void Dock::tick(double now) {
     if (!refresh || next > now)
         return;
     refresh = false;
+    const auto& look = model.visual();
     double dt = now - previous > .1 ? 1. / l.hz : std::max(.001, now - previous);
     if (trace && inside && now - previous < .1)
         logEvent(L"frame_us " + std::to_wstring(int((now - previous) * 1000000)));
@@ -592,7 +635,7 @@ void Dock::tick(double now) {
         sprites.push_back({t.icon && i != l.more ? t.icon->image : nullptr, l.vertical ? b : pos,
                            l.vertical ? pos : b, size * (.68f + .32f * t.entry.value), state.count, factor,
                            t.icon, state.front, i == l.more, state.progress});
-        if (c.reflections && t.zoom.value > .01f) {
+        if (look.reflections && t.zoom.value > .01f) {
             float zoom = std::min(t.zoom.value / .48f, 1.f);
             float distance = std::abs(t.dragCross * t.lift.value) / l.icon;
             sprites.back().reflection = zoom * zoom * std::clamp(1.25f - distance, 0.f, 1.f);
@@ -664,17 +707,18 @@ void Dock::tick(double now) {
         RECT bounds{LONG(i.x - s), LONG(i.y - s), LONG(i.x + s + 1), LONG(i.y + s + 1)};
         UnionRect(&hit, &hit, &bounds);
     }
-    float radius = std::min({c.radius * l.dpi, rx, ry});
+    float radius = std::min({look.radius * l.dpi, rx, ry});
     int margin = int(6 * l.dpi);
     if (glass)
         InflateRect(&hit, margin, margin);
 
-    if (!EqualRect(&lastRegion, &hit)) {
+    if (!EqualRect(&lastRegion, &hit) || regionRadius != int(radius)) {
         auto region =
             CreateRoundRectRgn(hit.left, hit.top, hit.right + 1, hit.bottom + 1, int(radius), int(radius));
         if (!SetWindowRgn(h, region, !glass))
             DeleteObject(region);
         lastRegion = hit;
+        regionRadius = int(radius);
     }
     Params p{float(l.area.right - l.area.left),
              float(l.area.bottom - l.area.top),
@@ -683,13 +727,13 @@ void Dock::tick(double now) {
              l.vertical ? ry : rx,
              l.vertical ? rx : ry,
              radius,
-             shown * c.opacity * .01f,
+             shown * look.opacity * .01f,
              inside ? float(pointer.x) : 0.f,
              inside ? float(pointer.y) : 0.f,
-             float(c.bend),
-             float(c.blur),
+             float(look.bend),
+             float(look.blur),
              float(model.dark),
-             c.tint * .01f,
+             look.tint * .01f,
              0,
              l.dpi};
     p.separator = dividerPos;

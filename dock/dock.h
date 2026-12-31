@@ -9,6 +9,13 @@
 #include "shell/integration.h"
 struct Model {
     Config config;
+    std::optional<DockVisual> settingsVisual;
+    const DockVisual& visual() const { return settingsVisual ? *settingsVisual : config; }
+    Config layoutConfig() const {
+        auto result = config;
+        static_cast<DockVisual&>(result) = visual();
+        return result;
+    }
     vector<Pin> items;
     Recent recent;
     bool shareView = false, snipping = false;
@@ -135,6 +142,7 @@ class Dock {
     LabelSurface floating;
     Genie genie;
     int slide = 0;
+    int regionRadius = -1;
     int labelAxis = 0, labelDigit = 0, numbersOrigin = 0;
     double numbersSince = -1;
     wstring labelText;
@@ -175,6 +183,7 @@ class Dock {
     ~Dock();
     void navigate(UINT key);
     void evaluate();
+    void updateVisual(bool geometry, bool captureRange);
     void sharingChanged();
     void freezeForSnip();
     void dragPreview(const integration::Icon& icon) {

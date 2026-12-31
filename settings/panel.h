@@ -9,7 +9,10 @@ using surface::initialAppearance;
 using surface::Paint;
 using surface::Palette;
 class Panel {
+  public:
     enum Page { General, Layout, Appearance, Apps, About, Lab, Interaction, Keys, All };
+
+  private:
     enum Kind { Nav, Action, Toggle, Selector, Slider, Label, Number, Field, List };
     struct Item {
         int page, id;
@@ -19,11 +22,18 @@ class Panel {
         HWND handle{};
         float hover{}, mark{};
         bool tracking{};
+        bool clipped{};
+        RECT visible{};
     };
     HWND window{};
     Page page = General;
     int style{}, dpi{}, grabOffset{}, pageShift{};
     int baseWidth = 800, baseHeight = 552;
+    static constexpr int contentTop = 70, contentBottom = 472;
+    double scrollOffset{}, scrollTargets[All]{};
+    int scrollLimit{}, thumbGrab{};
+    bool thumbHover{}, thumbDrag{};
+    float thumbMotion{};
     double transitionStart{};
     int direction{}, navY{100}, navStart{100}, navGoal{100};
     double scale{}, lastTick{};
@@ -55,7 +65,16 @@ class Panel {
     void startMotion();
     void animate();
     void shiftPage(int offset);
+    int pageOffset() const { return pageShift - px(int(std::round(scrollOffset))); }
+    RECT viewport() const { return area(198, contentTop, 575, contentBottom - contentTop); }
+    RECT scrollTrack() const { return area(774, contentTop + 4, 22, contentBottom - contentTop - 8); }
+    RECT scrollThumb() const;
+    void scrollTo(double offset, bool immediate = false);
+    bool scrollWheel(WPARAM w, LPARAM l);
+    void revealItem(const Item& item);
     void draw(Paint& p);
+    void drawPage(Paint& p);
+    void drawScrollbar(Paint& p);
     void drawUpdateCard(Paint& p);
     void drawItem(Paint& p, Item& item);
     void paint(HWND h, Item* item, HDC target = nullptr);
@@ -83,6 +102,8 @@ class Panel {
     bool handle(UINT message, WPARAM w, LPARAM l);
     const Palette& theme() const { return colors; }
     int appearance() const { return style; }
+    Page currentPage() const { return page; }
+    static const wchar_t* resetLabel(Page page);
     int listRowHeight() const { return px(52); }
     int hoveredEditRow() const { return hoverEditRow; }
     RECT listEditRect(RECT itemRect) const;

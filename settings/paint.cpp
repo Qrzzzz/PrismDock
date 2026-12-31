@@ -179,30 +179,55 @@ void Panel::draw(Paint& p) {
     p.text(area(79, 30, 110, 23), L"PrismDock", strong, c.text);
     p.text(area(79, 52, 110, 20), version, small, c.muted);
     p.fill(area(8, navY + 12, 3, 18), c.accent, px(2));
-    auto content = [&](int x, int y, int w, int h) {
-        auto r = area(x, y, w, h);
-        OffsetRect(&r, 0, pageShift);
-        return r;
-    };
-    auto title = content(227, 17, 512, 42);
+    auto title = area(227, 17, 512, 42);
     p.text(title, headings[page], heading, c.text);
     if (page == Layout || page == Appearance || page == Apps)
-        p.text(content(460, 17, 306, 42), L"点击数值输入，双击滑块恢复默认值", small, c.muted, DT_RIGHT);
+        p.text(area(460, 17, 306, 42), L"点击数值输入，双击滑块恢复参考值", small, c.muted, DT_RIGHT);
+    auto view = viewport();
+    Paint bodyPaint = p;
+    if (IntersectRect(&bodyPaint.clip, &p.clip, &view)) {
+        if (p.bits)
+            bodyPaint.bits += (bodyPaint.clip.top - p.clip.top) * p.pitch + bodyPaint.clip.left - p.clip.left;
+        int saved = SaveDC(dc);
+        IntersectClipRect(dc, view.left, view.top, view.right, view.bottom);
+        drawPage(bodyPaint);
+        RestoreDC(dc, saved);
+    }
+    drawScrollbar(p);
+    if (dirty) {
+        p.fill(area(442, 508, 6, 6), c.accent, px(3));
+        p.text(area(454, 492, 96, 38), L"有未保存更改", small, c.muted, DT_RIGHT);
+    }
+    p.text(area(20, 433, 162, 49), status.c_str(), small, c.muted, DT_WORDBREAK);
+}
+
+void Panel::drawPage(Paint& p) {
+    auto& c = colors;
+    auto content = [&](int x, int y, int w, int h) {
+        auto r = area(x, y, w, h);
+        OffsetRect(&r, 0, pageOffset());
+        return r;
+    };
     auto divider = [&](int y) { p.fill(content(228, y, 538, 1), mix(c.paper, c.border, .7f)); };
     if (page == General) {
-        divider(281);
-        divider(413);
+        divider(178);
+        divider(290);
     } else if (page == Layout) {
         divider(186);
     } else if (page == Appearance) {
         divider(180);
         divider(242);
     } else if (page == Apps) {
-        divider(125);
-        divider(231);
-        divider(399);
+        divider(211);
+        divider(378);
+        divider(434);
     } else if (page == Interaction) {
-        divider(190);
+        p.text(content(228, 70, 538, 24), L"悬停", strong, c.text);
+        divider(191);
+        p.text(content(228, 202, 190, 30), L"触边唤出", strong, c.text);
+        p.text(content(438, 202, 328, 30), L"在「常规」中选择智能隐藏后可用", small, c.muted, DT_RIGHT);
+        divider(383);
+        p.text(content(228, 392, 538, 24), L"鼠标操作", strong, c.text);
     } else if (page == Keys) {
         p.text(content(228, 64, 450, 28), L"全局唤出程序坞", strong, c.text);
         p.text(content(228, 197, 85, 34), L"常用预设", body, c.muted);
@@ -227,24 +252,37 @@ void Panel::draw(Paint& p) {
         p.text(content(228, 382, 538, 25), L"不访问通知中心，不保存窗口标题。", small, c.muted);
     } else if (page == About) {
         divider(138);
-        DrawIconEx(dc, px(228), px(70) + pageShift, logo, px(56), px(56), 0, nullptr, DI_NORMAL);
+        DrawIconEx(p.dc, px(228), px(70) + pageOffset(), logo, px(56), px(56), 0, nullptr, DI_NORMAL);
         p.text(content(298, 70, 420, 32), L"PrismDock", heading, c.text);
         p.text(content(299, 102, 420, 22), L"Windows x64    ·    MIT License", body, c.muted);
         drawUpdateCard(p);
     }
-    if (dirty) {
-        p.fill(area(442, 508, 6, 6), c.accent, px(3));
-        p.text(area(454, 492, 96, 38), L"有未保存更改", small, c.muted, DT_RIGHT);
-    }
-    p.text(area(20, 433, 162, 49), status.c_str(), small, c.muted, DT_WORDBREAK);
 }
 
+void Panel::drawScrollbar(Paint& p) {
+    if (!scrollLimit)
+        return;
+    auto track = scrollTrack();
+    auto thumb = scrollThumb();
+    int center = (track.left + track.right) / 2;
+    int width = std::max(2, int(std::round(scale * (4 + 4 * thumbMotion))));
+    if (thumbMotion > 0) {
+        auto shade = mix(colors.paper, colors.border, .36f * thumbMotion);
+        int opacity = colors.acrylic ? (colors.dark ? 170 : 205) : -1;
+        p.fill({center - px(5), track.top, center + px(5), track.bottom}, shade, px(5), opacity);
+    }
+    auto ink = mix(colors.border, colors.muted, .52f + .37f * thumbMotion);
+    if (thumbDrag)
+        ink = mix(ink, colors.accent, .55f);
+    int opacity = colors.acrylic ? 205 + int(38 * thumbMotion) : -1;
+    p.fill({center - width / 2, thumb.top, center + (width + 1) / 2, thumb.bottom}, ink, width / 2, opacity);
+}
 
 void Panel::drawUpdateCard(Paint& p) {
     auto& c = colors;
     auto content = [&](int x, int y, int w, int h) {
         auto r = area(x, y, w, h);
-        OffsetRect(&r, 0, pageShift);
+        OffsetRect(&r, 0, pageOffset());
         return r;
     };
     auto danger = c.dark ? RGB(255, 138, 128) : RGB(196, 43, 28);
@@ -312,7 +350,7 @@ void Panel::drawUpdateCard(Paint& p) {
         float ratio = updateBarValue > 0.f ? std::clamp(updateBarValue, 0.f, 1.f) : 0.12f;
         int fillW = std::max(px(18), int(std::round(barW * ratio)));
         p.fill({bar.left, bar.top, std::min<int>(bar.right, bar.left + fillW), bar.bottom}, danger,
-               barRadius);
+                   barRadius);
     } else if (updateProgress.phase == UpdateProgress::UpToDate) {
         p.fill(bar, mix(c.paper, success, c.dark ? .45f : .35f), barRadius);
     }
@@ -615,6 +653,8 @@ void Panel::paint(HWND h, Item* item, HDC target) {
         GetClientRect(h, &r);
     else
         r = ps.rcPaint;
+    if (item && item->clipped)
+        IntersectRect(&r, &r, &item->visible);
     // UxTheme pools the largest buffer. Bound its size even at 200% DPI.
     int bottom = r.bottom;
     int rows = item ? bottom : std::max(64, 262144 / std::max<int>(1, r.right - r.left));
@@ -657,6 +697,29 @@ void Panel::animate() {
     lastTick = now;
     bool more = false;
     bool instant = !motionEnabled();
+    if (!sheet && scrollLimit) {
+        double goal = scrollTargets[page];
+        if (scrollOffset != goal) {
+            scrollOffset += (goal - scrollOffset) * step;
+            if (instant || std::abs(goal - scrollOffset) < .35)
+                scrollOffset = goal;
+            else
+                more = true;
+            shiftPage(pageShift);
+            auto view = area(198, contentTop, 602, contentBottom - contentTop);
+            InvalidateRect(window, &view, FALSE);
+        }
+        float thumbGoal = thumbHover || thumbDrag ? 1.f : 0.f;
+        if (thumbMotion != thumbGoal) {
+            thumbMotion += (thumbGoal - thumbMotion) * step;
+            if (instant || std::abs(thumbMotion - thumbGoal) < .018f)
+                thumbMotion = thumbGoal;
+            else
+                more = true;
+            auto track = scrollTrack();
+            InvalidateRect(window, &track, FALSE);
+        }
+    }
     if (direction) {
         double t = instant ? 0 : std::max(0., 1. - (now - transitionStart) / .205);
         int offset = direction * int(std::round(px(11) * t * t * t));
@@ -734,6 +797,11 @@ void Panel::animate() {
 LRESULT CALLBACK Panel::controlProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) {
     auto& panel = *reinterpret_cast<Panel*>(data);
     auto& it = *std::find_if(panel.items.begin(), panel.items.end(), [&](auto& i) { return i.handle == h; });
+    if (m == WM_MOUSEWHEEL && (it.kind != Selector || !SendMessageW(h, CB_GETDROPPEDSTATE, 0, 0)) &&
+        panel.scrollWheel(w, l))
+        return 0;
+    if (m == WM_SETFOCUS && !panel.sheet)
+        panel.revealItem(it);
     if (id == 150 && panel.recording) {
         if (m == WM_KILLFOCUS)
             panel.setShortcut(panel.binding);
@@ -830,11 +898,9 @@ LRESULT CALLBACK Panel::controlProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR
         return DefSubclassProc(h, m, w, l);
     }
     if (it.kind == Number) {
-        if (m == WM_GETDLGCODE && (w == VK_RETURN || w == VK_ESCAPE))
+        if (m == WM_GETDLGCODE && w == VK_RETURN)
             return DLGC_WANTMESSAGE;
-        if (m == WM_KEYDOWN && (w == VK_RETURN || w == VK_ESCAPE)) {
-            if (w == VK_ESCAPE)
-                SendMessageW(h, EM_SETMODIFY, FALSE, 0);
+        if (m == WM_KEYDOWN && w == VK_RETURN) {
             SetFocus(GetDlgItem(panel.window, int(id) - 40));
             return 0;
         }
