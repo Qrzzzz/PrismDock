@@ -101,11 +101,10 @@ static bool pngIcon() {
     return pixels == std::array<BYTE, 16>{0, 0, 128, 128};
 }
 static int run() {
-    if (status::unread(L"(12) 收件箱") != 12 || status::unread(L"[99+] 消息") != 100 ||
-        status::unread(L"[2026] 项目") || status::progress(L"正在下载 48%") != 48 ||
+    if (status::progress(L"正在下载 48%") != 48 ||
         status::progress(L"已完成 100%") != -1 || status::progress(L"缩放 90%") != -1)
         return 7;
-    puts("PASS title counters and task percentages");
+    puts("PASS task percentages");
     if (!shortcuts())
         return 6;
     puts("PASS shortcut migration and file menu action eligibility");

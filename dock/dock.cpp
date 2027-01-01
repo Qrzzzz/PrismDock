@@ -1,27 +1,17 @@
 #include "dock.h"
 #include "label.h"
 #include <commctrl.h>
-// Icons are square textures. Center the pill vertically and keep its height fixed.
-static constexpr int badgeHeight = 40;
-static int badgeWidth(int number) {
-    return number > 99 ? 72 : number > 9 ? 54 : badgeHeight;
-}
 integration::Icon status::badge(int number, Mark mark, float dpi) {
-    // Cache small antialiased glyphs for both the Direct3D and GDI surfaces.
-    static integration::Icon counts[101];
+    // Cache small antialiased keycap glyphs for both the Direct3D and GDI surfaces.
     static vector<std::pair<int, integration::Icon>> keycaps;
-    bool key = mark != Mark::Unread;
     float scale = std::max(1.f, dpi);
-    int box = key ? keycapBox(scale) : 0;
-    int shadow = key ? keycapShadow(scale) : 0;
-    int cacheKey = key ? ((box << 8) | (int(mark) << 4) | number) : 0;
-    if (key) {
-        for (auto& [k, cached] : keycaps)
-            if (k == cacheKey)
-                return cached;
-    } else if (counts[number])
-        return counts[number];
-    const int d = key ? box + 2 * shadow : badgeWidth(number);
+    int box = keycapBox(scale);
+    int shadow = keycapShadow(scale);
+    int cacheKey = (box << 8) | (int(mark) << 4) | number;
+    for (auto& [k, cached] : keycaps)
+        if (k == cacheKey)
+            return cached;
+    const int d = box + 2 * shadow;
     BITMAPINFO info{{sizeof(BITMAPINFOHEADER), d, -d, 1, 32, BI_RGB}};
     RGBQUAD* bits = nullptr;
     auto dc = CreateCompatibleDC(nullptr);
@@ -31,53 +21,39 @@ integration::Icon status::badge(int number, Mark mark, float dpi) {
         return {};
     }
     auto old = SelectObject(dc, bitmap);
-    RECT bounds = key ? RECT{shadow, shadow - 1, d - shadow, d - shadow - 1} : RECT{0, -1, d, d - 1};
-    int fontPx = key ? std::max(10, int(std::round(12 * scale))) : 28;
+    RECT bounds{shadow, shadow - 1, d - shadow, d - shadow - 1};
+    int fontPx = std::max(10, int(std::round(12 * scale)));
     auto font = CreateFontW(-fontPx, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
                             ANTIALIASED_QUALITY, 0, L"Segoe UI");
     auto previous = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(255, 255, 255));
-    auto text = number > 99 ? L"99+" : std::to_wstring(number);
+    auto text = std::to_wstring(number);
     DrawTextW(dc, text.c_str(), -1, &bounds, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     GdiFlush();
-    if (key) {
-        // Match LabelSurface's matte SDF panel, 1.45 px rim, and soft directional shadow.
-        float radius = 6.5f * scale, half = box * .5f;
-        bool dark = mark == Mark::Dark || mark == Mark::SelectedDark;
-        bool selected = mark == Mark::SelectedLight || mark == Mark::SelectedDark;
-        for (int y = 0; y < d; ++y)
-            for (int x = 0; x < d; ++x) {
-                float dx = std::fabs(x + .5f - d * .5f) - half + radius;
-                float dy = std::fabs(y + .5f - d * .5f) - half + radius;
-                float dist = std::sqrt(std::max(0.f, dx) * std::max(0.f, dx) +
-                                       std::max(0.f, dy) * std::max(0.f, dy)) -
-                             radius + std::min(0.f, std::max(dx, dy));
-                float cover = std::clamp(.5f - dist, 0.f, 1.f);
-                float rim = std::clamp(dist + 1.45f, 0.f, 1.f);
-                float ink = bits[y * d + x].rgbRed / 255.f;
-                float falloff = std::max(0.f, dist) / (3.f * scale);
-                float shade = (.11f + .13f * y / d) * std::exp(-.5f * falloff * falloff);
-                float panel = dark ? (selected ? 46.f : 35.f) + rim * (selected ? 62.f : 47.f)
-                                   : (selected ? 253.f : 250.f) - rim * (selected ? 48.f : 36.f);
-                float fill = cover * (.93f + .07f * ink);
-                BYTE a = BYTE(.5f + 255.f * std::clamp(fill + shade * (1.f - cover), 0.f, 1.f));
-                BYTE v = BYTE(.5f + fill * std::lerp(panel, dark ? 251.f : 27.f, ink));
-                bits[y * d + x] = {v, v, v, a};
-            }
-    } else {
-        constexpr COLORREF color = RGB(255, 59, 48);
-        for (int i = 0; i < d * d; ++i) {
-            float x = i % d + .5f - d / 2, y = i / d + .5f - d / 2;
-            float light = bits[i].rgbRed / 255.f;
-            x = std::max(0.f, std::abs(x) - (d - badgeHeight) * .5f);
-            float dist = std::sqrt(x * x + y * y);
-            float alpha = std::clamp((badgeHeight * .5f - dist) * .65f, 0.f, 1.f);
-            auto blend = [&](BYTE channel) { return BYTE((channel + (255 - channel) * light) * alpha); };
-            bits[i] = {blend(GetBValue(color)), blend(GetGValue(color)), blend(GetRValue(color)),
-                       BYTE(alpha * 255)};
+    // Match LabelSurface's matte SDF panel, 1.45 px rim, and soft directional shadow.
+    float radius = 6.5f * scale, half = box * .5f;
+    bool dark = mark == Mark::Dark || mark == Mark::SelectedDark;
+    bool selected = mark == Mark::SelectedLight || mark == Mark::SelectedDark;
+    for (int y = 0; y < d; ++y)
+        for (int x = 0; x < d; ++x) {
+            float dx = std::fabs(x + .5f - d * .5f) - half + radius;
+            float dy = std::fabs(y + .5f - d * .5f) - half + radius;
+            float dist = std::sqrt(std::max(0.f, dx) * std::max(0.f, dx) +
+                                   std::max(0.f, dy) * std::max(0.f, dy)) -
+                         radius + std::min(0.f, std::max(dx, dy));
+            float cover = std::clamp(.5f - dist, 0.f, 1.f);
+            float rim = std::clamp(dist + 1.45f, 0.f, 1.f);
+            float ink = bits[y * d + x].rgbRed / 255.f;
+            float falloff = std::max(0.f, dist) / (3.f * scale);
+            float shade = (.11f + .13f * y / d) * std::exp(-.5f * falloff * falloff);
+            float panel = dark ? (selected ? 46.f : 35.f) + rim * (selected ? 62.f : 47.f)
+                               : (selected ? 253.f : 250.f) - rim * (selected ? 48.f : 36.f);
+            float fill = cover * (.93f + .07f * ink);
+            BYTE a = BYTE(.5f + 255.f * std::clamp(fill + shade * (1.f - cover), 0.f, 1.f));
+            BYTE v = BYTE(.5f + fill * std::lerp(panel, dark ? 251.f : 27.f, ink));
+            bits[y * d + x] = {v, v, v, a};
         }
-    }
     SelectObject(dc, previous);
     SelectObject(dc, old);
     DeleteObject(font);
@@ -88,10 +64,7 @@ integration::Icon status::badge(int number, Mark mark, float dpi) {
     icon->image = CreateIconIndirect(&ii);
     DeleteObject(mask);
     DeleteObject(bitmap);
-    if (key)
-        keycaps.push_back({cacheKey, icon});
-    else
-        counts[number] = icon;
+    keycaps.push_back({cacheKey, icon});
     return icon;
 }
 static const wchar_t* dockClass = L"PrismDock.Surface";
@@ -646,6 +619,7 @@ void Dock::tick(double now) {
         sprites.push_back({artwork && i != l.more ? artwork->image : nullptr, l.vertical ? b : pos,
                            l.vertical ? pos : b, size * (.68f + .32f * t.entry.value), state.count, factor,
                            artwork, state.front, i == l.more, state.progress});
+        sprites.back().squircle = look.squircleIcons && i != l.more;
         if (look.reflections && (expanded || t.zoom.value > .01f)) {
             float zoom = expanded ? .92f : std::min(t.zoom.value / .48f, 1.f);
             float distance = std::abs(t.dragCross * t.lift.value) / l.icon;
@@ -656,15 +630,6 @@ void Dock::tick(double now) {
         if (i == l.more || i == lifted || model.folderStack.openedAt(h, i))
             continue;
         Sprite tileSprite = sprites[i];
-        if (int unread = i < int(model.running.size()) ? model.running[i].unread : 0) {
-            if (auto icon = status::badge(unread, status::Mark::Unread)) {
-                float height = std::max(tileSprite.size * .35f, 15 * l.dpi);
-                float side = height * badgeWidth(unread) / badgeHeight;
-                sprites.push_back({icon->image, tileSprite.x + tileSprite.size * .56f - side * .5f,
-                                   tileSprite.y - tileSprite.size * .56f + height * .5f, side, 0,
-                                   tileSprite.opacity, icon});
-            }
-        }
         bool eligible = numbered && i < 9 && i < int(c.pins.size());
         bool handedOver = labelVisible && over == i && labelDigit == i + 1;
         bool dodged = previewing;
@@ -699,6 +664,7 @@ void Dock::tick(double now) {
         float side = l.icon * .86f * opening.value;
         sprites.push_back({dragIcon->image, l.vertical ? cross : ghost, l.vertical ? ghost : cross, side,
                            false, .88f * opening.value, dragIcon});
+        sprites.back().squircle = look.squircleIcons;
     }
     if (labelVisible && inside && over >= 0 && over < n) {
         bool popMoving = labelPop.step(1.f, dt, anim, 28.f, 12.f);
@@ -718,7 +684,8 @@ void Dock::tick(double now) {
         RECT bounds{LONG(i.x - s), LONG(i.y - s), LONG(i.x + s + 1), LONG(i.y + s + 1)};
         UnionRect(&hit, &hit, &bounds);
     }
-    float radius = std::min({look.radius * l.dpi, rx, ry});
+    // Concentric Apple-style corner radius: R_dock = R_icon + pad, clamped to half-extents.
+    float radius = std::min({l.icon * 0.2237f + l.pad, rx, ry});
     int margin = int(6 * l.dpi);
     if (glass)
         InflateRect(&hit, margin, margin);

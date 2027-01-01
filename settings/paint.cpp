@@ -283,7 +283,7 @@ void Panel::drawPage(Paint& p) {
         p.text(content(contentLeft, 71, 220, 28), i18n::tr(L"材质预设"), strong, c.text);
         p.text(content(486, 71, 340, 28), i18n::tr(L"即时预览，可继续微调"), small, c.muted, DT_RIGHT);
         divider(160);
-        divider(489);
+        divider(492);
     } else if (page == Backup) {
         divider(134);
         divider(202);
@@ -316,11 +316,11 @@ void Panel::drawPage(Paint& p) {
                c.dark ? RGB(255, 197, 128) : RGB(154, 65, 0));
         p.text(content(contentLeft, 146, contentWidth, 26),
                i18n::tr(L"开启后，单窗口应用会向图标收拢或从图标展开，可能出现闪烁或空白。"), small, c.muted);
-        divider(190);
-        p.text(content(contentLeft, 357, contentWidth, 25), i18n::tr(L"仅识别窗口标题中的数字，部分应用不提供，结果可能有误。"), small,
+        divider(184);
+        p.text(content(contentLeft, 248, contentWidth, 25), i18n::tr(L"仅识别窗口标题中的数字，部分应用不提供，结果可能有误。"), small,
                c.muted);
-        p.text(content(contentLeft, 382, contentWidth, 25), i18n::tr(L"不访问通知中心，不保存窗口标题。"), small, c.muted);
-        divider(418);
+        p.text(content(contentLeft, 273, contentWidth, 25), i18n::tr(L"不访问通知中心，不保存窗口标题。"), small, c.muted);
+        divider(312);
     } else if (page == About) {
         divider(138);
         DrawIconEx(p.dc, px(contentLeft), px(70) + pageOffset(), logo, px(56), px(56), 0, nullptr, DI_NORMAL);
@@ -504,11 +504,11 @@ void Panel::drawItem(Paint& p, Item& it) {
     switch (it.kind) {
     case Label: {
         static constexpr const wchar_t* help[] = {
-            L"手动设置基准尺寸", L"相邻图标的距离", L"程序坞边角弧度", L"距工作区边缘",  L"玻璃整体可见度",
-            L"边缘扭曲程度",     L"背景模糊范围",   L"主题色覆盖程度", L"设为 0 可关闭", L"合计最多占用项数"};
+            L"手动设置基准尺寸", L"相邻图标的距离", L"距工作区边缘",  L"玻璃整体可见度", L"边缘扭曲程度",
+            L"背景模糊范围",     L"主题色覆盖程度", L"设为 0 可关闭", L"合计最多占用项数"};
         const wchar_t* detail = nullptr;
         if (!sheet) {
-            if (id >= 120 && id <= 129)
+            if (id >= 120 && id <= 128)
                 detail = help[id - 120];
             if (id == 160)
                 detail = L"指针在图标上停留多久后展开预览";
@@ -601,8 +601,8 @@ void Panel::drawItem(Paint& p, Item& it) {
         RECT textArea = r;
         textArea.right = std::max<LONG>(textArea.left, r.right - px(58));
         if (!sheet && (id == 16 || id == 31 || id == 35 || id == 11 || id == 32 || id == 18 ||
-                       id == 57 || id == 36 || id == 155 || (id >= 164 && id <= 169) || id == 200 ||
-                       id == 202 || id == 218)) {
+                       id == 57 || id == 36 || id == 155 || (id >= 164 && id <= 166) || id == 168 ||
+                       id == 169 || id == 170 || id == 200 || id == 202 || id == 218)) {
             auto line = textArea;
             line.bottom = px(20);
             p.text(line, caption, body, ink);
@@ -614,8 +614,8 @@ void Panel::drawItem(Paint& p, Item& it) {
                             : id == 164 ? L"在应用图标上滚动，按预览顺序切换同一应用的窗口"
                             : id == 165 ? L"停在图标中央半秒可切换窗口，拖到图标之间仍可固定"
                             : id == 166 ? L"防止拖动排序、拖出删除和拖入固定，仍可在菜单中管理"
-                            : id == 167 ? L"识别标题前的未读数，如「(3) 收件箱」"
                             : id == 169 ? L"图标放大时，附近的玻璃边缘会映出淡淡的图标色"
+                            : id == 170 ? L"仅对无透明边的纯正方形图标应用连续圆角"
                             : id == 168 ? L"识别下载、复制等任务标题中的百分比，在图标下沿显示进度"
                             : id == 200 ? L"点击多窗口应用时可手动打开缩略图"
                             : id == 202 ? L"直接启动应用，能否新开窗口取决于应用本身"
@@ -663,7 +663,7 @@ void Panel::drawItem(Paint& p, Item& it) {
         p.fill({track.left, mid - half, track.right, mid + half}, rest, half);
         if (center > track.left)
             p.fill({track.left, mid - half, center, mid + half}, action, half);
-        int anchor = id == 29 ? track.hi : int(SendMessageW(h, TBM_GETTIC, 0, 0));
+        int anchor = id == 28 ? track.hi : int(SendMessageW(h, TBM_GETTIC, 0, 0));
         for (int v = track.lo; v <= track.hi; ++v) {
             int x = track.x(v);
             if (id == 17) {
@@ -1048,7 +1048,7 @@ LRESULT CALLBACK Panel::controlProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR
             SetFocus(h);
             SliderTrack track(h, panel.px(16));
             if (m == WM_LBUTTONDBLCLK) {
-                SendMessageW(h, TBM_SETPOS, TRUE, id == 29 ? track.hi : SendMessageW(h, TBM_GETTIC, 0, 0));
+                SendMessageW(h, TBM_SETPOS, TRUE, id == 28 ? track.hi : SendMessageW(h, TBM_GETTIC, 0, 0));
                 SendMessageW(panel.window, WM_HSCROLL, TB_THUMBPOSITION, LPARAM(h));
                 return 0;
             }

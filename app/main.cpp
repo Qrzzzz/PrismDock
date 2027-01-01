@@ -361,7 +361,7 @@ class App {
         model.icons.clear();
         model.lastTasks.clear();
         model.wheelUntil = 0;
-        watch::trackTitles = !locked && (c.badges || c.progress);
+        watch::trackTitles = !locked && c.progress;
         if (locked) {
             dismissUndo();
             monitorPointer(false, false);

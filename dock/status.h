@@ -2,31 +2,7 @@
 #include "shell/integration.h"
 
 namespace status {
-// Restrict recognition to explicit counters and task percentages. Never retain the title.
-inline int unread(std::wstring_view title) {
-    if (title.size() < 3)
-        return 0;
-    auto first = title[0];
-    wchar_t close = first == '('     ? ')'
-                    : first == '['   ? ']'
-                    : first == L'（' ? L'）'
-                    : first == L'【' ? L'】'
-                                     : 0;
-    if (!close)
-        return 0;
-    size_t i = 1;
-    int count = 0;
-    while (i < title.size() && i <= 4 && title[i] >= '0' && title[i] <= '9')
-        count = count * 10 + (title[i++] - '0');
-    if (i < title.size() && title[i] == '+') {
-        if (count == 99)
-            count = 100;
-        ++i;
-    }
-    if (i >= title.size() || title[i] != close || (count >= 1900 && count <= 2100))
-        return 0;
-    return std::min(100, count);
-}
+// Restrict recognition to explicit task percentages. Never retain the title.
 inline int progress(std::wstring_view title) {
     auto end = title.find_first_of(L"%％");
     if (end == wstring::npos || !end)
@@ -48,7 +24,7 @@ inline int progress(std::wstring_view title) {
         value = value * 10 + (title[start++] - '0');
     return value < 100 ? value : -1;
 }
-enum class Mark { Unread, Light, Dark, SelectedLight, SelectedDark };
+enum class Mark { Light, Dark, SelectedLight, SelectedDark };
 inline int keycapBox(float dpi) {
     return std::max(16, int(std::round(20 * std::max(1.f, dpi))));
 }

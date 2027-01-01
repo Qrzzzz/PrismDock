@@ -97,16 +97,17 @@ struct Dialog {
     static constexpr int edges[] = {0, 100, 250, 500};
     static constexpr int folderLimits[] = {5, 7, 10, 12};
     static constexpr int DockVisual::* fields[] = {&DockVisual::size,    &DockVisual::gap,
-                                                   &DockVisual::radius,  &DockVisual::margin,
-                                                   &DockVisual::opacity, &DockVisual::bend,
-                                                   &DockVisual::blur,    &DockVisual::tint};
+                                                   &DockVisual::margin,  &DockVisual::opacity,
+                                                   &DockVisual::bend,    &DockVisual::blur,
+                                                   &DockVisual::tint};
     DockVisual visual(HWND h) const {
         DockVisual result;
         result.side = int(SendDlgItemMessageW(h, 13, CB_GETCURSEL, 0, 0));
         result.theme = int(SendDlgItemMessageW(h, 14, CB_GETCURSEL, 0, 0));
         result.adaptive = IsDlgButtonChecked(h, 35) != 0;
         result.reflections = IsDlgButtonChecked(h, 169) != 0;
-        for (int i = 0; i < 8; ++i)
+        result.squircleIcons = IsDlgButtonChecked(h, 170) != 0;
+        for (int i = 0; i < 7; ++i)
             result.*fields[i] = int(SendDlgItemMessageW(h, 20 + i, TBM_GETPOS, 0, 0));
         return result;
     }
@@ -175,10 +176,10 @@ struct Dialog {
         values.push_back(panel.shortcut());
         for (int k : {10, 12, 13, 14, 19, 161, 163, 205, 211, 213, 215, 217})
             values.push_back(int(SendDlgItemMessageW(h, k, CB_GETCURSEL, 0, 0)));
-        for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 57, 58, 59, 155, 164, 165, 166, 167, 168, 169,
+        for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 57, 58, 59, 155, 164, 165, 166, 168, 169, 170,
                       200, 201, 202, 203, 218})
             values.push_back(IsDlgButtonChecked(h, k));
-        for (int k = 20; k <= 28; ++k)
+        for (int k = 20; k <= 27; ++k)
             values.push_back(int(SendDlgItemMessageW(h, k, TBM_GETPOS, 0, 0)));
         return values;
     }
@@ -187,7 +188,7 @@ struct Dialog {
             return false;
         auto focus = GetFocus();
         int field = GetDlgCtrlID(focus);
-        return (field >= 60 && field <= 69 && GetParent(focus) == h &&
+        return (field >= 60 && field <= 68 && GetParent(focus) == h &&
                 SendMessageW(focus, EM_GETMODIFY, 0, 0)) ||
                controls(h) != savedControls || draft != cfg.pins || excluded != cfg.excluded;
     }
@@ -390,27 +391,27 @@ struct Dialog {
             refreshPreview(true);
             return TRUE;
         }
-        static constexpr int lo[] = {24, 0, 0, 0, 25, 0, 0, 0, 0},
-                             hi[] = {100, 32, 70, 150, 100, 42, 24, 95, 8};
-        static constexpr int anchors[] = {50, 9, 24, 10, 96, 18, 4, 22, Config::defaultRecent};
+        static constexpr int lo[] = {24, 0, 0, 25, 0, 0, 0, 0},
+                             hi[] = {100, 32, 150, 100, 42, 24, 95, 8};
+        static constexpr int anchors[] = {50, 9, 10, 96, 18, 4, 22, Config::defaultRecent};
         auto readout = [&](int i) {
             int v = int(send(20 + i, TBM_GETPOS));
             auto text = std::to_wstring(v);
-            if (i == 4 || i == 7)
+            if (i == 3 || i == 6)
                 text += L"%";
-            else if (i < 4)
+            else if (i < 3)
                 text += L" px";
             if (i == 0 && IsDlgButtonChecked(h, 35))
                 text = i18n::tr(L"自动");
             SetDlgItemTextW(h, 60 + i, text.c_str());
         };
         auto syncLimit = [&] {
-            int total = int(send(28, TBM_GETPOS));
-            EnableWindow(GetDlgItem(h, 29), total > 0);
-            EnableWindow(GetDlgItem(h, 69), total > 0);
-            send(29, TBM_SETRANGEMAX, FALSE, std::max(1, total));
-            send(29, TBM_SETPOS, TRUE, std::min(fileLimit, total));
-            SetDlgItemTextW(h, 69, total ? std::to_wstring(std::min(fileLimit, total)).c_str() : L"—");
+            int total = int(send(27, TBM_GETPOS));
+            EnableWindow(GetDlgItem(h, 28), total > 0);
+            EnableWindow(GetDlgItem(h, 68), total > 0);
+            send(28, TBM_SETRANGEMAX, FALSE, std::max(1, total));
+            send(28, TBM_SETPOS, TRUE, std::min(fileLimit, total));
+            SetDlgItemTextW(h, 68, total ? std::to_wstring(std::min(fileLimit, total)).c_str() : L"—");
         };
         auto syncEdge = [&] {
             bool smart = selected(10) == int(Mode::Intelligent);
@@ -439,11 +440,11 @@ struct Dialog {
             send(17, TBM_SETPOS, TRUE, cfg.edgeWidth);
             fileLimit = cfg.recentFiles;
             CheckDlgButton(h, 35, cfg.adaptive);
-            for (int i = 0; i < 9; i++) {
+            for (int i = 0; i < 8; i++) {
                 send(20 + i, TBM_SETRANGE, TRUE, MAKELONG(lo[i], hi[i]));
                 send(20 + i, TBM_CLEARTICS, FALSE);
                 send(20 + i, TBM_SETTIC, 0, anchors[i]);
-                setSlider(i, i < 8 ? cfg.*fields[i] : cfg.recent);
+                setSlider(i, i < 7 ? cfg.*fields[i] : cfg.recent);
             }
             syncLimit();
         };
@@ -508,10 +509,10 @@ struct Dialog {
             static constexpr const wchar_t* scopes[] = {
                 L"语言、显示模式、显示器、触边唤出、交互动画、节能模式和开机自启动。",
                 L"停靠位置、自动适配图标大小、图标大小、图标间距和屏幕边距。",
-                L"设置窗口主题、亚克力背景、程序坞主题、圆角半径、不透明度、折射厚度、磨砂半径、着色强度和图标映色。",
+                L"设置窗口主题、亚克力背景、程序坞主题、不透明度、折射厚度、磨砂半径、着色强度、图标映色和 1:1 实色图标自动圆角。",
                 L"固定项列表、锁定与溢出、固定文件夹设置、最近使用与文件数量上限、黑名单、右键菜单、回收站提示和桌面图标。",
                 L"",
-                L"窗口收放动画、未读消息角标、任务进度和扇形多列网格。",
+                L"窗口收放动画、任务进度和扇形多列网格。",
                 L"悬停名称、缩略图与延迟、Peek、中键关闭缩略图、单击行为、中键启动、滚轮切换、拖放唤出、全局快捷键和数字键快速启动。",
                 L""};
             static_assert(std::size(scopes) == Panel::All);
@@ -572,7 +573,7 @@ struct Dialog {
             case Panel::Layout:
                 select(13, defaults.side);
                 check(35, true);
-                for (int i : {0, 1, 3})
+                for (int i = 0; i < 3; ++i)
                     setSlider(i, defaults.*fields[i]);
                 queuePreview(h);
                 break;
@@ -581,10 +582,10 @@ struct Dialog {
                 select(15, 0);
                 check(16, (defaults.appearance & 2) != 0);
                 panel.applyStyle(defaults.appearance);
-                setSlider(2, defaults.radius);
-                for (int i = 4; i < 8; ++i)
+                for (int i = 3; i < 7; ++i)
                     setSlider(i, defaults.*fields[i]);
                 check(169, defaults.reflections);
+                check(170, defaults.squircleIcons);
                 queuePreview(h);
                 break;
             case Panel::Apps:
@@ -602,7 +603,7 @@ struct Dialog {
                 check(18, defaults.compactMenu);
                 check(58, defaults.trashHint);
                 check(36, false);
-                setSlider(8, Config::defaultRecent);
+                setSlider(7, Config::defaultRecent);
                 fileLimit = defaults.recentFiles;
                 syncLimit();
                 break;
@@ -623,7 +624,6 @@ struct Dialog {
                 break;
             case Panel::Lab:
                 check(59, defaults.genie);
-                check(167, defaults.badges);
                 check(168, defaults.progress);
                 check(218, defaults.folderGrid);
                 break;
@@ -634,14 +634,14 @@ struct Dialog {
             refreshSummaries(h);
             RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
         };
-        if (id == 101 && m == WM_COMMAND && LOWORD(w) >= 60 && LOWORD(w) <= 69 && HIWORD(w) == EN_KILLFOCUS) {
+        if (id == 101 && m == WM_COMMAND && LOWORD(w) >= 60 && LOWORD(w) <= 68 && HIWORD(w) == EN_KILLFOCUS) {
             int i = LOWORD(w) - 60;
             BOOL valid{};
             int value = int(GetDlgItemInt(h, 60 + i, &valid, FALSE));
             if (valid && send(60 + i, EM_GETMODIFY)) {
                 send(20 + i, TBM_SETPOS, TRUE, value);
                 SendMessageW(h, WM_HSCROLL, TB_THUMBPOSITION, LPARAM(GetDlgItem(h, 20 + i)));
-            } else if (i == 9)
+            } else if (i == 8)
                 syncLimit();
             else
                 readout(i);
@@ -660,23 +660,23 @@ struct Dialog {
                 return TRUE;
             }
             int i = GetDlgCtrlID(HWND(l)) - 20;
-            if (i == 9) {
-                fileLimit = int(send(29, TBM_GETPOS));
-                if (fileLimit == send(28, TBM_GETPOS))
+            if (i == 8) {
+                fileLimit = int(send(28, TBM_GETPOS));
+                if (fileLimit == send(27, TBM_GETPOS))
                     fileLimit = 8;
                 syncLimit();
                 panel.setDirty(modified(h));
                 return TRUE;
             }
-            if (i == 8)
+            if (i == 7)
                 syncLimit();
-            if (i < 0 || i > 8)
+            if (i < 0 || i > 7)
                 return FALSE;
             if (i == 0 && LOWORD(w) != TB_ENDTRACK && IsDlgButtonChecked(h, 35))
                 CheckDlgButton(h, 35, BST_UNCHECKED);
             InvalidateRect(HWND(l), nullptr, FALSE);
             readout(i);
-            if (i < 8)
+            if (i < 7)
                 queuePreview(h);
             panel.setDirty(modified(h));
             return TRUE;
@@ -742,9 +742,9 @@ struct Dialog {
             CheckDlgButton(h, 164, cfg.wheel);
             CheckDlgButton(h, 165, cfg.dragSwitch);
             CheckDlgButton(h, 166, cfg.pinLock);
-            CheckDlgButton(h, 167, cfg.badges);
             CheckDlgButton(h, 168, cfg.progress);
             CheckDlgButton(h, 169, cfg.reflections);
+            CheckDlgButton(h, 170, cfg.squircleIcons);
             CheckDlgButton(h, 218, cfg.folderGrid);
             CheckDlgButton(h, 16, (cfg.appearance & 2) != 0);
             draft = cfg.pins;
@@ -784,10 +784,10 @@ struct Dialog {
                             !cfg.sameLayout(look) || cfg.monitor != monitor || cfg.blur != look.blur ||
                             cfg.eco != bool(IsDlgButtonChecked(h, 31)) || cfg.excluded != excluded ||
                             cfg.recentFiles != fileLimit || draft != cfg.pins ||
-                            cfg.recent != int(send(28, TBM_GETPOS));
+                            cfg.recent != int(send(27, TBM_GETPOS));
             Config next = cfg;
             static_cast<DockVisual&>(next) = look;
-            next.recent = int(send(28, TBM_GETPOS));
+            next.recent = int(send(27, TBM_GETPOS));
             next.recentFiles = fileLimit;
             next.names = IsDlgButtonChecked(h, 34);
             next.genie = IsDlgButtonChecked(h, 59);
@@ -800,7 +800,6 @@ struct Dialog {
             next.wheel = IsDlgButtonChecked(h, 164);
             next.dragSwitch = IsDlgButtonChecked(h, 165);
             next.pinLock = IsDlgButtonChecked(h, 166);
-            next.badges = IsDlgButtonChecked(h, 167);
             next.progress = IsDlgButtonChecked(h, 168);
 
             next.hoverPreviews = IsDlgButtonChecked(h, 200);
@@ -815,8 +814,8 @@ struct Dialog {
             next.folderGrid = IsDlgButtonChecked(h, 218);
             next.overflow = IsDlgButtonChecked(h, 57);
             layoutChanged |= next.overflow != cfg.overflow || next.shortcut != cfg.shortcut ||
-                             cfg.edgeDelay != next.edgeDelay || cfg.badges != next.badges ||
-                             cfg.progress != next.progress || cfg.reflections != next.reflections;
+                             cfg.edgeDelay != next.edgeDelay || cfg.progress != next.progress ||
+                             cfg.reflections != next.reflections || cfg.squircleIcons != next.squircleIcons;
             next.pins = draft;
             next.excluded = excluded;
             next.mode = Mode(selected(10));
@@ -961,19 +960,18 @@ struct Dialog {
         if (id == 101) {
             if (k >= 180 && k <= 183) {
                 struct Preset {
-                    int radius, opacity, bend, blur, tint;
+                    int opacity, bend, blur, tint;
                     bool reflections;
                 };
-                static constexpr Preset presets[] = {{28, 94, 36, 6, 14, true},
-                                                     {26, 96, 7, 20, 44, false},
-                                                     {16, 72, 3, 2, 9, false},
-                                                     {16, 100, 0, 0, 95, false}};
+                static constexpr Preset presets[] = {{94, 36, 6, 14, true},
+                                                     {96, 7, 20, 44, false},
+                                                     {72, 3, 2, 9, false},
+                                                     {100, 0, 0, 95, false}};
                 const auto& preset = presets[k - 180];
-                setSlider(2, preset.radius);
-                setSlider(4, preset.opacity);
-                setSlider(5, preset.bend);
-                setSlider(6, preset.blur);
-                setSlider(7, preset.tint);
+                setSlider(3, preset.opacity);
+                setSlider(4, preset.bend);
+                setSlider(5, preset.blur);
+                setSlider(6, preset.tint);
                 CheckDlgButton(h, 169, preset.reflections);
                 queuePreview(h);
             }
@@ -1037,7 +1035,7 @@ struct Dialog {
             if (k == 35)
                 readout(0);
             if (((k == 13 || k == 14) && HIWORD(w) == CBN_SELCHANGE) ||
-                ((k == 35 || k == 169) && HIWORD(w) == BN_CLICKED))
+                ((k == 35 || k == 169 || k == 170) && HIWORD(w) == BN_CLICKED))
                 queuePreview(h);
             if (k == 39)
                 resetPage();

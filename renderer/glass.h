@@ -28,6 +28,7 @@ struct Sprite {
     bool more = false;
     int progress = -1;
     float reflection = 0;
+    bool squircle = false;
     void marks(float dpi, bool vertical, float inward, bool dark, const auto& draw) const {
         if (more) {
             float d = size * .105f;
@@ -94,6 +95,7 @@ class Glass {
         std::weak_ptr<void> owner;
         ComPtr<ID3D11ShaderResourceView> view;
         std::array<IconColor, 4> colors; // left, right, top, bottom
+        bool squircle = false;
     };
     vector<Bitmap> cache;
     // The UI hands off only the latest frame; never queue a backlog behind Present.
