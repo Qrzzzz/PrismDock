@@ -216,7 +216,7 @@ void Panel::draw(Paint& p) {
         int sepPad = px(10);
         int availTotal = std::max(px(120), maxRight - startX);
         int subW = std::min<int>(subSz.cx + px(4), availTotal - px(64));
-        int parentMaxW = std::max(px(40), availTotal - subW - sepSz.cx - 2 * sepPad);
+        int parentMaxW = std::max<int>(px(40), availTotal - subW - int(sepSz.cx) - 2 * sepPad);
         int parentW = std::min<int>(parentSz.cx + px(4), parentMaxW);
 
         RECT parentBox{startX, px(17), startX + parentW, px(59)};

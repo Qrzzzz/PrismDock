@@ -35,7 +35,7 @@ class Panel {
     int baseWidth = 860, baseHeight = 552;
     static constexpr int railWidth = 224, contentLeft = 256, contentWidth = 570;
     static constexpr int contentTop = 70, contentBottom = 472;
-    double scrollOffset{}, scrollTargets[All + SubCount]{};
+    double scrollOffset{}, scrollTargets[int(All) + int(SubCount)]{};
     int scrollLimit{}, thumbGrab{};
     bool thumbHover{}, thumbDrag{};
     RECT backRect{}, parentCrumbRect{};
