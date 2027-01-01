@@ -14,6 +14,24 @@ const wchar_t* emptyCaption(bool loading, bool unreadable) {
     return unreadable ? L"无法读取文件夹" : L"此文件夹为空";
 }
 
+wstring folderDisplayName(fs::path path) {
+    if (!path.has_filename())
+        path = path.parent_path();
+    if (path.empty())
+        return {};
+    if (path == path.root_path())
+        return path.wstring();
+    return path.filename().wstring();
+}
+
+HBITMAP zeroMask(int w, int h) {
+    if (w <= 0 || h <= 0)
+        return nullptr;
+    int stride = ((w + 15) / 16) * 2;
+    vector<BYTE> zeros(size_t(stride) * h, 0);
+    return CreateBitmap(w, h, 1, 1, zeros.data());
+}
+
 float sdRoundBox(float px, float py, float bx, float by, float r) {
     float dx = std::fabs(px) - bx + r;
     float dy = std::fabs(py) - by + r;
@@ -56,6 +74,11 @@ float sdShareArrow(float x, float y) {
     float cut = x - 0.12f;
     float stem = std::max({outer, inner, cut});
     return std::min(head, stem);
+}
+
+inline RGBQUAD makePremul(float r, float g, float b, float a) {
+    return {BYTE(std::clamp(b + 0.5f, 0.f, 255.f)), BYTE(std::clamp(g + 0.5f, 0.f, 255.f)),
+            BYTE(std::clamp(r + 0.5f, 0.f, 255.f)), BYTE(std::clamp(a * 255.f + 0.5f, 0.f, 255.f))};
 }
 
 inline void blendOver(RGBQUAD& dst, float sr, float sg, float sb, float sa) {
@@ -224,7 +247,7 @@ integration::Icon shellItemIcon(const fs::path& path, int side) {
         return {};
     BITMAP info{};
     GetObjectW(bmp, sizeof info, &info);
-    auto mask = CreateBitmap(info.bmWidth, info.bmHeight, 1, 1, nullptr);
+    auto mask = zeroMask(info.bmWidth, info.bmHeight);
     ICONINFO iconInfo{TRUE, 0, 0, mask, bmp};
     auto icon = std::make_shared<integration::Asset>();
     if (mask)
@@ -256,7 +279,7 @@ integration::Icon typeIcon(const wstring& name, DWORD attributes) {
     return icon;
 }
 
-// Middle-ellipsis preserving the file extension, like iPadOS Dock Stacks.
+// Middle-ellipsis preserving the file extension or "(共 N 项)" suffix.
 std::pair<wstring, bool> fitMiddleEllipsis(HDC dc, const wstring& text, int maxWidth) {
     SIZE extent{};
     if (text.empty() || !GetTextExtentPoint32W(dc, text.c_str(), int(text.size()), &extent) ||
@@ -264,8 +287,12 @@ std::pair<wstring, bool> fitMiddleEllipsis(HDC dc, const wstring& text, int maxW
         return {text, false};
     const wstring dots = L"\u2026";
     size_t len = text.size();
+    size_t countSuffix = text.rfind(L"（共 ");
     size_t dot = text.rfind(L'.');
-    size_t tailMin = (dot != wstring::npos && dot > 0 && len - dot <= 8) ? (len - dot + 3) : 6;
+    size_t tailMin = (countSuffix != wstring::npos && countSuffix > 0 && len - countSuffix <= 16)
+                         ? (len - countSuffix + 2)
+                   : (dot != wstring::npos && dot > 0 && len - dot <= 8) ? (len - dot + 3)
+                                                                         : 6;
     tailMin = std::min(tailMin, len / 2);
     size_t lo = 1, hi = len - 1;
     wstring best = dots;
@@ -303,6 +330,7 @@ struct FolderStack::Job {
     std::atomic<bool> canceled{};
     std::mutex lock;
     vector<Entry> entries;
+    int totalCount{};
     bool unreadable{};
 };
 
@@ -314,6 +342,7 @@ void FolderStack::enumerate(std::shared_ptr<Job> job, fs::path folder, int limit
     };
     double start = seconds();
     vector<File> newest;
+    int totalCount = 0;
     WIN32_FIND_DATAW data{};
     auto find = FindFirstFileExW((folder / L"*").c_str(), FindExInfoBasic, &data, FindExSearchNameMatch,
                                  nullptr, 0);
@@ -327,6 +356,7 @@ void FolderStack::enumerate(std::shared_ptr<Job> job, fs::path folder, int limit
             if ((data.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) ||
                 !wcscmp(data.cFileName, L".") || !wcscmp(data.cFileName, L".."))
                 continue;
+            ++totalCount;
             File file{data.cFileName, data.ftLastWriteTime, data.dwFileAttributes};
             auto before =
                 std::lower_bound(newest.begin(), newest.end(), file, [](const File& a, const File& b) {
@@ -359,6 +389,7 @@ void FolderStack::enumerate(std::shared_ptr<Job> job, fs::path folder, int limit
         {
             std::lock_guard lock(job->lock);
             job->entries = entries;
+            job->totalCount = totalCount;
             job->unreadable = inaccessible;
         }
         posted = true;
@@ -447,6 +478,292 @@ void FolderStack::prepareText(Cell& cell, const wstring& text, int maxWidth) {
     cell.caption = std::move(mask);
 }
 
+void FolderStack::bakeCapsule(Cell& cell) const {
+    float halfW = cell.capW * 0.5f;
+    float halfH = cell.capH * 0.5f;
+    float radius = std::min(halfH, 9.5f * dpi);
+    float shadowRad = 4.2f * dpi;
+    float shadowOffY = 2.0f * dpi;
+    int pad = std::max(4, int(std::ceil(14.f * dpi)));
+    int extraBottom = int(std::ceil(shadowOffY));
+    int w = int(std::ceil(cell.capW)) + 2 * pad;
+    int h = int(std::ceil(cell.capH)) + 2 * pad + extraBottom;
+
+    CachedSprite sprite;
+    sprite.width = w;
+    sprite.height = h;
+    sprite.centerX = w * 0.5f;
+    sprite.centerY = pad + halfH;
+    sprite.normal.resize(size_t(w) * h);
+    sprite.hovered.resize(size_t(w) * h);
+
+    bool dark = darkMode;
+    float base0 = dark ? 35.f : 249.f, base1 = dark ? 58.f : 255.f;
+    float rim0 = dark ? 47.f : -36.f, rim1 = dark ? 84.f : -60.f;
+    float ink0 = dark ? 248.f : 27.f, ink1 = dark ? 255.f : 12.f;
+    float alpha0 = dark ? 0.91f : 0.92f, alpha1 = dark ? 0.97f : 0.98f;
+    float sh0 = dark ? 0.23f : 0.15f, sh1 = sh0 * 1.22f;
+
+    int tw = cell.caption.width, th = cell.caption.height;
+    float textHalfW = tw * 0.25f, textHalfH = th * 0.25f;
+
+    for (int y = 0; y < h; ++y) {
+        float ly = y + 0.5f - sprite.centerY;
+        float sly = ly - shadowOffY;
+        for (int x = 0; x < w; ++x) {
+            float lx = x + 0.5f - sprite.centerX;
+            float d = sdRoundBox(lx, ly, halfW, halfH, radius);
+            if (d > pad)
+                continue;
+            float cover = std::clamp(0.5f - d, 0.f, 1.f);
+            float shFactor = 0.f;
+            if (cover < 1.f) {
+                float sd = sdRoundBox(lx, sly, halfW, halfH, radius);
+                float falloff = std::max(0.f, sd) / shadowRad;
+                if (falloff < 3.4f) {
+                    float ny = std::clamp((sly + halfH) / (2.f * halfH), 0.f, 1.f);
+                    shFactor = (0.65f + 0.35f * ny) * std::exp(-0.5f * falloff * falloff);
+                }
+            }
+            if (cover <= 0.f && shFactor <= 0.002f)
+                continue;
+            float ink = 0.f;
+            if (cover > 0.f && tw > 0 && th > 0 && std::fabs(lx) <= textHalfW + 1.f &&
+                std::fabs(ly) <= textHalfH + 1.f) {
+                float u = (lx + textHalfW) * 2.f - 0.5f;
+                float v = (ly + textHalfH) * 2.f - 0.5f;
+                ink = sampleMaskBilinear(cell.caption.alpha, tw, th, u, v);
+            }
+            float rim = std::clamp(d + 1.45f, 0.f, 1.f);
+            size_t idx = size_t(y) * w + x;
+
+            float fill0 = cover * (alpha0 + (1.f - alpha0) * ink);
+            float outA0 = std::clamp(fill0 + sh0 * shFactor * (1.f - cover), 0.f, 1.f);
+            float val0 = fill0 * std::lerp(base0 + rim * rim0, ink0, ink);
+            sprite.normal[idx] = makePremul(val0, val0, val0, outA0);
+
+            float fill1 = cover * (alpha1 + (1.f - alpha1) * ink);
+            float outA1 = std::clamp(fill1 + sh1 * shFactor * (1.f - cover), 0.f, 1.f);
+            float val1 = fill1 * std::lerp(base1 + rim * rim1, ink1, ink);
+            sprite.hovered[idx] = makePremul(val1, val1, val1, outA1);
+        }
+    }
+    cell.capSprite = std::move(sprite);
+}
+
+void FolderStack::bakeArtwork(Cell& cell) const {
+    const auto& art = cell.artwork;
+    if (!art.width || !art.height || art.pixels.empty()) {
+        cell.picSprite = {};
+        return;
+    }
+    bool dark = darkMode;
+    float halfW = art.width * 0.5f;
+    float halfH = art.height * 0.5f;
+    float shadowOffY = 2.6f * dpi;
+    int extraBottom = int(std::ceil(shadowOffY));
+
+    if (art.card) {
+        float radius = std::min({9.5f * dpi, halfW * 0.28f, halfH * 0.28f});
+        float shadowRad = 5.2f * dpi;
+        int pad = std::max(4, int(std::ceil(16.f * dpi)));
+        int w = art.width + 2 * pad;
+        int h = art.height + 2 * pad + extraBottom;
+
+        CachedSprite sprite;
+        sprite.width = w;
+        sprite.height = h;
+        sprite.centerX = w * 0.5f;
+        sprite.centerY = pad + halfH;
+        sprite.normal.resize(size_t(w) * h);
+        sprite.hovered.resize(size_t(w) * h);
+
+        float sh0 = dark ? 0.30f : 0.20f, sh1 = sh0 * 1.18f;
+        float rimA0 = dark ? 0.20f : 0.11f, rimA1 = dark ? 0.38f : 0.19f;
+        float rimTone = dark ? 255.f : 0.f;
+        float bg = dark ? 245.f : 255.f;
+
+        for (int y = 0; y < h; ++y) {
+            float ly = y + 0.5f - sprite.centerY;
+            float sly = ly - shadowOffY;
+            for (int x = 0; x < w; ++x) {
+                float lx = x + 0.5f - sprite.centerX;
+                float d = sdRoundBox(lx, ly, halfW, halfH, radius);
+                if (d > pad)
+                    continue;
+                float cover = std::clamp(0.5f - d, 0.f, 1.f);
+                float shFactor = 0.f;
+                if (cover < 1.f) {
+                    float sd = sdRoundBox(lx, sly, halfW, halfH, radius);
+                    float falloff = std::max(0.f, sd) / shadowRad;
+                    if (falloff < 3.4f) {
+                        float ny = std::clamp((sly + halfH) / (2.f * halfH), 0.f, 1.f);
+                        shFactor = (0.65f + 0.35f * ny) * std::exp(-0.5f * falloff * falloff);
+                    }
+                }
+                if (cover <= 0.f && shFactor <= 0.002f)
+                    continue;
+                size_t idx = size_t(y) * w + x;
+                if (cover <= 0.f) {
+                    sprite.normal[idx] = makePremul(0.f, 0.f, 0.f, sh0 * shFactor);
+                    sprite.hovered[idx] = makePremul(0.f, 0.f, 0.f, sh1 * shFactor);
+                    continue;
+                }
+                float u = lx + halfW - 0.5f;
+                float v = ly + halfH - 0.5f;
+                float sr, sg, sb, sa;
+                sampleBgraBilinear(art.pixels, art.width, art.height, u, v, true, sr, sg, sb, sa);
+                float invSa = 1.f - sa;
+                float cr0 = sr + bg * invSa, cg0 = sg + bg * invSa, cb0 = sb + bg * invSa;
+                float cr1 = std::min(255.f, cr0 + 12.f);
+                float cg1 = std::min(255.f, cg0 + 12.f);
+                float cb1 = std::min(255.f, cb0 + 12.f);
+                float rimBand = std::clamp(d + 1.15f, 0.f, 1.f);
+                float r0 = std::lerp(cr0, rimTone, rimBand * rimA0) * cover;
+                float g0 = std::lerp(cg0, rimTone, rimBand * rimA0) * cover;
+                float b0 = std::lerp(cb0, rimTone, rimBand * rimA0) * cover;
+                float r1 = std::lerp(cr1, rimTone, rimBand * rimA1) * cover;
+                float g1 = std::lerp(cg1, rimTone, rimBand * rimA1) * cover;
+                float b1 = std::lerp(cb1, rimTone, rimBand * rimA1) * cover;
+                float outA0 = std::clamp(cover + sh0 * shFactor * (1.f - cover), 0.f, 1.f);
+                float outA1 = std::clamp(cover + sh1 * shFactor * (1.f - cover), 0.f, 1.f);
+                sprite.normal[idx] = makePremul(r0, g0, b0, outA0);
+                sprite.hovered[idx] = makePremul(r1, g1, b1, outA1);
+            }
+        }
+        cell.picSprite = std::move(sprite);
+        return;
+    }
+
+    // Floating transparent icon: bake silhouette shadow + premultiplied artwork once.
+    int pad = art.shadowPad + 2;
+    int sw = art.width + 2 * art.shadowPad;
+    int sh = art.height + 2 * art.shadowPad;
+    int w = art.width + 2 * pad;
+    int h = art.height + 2 * pad + extraBottom;
+
+    CachedSprite sprite;
+    sprite.width = w;
+    sprite.height = h;
+    sprite.centerX = w * 0.5f;
+    sprite.centerY = pad + halfH;
+    sprite.normal.resize(size_t(w) * h);
+    sprite.hovered.resize(size_t(w) * h);
+
+    float sh0 = dark ? 0.25f : 0.16f, sh1 = sh0 * 1.20f;
+    for (int y = 0; y < h; ++y) {
+        float ly = y + 0.5f - sprite.centerY;
+        float sly = ly - shadowOffY;
+        for (int x = 0; x < w; ++x) {
+            float lx = x + 0.5f - sprite.centerX;
+            size_t idx = size_t(y) * w + x;
+            RGBQUAD px0{}, px1{};
+            if (!art.shadow.empty()) {
+                float su = lx + sw * 0.5f - 0.5f;
+                float sv = sly + sh * 0.5f - 0.5f;
+                float sMask = sampleMaskBilinear(art.shadow, sw, sh, su, sv);
+                if (sMask > 0.002f) {
+                    px0 = makePremul(0.f, 0.f, 0.f, sMask * sh0);
+                    px1 = makePremul(0.f, 0.f, 0.f, sMask * sh1);
+                }
+            }
+            float u = lx + halfW - 0.5f;
+            float v = ly + halfH - 0.5f;
+            float sr, sg, sb, sa;
+            sampleBgraBilinear(art.pixels, art.width, art.height, u, v, false, sr, sg, sb, sa);
+            if (sa > 0.002f) {
+                blendOver(px0, sr, sg, sb, sa);
+                float lift = 18.f * sa;
+                blendOver(px1, std::min(255.f * sa, sr + lift), std::min(255.f * sa, sg + lift),
+                          std::min(255.f * sa, sb + lift), sa);
+            }
+            sprite.normal[idx] = px0;
+            sprite.hovered[idx] = px1;
+        }
+    }
+    cell.picSprite = std::move(sprite);
+}
+
+void FolderStack::bakeExplorer() {
+    float R = explorer.picW * 0.5f;
+    float shadowRad = 5.0f * dpi;
+    float shadowOffY = 2.6f * dpi;
+    int pad = std::max(4, int(std::ceil(16.f * dpi)));
+    int extraBottom = int(std::ceil(shadowOffY));
+    int w = int(std::ceil(explorer.picW)) + 2 * pad;
+    int h = int(std::ceil(explorer.picH)) + 2 * pad + extraBottom;
+
+    CachedSprite sprite;
+    sprite.width = w;
+    sprite.height = h;
+    sprite.centerX = w * 0.5f;
+    sprite.centerY = pad + R;
+    sprite.normal.resize(size_t(w) * h);
+    sprite.hovered.resize(size_t(w) * h);
+
+    bool dark = darkMode;
+    float base0 = dark ? 42.f : 247.f, base1 = dark ? 64.f : 255.f;
+    float rim0 = dark ? 52.f : -36.f, rim1 = dark ? 76.f : -52.f;
+    float alpha0 = dark ? 0.87f : 0.90f, alpha1 = dark ? 0.94f : 0.96f;
+    float arrow0 = dark ? 245.f : 36.f, arrow1 = dark ? 255.f : 18.f;
+    float sh0 = dark ? 0.28f : 0.18f, sh1 = sh0 * 1.16f;
+
+    for (int y = 0; y < h; ++y) {
+        float ly = y + 0.5f - sprite.centerY;
+        float sly = ly - shadowOffY;
+        for (int x = 0; x < w; ++x) {
+            float lx = x + 0.5f - sprite.centerX;
+            float d = std::hypot(lx, ly) - R;
+            if (d > pad)
+                continue;
+            float cover = std::clamp(0.5f - d, 0.f, 1.f);
+            float shFactor = 0.f;
+            if (cover < 1.f) {
+                float sd = std::hypot(lx, sly) - R;
+                float falloff = std::max(0.f, sd) / shadowRad;
+                if (falloff < 3.4f) {
+                    float ny = std::clamp((sly + R) / (2.f * R), 0.f, 1.f);
+                    shFactor = (0.65f + 0.35f * ny) * std::exp(-0.5f * falloff * falloff);
+                }
+            }
+            if (cover <= 0.f && shFactor <= 0.002f)
+                continue;
+            float arrowCover = 0.f;
+            float sheen = 0.f;
+            if (cover > 0.f) {
+                float ad = sdShareArrow(lx / R, ly / R) * R;
+                arrowCover = std::clamp(0.5f - ad, 0.f, 1.f);
+                sheen = (dark ? 8.f : 4.f) * std::clamp(-ly / R, 0.f, 1.f);
+            }
+            float rim = std::clamp(d + 1.45f, 0.f, 1.f);
+            size_t idx = size_t(y) * w + x;
+
+            float panel0 = std::clamp(base0 + sheen + rim * rim0, 0.f, 255.f);
+            float fill0 = cover * (alpha0 + (1.f - alpha0) * arrowCover);
+            float outA0 = std::clamp(fill0 + sh0 * shFactor * (1.f - cover), 0.f, 1.f);
+            float val0 = fill0 * std::lerp(panel0, arrow0, arrowCover);
+            sprite.normal[idx] = makePremul(val0, val0, val0, outA0);
+
+            float panel1 = std::clamp(base1 + sheen + rim * rim1, 0.f, 255.f);
+            float fill1 = cover * (alpha1 + (1.f - alpha1) * arrowCover);
+            float outA1 = std::clamp(fill1 + sh1 * shFactor * (1.f - cover), 0.f, 1.f);
+            float val1 = fill1 * std::lerp(panel1, arrow1, arrowCover);
+            sprite.hovered[idx] = makePremul(val1, val1, val1, outA1);
+        }
+    }
+    explorer.picSprite = std::move(sprite);
+}
+
+void FolderStack::rebakeSprites() {
+    for (auto& cell : cells) {
+        bakeCapsule(cell);
+        if (!entries.empty())
+            bakeArtwork(cell);
+    }
+    bakeCapsule(explorer);
+    bakeExplorer();
+}
+
 void FolderStack::syncArtwork() {
     auto* factory = wicFactory();
     if (!factory)
@@ -459,6 +776,7 @@ void FolderStack::syncArtwork() {
         auto& cell = cells[i];
         if (!entry.icon || !entry.icon->image) {
             cell.artwork = {};
+            cell.picSprite = {};
             cell.decodedIcon = nullptr;
             continue;
         }
@@ -469,6 +787,7 @@ void FolderStack::syncArtwork() {
         cell.decodedThumbnail = entry.thumbnail;
         cell.decodedDirectory = entry.directory;
         cell.artwork = {};
+        cell.picSprite = {};
 
         ComPtr<IWICBitmap> wicBmp;
         ComPtr<IWICFormatConverter> converter;
@@ -531,6 +850,7 @@ void FolderStack::syncArtwork() {
         cell.artwork = std::move(art);
         cell.picW = float(dstW);
         cell.picH = float(dstH);
+        bakeArtwork(cell);
     }
 }
 
@@ -543,13 +863,14 @@ bool FolderStack::arrange() {
     int width = work.right - work.left;
     int maxLabel = vertical() ? px(154) : std::min(px(232), width / 2 - thumbnail - px(24));
     maxLabel = std::max(maxLabel, px(110));
+    int maxExplorerLabel = vertical() ? maxLabel : std::max(maxLabel, std::min(px(276), width / 2 - thumbnail - px(24)));
     int textPadX = px(12);
     int stride = vertical() ? px(164) : px(86);
     int center = vertical() ? (anchor.top + anchor.bottom) / 2 : (anchor.left + anchor.right) / 2;
     int start = (side == 0 ? anchor.top : side == 1 ? anchor.bottom : side == 2 ? anchor.right : anchor.left);
     int count = std::max(1, int(entries.size()));
     bool namesLeft = !vertical() &&
-                     (center - work.left >= maxLabel + thumbnail / 2 + gap + margin ||
+                     (center - work.left >= maxExplorerLabel + thumbnail / 2 + gap + margin ||
                       center * 2 >= work.left + work.right);
     int curveDirection = vertical() ? (center * 2 > work.top + work.bottom ? -1 : 1) : (namesLeft ? 1 : -1);
 
@@ -564,11 +885,11 @@ bool FolderStack::arrange() {
         maxSweep = std::min(maxSweep, float(std::max(0, room)));
     }
 
-    auto makeCell = [&](int i, bool top, const wstring& text) {
+    auto makeCell = [&](int i, bool top, const wstring& text, int labelLimit) {
         Cell cell;
-        prepareText(cell, text, maxLabel - 2 * textPadX);
+        prepareText(cell, text, labelLimit - 2 * textPadX);
         int textVisualW = (cell.caption.width + 1) / 2;
-        int capW = std::clamp(textVisualW + 2 * textPadX, px(48), maxLabel);
+        int capW = std::clamp(textVisualW + 2 * textPadX, px(48), labelLimit);
         int size = top ? button : thumbnail;
 
         float t = float(i) / std::max(1, count);
@@ -605,8 +926,8 @@ bool FolderStack::arrange() {
             cell.capW = float(capW);
             cell.capH = float(capH);
         } else {
-            int minX = work.left + margin + size / 2 + (namesLeft ? maxLabel + gap : 0);
-            int maxX = work.right - margin - size / 2 - (namesLeft ? 0 : maxLabel + gap);
+            int minX = work.left + margin + size / 2 + (namesLeft ? maxExplorerLabel + gap : 0);
+            int maxX = work.right - margin - size / 2 - (namesLeft ? 0 : maxExplorerLabel + gap);
             float x = std::clamp(center + sweep, float(minX), float(std::max(minX, maxX)));
             cell.picX = x;
             cell.picY = along;
@@ -623,16 +944,27 @@ bool FolderStack::arrange() {
         return cell;
     };
 
+    wstring folderName = folderDisplayName(folder);
+    bool hasOverflow = !loading && totalCount > int(entries.size());
+    explorerFullCaption = folderName.empty() ? wstring(L"在资源管理器中打开")
+                                             : (L"在资源管理器中打开“" + folderName + L"”");
+    if (hasOverflow)
+        explorerFullCaption += L"（共 " + std::to_wstring(totalCount) + L" 项）";
+    wstring explorerLabel = explorerFullCaption;
+    if (vertical())
+        explorerLabel = hasOverflow ? (L"打开全部（共 " + std::to_wstring(totalCount) + L" 项）")
+                                    : wstring(L"在资源管理器中打开");
+
     cells.clear();
     RECT bounds{};
     for (int i = 0; i < count; ++i) {
         wstring text = entries.empty() ? wstring(emptyCaption(loading, unreadable)) : entries[i].name;
-        auto& row = cells.emplace_back(makeCell(i, false, text));
+        auto& row = cells.emplace_back(makeCell(i, false, text, maxLabel));
         if (!entries.empty())
             include(bounds, rotatedBounds(row.picX, row.picY, row.picW, row.picH, row.angle));
         include(bounds, rotatedBounds(row.capX, row.capY, row.capW, row.capH, row.angle));
     }
-    explorer = makeCell(count, true, L"在资源管理器中打开");
+    explorer = makeCell(count, true, explorerLabel, maxExplorerLabel);
     include(bounds, rotatedBounds(explorer.picX, explorer.picY, explorer.picW, explorer.picH, explorer.angle));
     include(bounds, rotatedBounds(explorer.capX, explorer.capY, explorer.capW, explorer.capH, explorer.angle));
 
@@ -668,6 +1000,7 @@ bool FolderStack::arrange() {
     anchorY = (anchor.top + anchor.bottom) * 0.5f - bounds.top;
 
     syncArtwork();
+    rebakeSprites();
 
     if (bitmap && bounds.right - bounds.left == frame.right - frame.left &&
         bounds.bottom - bounds.top == frame.bottom - frame.top) {
@@ -727,290 +1060,142 @@ void FolderStack::render() {
         return;
     std::fill_n(bits, size_t(W) * H, RGBQUAD{});
 
-    bool dark = darkMode;
-    float scaleDpi = dpi;
-
-    auto drawCapsule = [&](const Cell& cell, float p, float h) {
-        float alpha = std::clamp(p * 1.45f, 0.f, 1.f);
-        if (alpha <= 0.002f)
+    // Pure affine bilinear blit of pre-rendered normal/hovered sprites (zero per-frame SDF/exp).
+    auto blitSprite = [&](const CachedSprite& sprite, float cx, float cy, float sc, float angle, float alpha,
+                          float h) {
+        if (!sprite.width || !sprite.height || sprite.normal.empty() || alpha <= 0.002f)
             return;
-        float sc = std::max(0.1f, std::lerp(0.55f, 1.f, p) * (1.f + 0.025f * h));
-        float cx = std::lerp(anchorX, cell.capX, p);
-        float cy = std::lerp(anchorY, cell.capY, p);
-        float angle = cell.angle * std::clamp(p, 0.f, 1.15f);
         float cosA = std::cos(angle), sinA = std::sin(angle);
         float invSc = 1.f / sc;
+        float du_dx = cosA * invSc, dv_dx = -sinA * invSc;
+        float du_dy = sinA * invSc, dv_dy = cosA * invSc;
 
-        float halfW = cell.capW * 0.5f;
-        float halfH = cell.capH * 0.5f;
-        float radius = std::min(halfH, 9.5f * scaleDpi);
-        float shadowRad = 4.2f * scaleDpi;
-        float shadowOffY = 2.0f * scaleDpi * sc;
-        float pad = 14.f * scaleDpi;
+        float left = -sprite.centerX * sc, right = (sprite.width - sprite.centerX) * sc;
+        float top = -sprite.centerY * sc, bottom = (sprite.height - sprite.centerY) * sc;
+        float xs[4] = {
+            cx + left * cosA - top * sinA,
+            cx + right * cosA - top * sinA,
+            cx + left * cosA - bottom * sinA,
+            cx + right * cosA - bottom * sinA,
+        };
+        float ys[4] = {
+            cy + left * sinA + top * cosA,
+            cy + right * sinA + top * cosA,
+            cy + left * sinA + bottom * cosA,
+            cy + right * sinA + bottom * cosA,
+        };
+        int x0 = std::max(0, int(std::floor(std::min({xs[0], xs[1], xs[2], xs[3]}))));
+        int x1 = std::min(W, int(std::ceil(std::max({xs[0], xs[1], xs[2], xs[3]}))));
+        int y0 = std::max(0, int(std::floor(std::min({ys[0], ys[1], ys[2], ys[3]}))));
+        int y1 = std::min(H, int(std::ceil(std::max({ys[0], ys[1], ys[2], ys[3]}))));
+        if (x0 >= x1 || y0 >= y1)
+            return;
 
-        RECT box = rotatedBounds(cx, cy + shadowOffY * 0.5f, cell.capW * sc + 2 * pad,
-                                 cell.capH * sc + 2 * pad, angle);
-        int x0 = std::max(0, int(box.left)), y0 = std::max(0, int(box.top));
-        int x1 = std::min(W, int(box.right)), y1 = std::min(H, int(box.bottom));
-
-        float basePanel = dark ? std::lerp(35.f, 58.f, h) : std::lerp(249.f, 255.f, h);
-        float rimDelta = dark ? std::lerp(47.f, 84.f, h) : -std::lerp(36.f, 60.f, h);
-        float inkTone = dark ? std::lerp(248.f, 255.f, h) : std::lerp(27.f, 12.f, h);
-        float panelAlpha = dark ? (0.91f + 0.06f * h) : (0.92f + 0.06f * h);
-        float shadowMax = (dark ? 0.23f : 0.15f) * (1.f + 0.22f * h);
-
-        int tw = cell.caption.width, th = cell.caption.height;
-        float textHalfW = tw * 0.25f, textHalfH = th * 0.25f;
+        int sw = sprite.width, sh = sprite.height;
+        bool blendHover = h > 0.002f && h < 0.998f && !sprite.hovered.empty();
+        const RGBQUAD* primary =
+            (h >= 0.998f && !sprite.hovered.empty()) ? sprite.hovered.data() : sprite.normal.data();
+        const RGBQUAD* secondary = blendHover ? sprite.hovered.data() : nullptr;
 
         for (int y = y0; y < y1; ++y) {
             auto* row = bits + size_t(y) * W;
             float dy = y + 0.5f - cy;
-            float sdy = dy - shadowOffY;
-            for (int x = x0; x < x1; ++x) {
-                float dx = x + 0.5f - cx;
-                float lx = (dx * cosA + dy * sinA) * invSc;
-                float ly = (-dx * sinA + dy * cosA) * invSc;
-                float d = sdRoundBox(lx, ly, halfW, halfH, radius) * sc;
-                if (d > pad)
+            float dx0 = x0 + 0.5f - cx;
+            float u = dx0 * du_dx + dy * du_dy + sprite.centerX - 0.5f;
+            float v = dx0 * dv_dx + dy * dv_dy + sprite.centerY - 0.5f;
+            for (int x = x0; x < x1; ++x, u += du_dx, v += dv_dx) {
+                if (u < -0.5f || v < -0.5f || u > sw - 0.5f || v > sh - 0.5f)
                     continue;
-                float cover = std::clamp(0.5f - d, 0.f, 1.f);
-                float shade = 0.f;
-                if (cover < 1.f) {
-                    float slx = (dx * cosA + sdy * sinA) * invSc;
-                    float sly = (-dx * sinA + sdy * cosA) * invSc;
-                    float sd = sdRoundBox(slx, sly, halfW, halfH, radius) * sc;
-                    float falloff = std::max(0.f, sd) / shadowRad;
-                    if (falloff < 3.4f) {
-                        float ny = std::clamp((sly + halfH) / (2.f * halfH), 0.f, 1.f);
-                        shade = shadowMax * (0.65f + 0.35f * ny) * std::exp(-0.5f * falloff * falloff);
-                    }
-                }
-                if (cover <= 0.f && shade <= 0.002f)
-                    continue;
-                float ink = 0.f;
-                if (cover > 0.f && tw > 0 && th > 0 && std::fabs(lx) <= textHalfW + 1.f &&
-                    std::fabs(ly) <= textHalfH + 1.f) {
-                    float u = (lx + textHalfW) * 2.f - 0.5f;
-                    float v = (ly + textHalfH) * 2.f - 0.5f;
-                    ink = sampleMaskBilinear(cell.caption.alpha, tw, th, u, v);
-                }
-                float rim = std::clamp(d + 1.45f, 0.f, 1.f);
-                float panel = basePanel + rim * rimDelta;
-                float fill = cover * (panelAlpha + (1.f - panelAlpha) * ink);
-                float outA = std::clamp(fill + shade * (1.f - cover), 0.f, 1.f) * alpha;
-                float val = fill * std::lerp(panel, inkTone, ink) * alpha;
-                blendOver(row[x], val, val, val, outA);
-            }
-        }
-    };
+                int ix = int(std::floor(u)), iy = int(std::floor(v));
+                float fx = u - ix, fy = v - iy;
+                float w00 = (1.f - fx) * (1.f - fy), w10 = fx * (1.f - fy);
+                float w01 = (1.f - fx) * fy, w11 = fx * fy;
 
-    auto drawArtwork = [&](const Cell& cell, float p, float h) {
-        const auto& art = cell.artwork;
-        if (!art.width || !art.height || art.pixels.empty())
-            return;
-        float alpha = std::clamp(p * 1.45f, 0.f, 1.f);
-        if (alpha <= 0.002f)
-            return;
-        float sc = std::max(0.1f, std::lerp(0.55f, 1.f, p) * (1.f + 0.06f * h));
-        float cx = std::lerp(anchorX, cell.picX, p);
-        float cy = std::lerp(anchorY, cell.picY, p);
-        float angle = cell.angle * std::clamp(p, 0.f, 1.15f);
-        float cosA = std::cos(angle), sinA = std::sin(angle);
-        float invSc = 1.f / sc;
-
-        float halfW = art.width * 0.5f;
-        float halfH = art.height * 0.5f;
-
-        if (art.card) {
-            float radius = std::min({9.5f * scaleDpi, halfW * 0.28f, halfH * 0.28f});
-            float shadowRad = 5.2f * scaleDpi;
-            float shadowOffY = 2.6f * scaleDpi * sc;
-            float pad = 16.f * scaleDpi;
-            RECT box = rotatedBounds(cx, cy + shadowOffY * 0.5f, art.width * sc + 2 * pad,
-                                     art.height * sc + 2 * pad, angle);
-            int x0 = std::max(0, int(box.left)), y0 = std::max(0, int(box.top));
-            int x1 = std::min(W, int(box.right)), y1 = std::min(H, int(box.bottom));
-            float shadowMax = (dark ? 0.30f : 0.20f) * (1.f + 0.18f * h);
-            float rimAlpha = dark ? (0.20f + 0.18f * h) : (0.11f + 0.08f * h);
-            float rimTone = dark ? 255.f : 0.f;
-
-            for (int y = y0; y < y1; ++y) {
-                auto* row = bits + size_t(y) * W;
-                float dy = y + 0.5f - cy;
-                float sdy = dy - shadowOffY;
-                for (int x = x0; x < x1; ++x) {
-                    float dx = x + 0.5f - cx;
-                    float lx = (dx * cosA + dy * sinA) * invSc;
-                    float ly = (-dx * sinA + dy * cosA) * invSc;
-                    float d = sdRoundBox(lx, ly, halfW, halfH, radius) * sc;
-                    if (d > pad)
-                        continue;
-                    float cover = std::clamp(0.5f - d, 0.f, 1.f);
-                    float shade = 0.f;
-                    if (cover < 1.f) {
-                        float slx = (dx * cosA + sdy * sinA) * invSc;
-                        float sly = (-dx * sinA + sdy * cosA) * invSc;
-                        float sd = sdRoundBox(slx, sly, halfW, halfH, radius) * sc;
-                        float falloff = std::max(0.f, sd) / shadowRad;
-                        if (falloff < 3.4f) {
-                            float ny = std::clamp((sly + halfH) / (2.f * halfH), 0.f, 1.f);
-                            shade = shadowMax * (0.65f + 0.35f * ny) * std::exp(-0.5f * falloff * falloff);
-                        }
-                    }
-                    if (cover <= 0.f && shade <= 0.002f)
-                        continue;
-                    if (cover <= 0.f) {
-                        blendOver(row[x], 0.f, 0.f, 0.f, shade * alpha);
-                        continue;
-                    }
-                    float u = lx + halfW - 0.5f;
-                    float v = ly + halfH - 0.5f;
-                    float sr, sg, sb, sa;
-                    sampleBgraBilinear(art.pixels, art.width, art.height, u, v, true, sr, sg, sb, sa);
-                    // Composite over clean card backing in case a thumbnail has soft subpixel edge alpha.
-                    float bg = dark ? 245.f : 255.f;
-                    float invSa = 1.f - sa;
-                    float cr = sr + bg * invSa;
-                    float cg = sg + bg * invSa;
-                    float cb = sb + bg * invSa;
-                    if (h > 0.f) {
-                        float lift = 12.f * h;
-                        cr = std::min(255.f, cr + lift);
-                        cg = std::min(255.f, cg + lift);
-                        cb = std::min(255.f, cb + lift);
-                    }
-                    float rim = std::clamp(d + 1.15f, 0.f, 1.f) * rimAlpha;
-                    cr = std::lerp(cr, rimTone, rim);
-                    cg = std::lerp(cg, rimTone, rim);
-                    cb = std::lerp(cb, rimTone, rim);
-                    float outA = std::clamp(cover + shade * (1.f - cover), 0.f, 1.f) * alpha;
-                    float scaleC = cover * alpha;
-                    blendOver(row[x], cr * scaleC, cg * scaleC, cb * scaleC, outA);
-                }
-            }
-            return;
-        }
-
-        // Transparent floating icon with silhouette drop shadow and exact premultiplied alpha.
-        int sw = art.width + 2 * art.shadowPad;
-        int sh = art.height + 2 * art.shadowPad;
-        float shadowOffY = 2.6f * scaleDpi * sc;
-        float pad = float(art.shadowPad + 2) * sc;
-        RECT box = rotatedBounds(cx, cy + shadowOffY * 0.5f, art.width * sc + 2 * pad,
-                                 art.height * sc + 2 * pad, angle);
-        int x0 = std::max(0, int(box.left)), y0 = std::max(0, int(box.top));
-        int x1 = std::min(W, int(box.right)), y1 = std::min(H, int(box.bottom));
-        float shadowStrength = (dark ? 0.25f : 0.16f) * (1.f + 0.20f * h);
-
-        for (int y = y0; y < y1; ++y) {
-            auto* row = bits + size_t(y) * W;
-            float dy = y + 0.5f - cy;
-            float sdy = dy - shadowOffY;
-            for (int x = x0; x < x1; ++x) {
-                float dx = x + 0.5f - cx;
-                if (!art.shadow.empty()) {
-                    float slx = (dx * cosA + sdy * sinA) * invSc;
-                    float sly = (-dx * sinA + sdy * cosA) * invSc;
-                    float su = slx + sw * 0.5f - 0.5f;
-                    float sv = sly + sh * 0.5f - 0.5f;
-                    float shA = sampleMaskBilinear(art.shadow, sw, sh, su, sv) * shadowStrength * alpha;
-                    if (shA > 0.002f)
-                        blendOver(row[x], 0.f, 0.f, 0.f, shA);
-                }
-                float lx = (dx * cosA + dy * sinA) * invSc;
-                float ly = (-dx * sinA + dy * cosA) * invSc;
-                float u = lx + halfW - 0.5f;
-                float v = ly + halfH - 0.5f;
                 float sr, sg, sb, sa;
-                sampleBgraBilinear(art.pixels, art.width, art.height, u, v, false, sr, sg, sb, sa);
+                if (ix >= 0 && iy >= 0 && ix + 1 < sw && iy + 1 < sh) {
+                    const RGBQUAD* r0 = primary + size_t(iy) * sw + ix;
+                    const RGBQUAD* r1 = r0 + sw;
+                    const RGBQUAD p00 = r0[0], p10 = r0[1], p01 = r1[0], p11 = r1[1];
+                    sb = p00.rgbBlue * w00 + p10.rgbBlue * w10 + p01.rgbBlue * w01 + p11.rgbBlue * w11;
+                    sg = p00.rgbGreen * w00 + p10.rgbGreen * w10 + p01.rgbGreen * w01 + p11.rgbGreen * w11;
+                    sr = p00.rgbRed * w00 + p10.rgbRed * w10 + p01.rgbRed * w01 + p11.rgbRed * w11;
+                    sa = (p00.rgbReserved * w00 + p10.rgbReserved * w10 + p01.rgbReserved * w01 +
+                          p11.rgbReserved * w11) *
+                         (1.f / 255.f);
+                    if (secondary) {
+                        const RGBQUAD* s0 = secondary + size_t(iy) * sw + ix;
+                        const RGBQUAD* s1 = s0 + sw;
+                        const RGBQUAD q00 = s0[0], q10 = s0[1], q01 = s1[0], q11 = s1[1];
+                        float hb = q00.rgbBlue * w00 + q10.rgbBlue * w10 + q01.rgbBlue * w01 + q11.rgbBlue * w11;
+                        float hg = q00.rgbGreen * w00 + q10.rgbGreen * w10 + q01.rgbGreen * w01 + q11.rgbGreen * w11;
+                        float hr = q00.rgbRed * w00 + q10.rgbRed * w10 + q01.rgbRed * w01 + q11.rgbRed * w11;
+                        float ha = (q00.rgbReserved * w00 + q10.rgbReserved * w10 + q01.rgbReserved * w01 +
+                                    q11.rgbReserved * w11) *
+                                   (1.f / 255.f);
+                        sb = std::lerp(sb, hb, h);
+                        sg = std::lerp(sg, hg, h);
+                        sr = std::lerp(sr, hr, h);
+                        sa = std::lerp(sa, ha, h);
+                    }
+                } else {
+                    auto at = [&](const RGBQUAD* buf, int sx, int sy) -> RGBQUAD {
+                        if (sx < 0 || sy < 0 || sx >= sw || sy >= sh)
+                            return {};
+                        return buf[size_t(sy) * sw + sx];
+                    };
+                    RGBQUAD p00 = at(primary, ix, iy), p10 = at(primary, ix + 1, iy);
+                    RGBQUAD p01 = at(primary, ix, iy + 1), p11 = at(primary, ix + 1, iy + 1);
+                    sb = p00.rgbBlue * w00 + p10.rgbBlue * w10 + p01.rgbBlue * w01 + p11.rgbBlue * w11;
+                    sg = p00.rgbGreen * w00 + p10.rgbGreen * w10 + p01.rgbGreen * w01 + p11.rgbGreen * w11;
+                    sr = p00.rgbRed * w00 + p10.rgbRed * w10 + p01.rgbRed * w01 + p11.rgbRed * w11;
+                    sa = (p00.rgbReserved * w00 + p10.rgbReserved * w10 + p01.rgbReserved * w01 +
+                          p11.rgbReserved * w11) *
+                         (1.f / 255.f);
+                    if (secondary) {
+                        RGBQUAD q00 = at(secondary, ix, iy), q10 = at(secondary, ix + 1, iy);
+                        RGBQUAD q01 = at(secondary, ix, iy + 1), q11 = at(secondary, ix + 1, iy + 1);
+                        float hb = q00.rgbBlue * w00 + q10.rgbBlue * w10 + q01.rgbBlue * w01 + q11.rgbBlue * w11;
+                        float hg = q00.rgbGreen * w00 + q10.rgbGreen * w10 + q01.rgbGreen * w01 + q11.rgbGreen * w11;
+                        float hr = q00.rgbRed * w00 + q10.rgbRed * w10 + q01.rgbRed * w01 + q11.rgbRed * w11;
+                        float ha = (q00.rgbReserved * w00 + q10.rgbReserved * w10 + q01.rgbReserved * w01 +
+                                    q11.rgbReserved * w11) *
+                                   (1.f / 255.f);
+                        sb = std::lerp(sb, hb, h);
+                        sg = std::lerp(sg, hg, h);
+                        sr = std::lerp(sr, hr, h);
+                        sa = std::lerp(sa, ha, h);
+                    }
+                }
                 if (sa <= 0.002f)
                     continue;
-                if (h > 0.f) {
-                    float lift = 18.f * h * sa;
-                    sr = std::min(255.f * sa, sr + lift);
-                    sg = std::min(255.f * sa, sg + lift);
-                    sb = std::min(255.f * sa, sb + lift);
-                }
                 blendOver(row[x], sr * alpha, sg * alpha, sb * alpha, sa * alpha);
             }
         }
     };
 
-    auto drawExplorerButton = [&](const Cell& cell, float p, float h) {
+    auto drawCell = [&](const Cell& cell, bool includePic) {
+        float p = cell.progress.value;
+        float h = cell.hover.value;
         float alpha = std::clamp(p * 1.45f, 0.f, 1.f);
         if (alpha <= 0.002f)
             return;
-        float sc = std::max(0.1f, std::lerp(0.55f, 1.f, p) * (1.f + 0.06f * h));
-        float cx = std::lerp(anchorX, cell.picX, p);
-        float cy = std::lerp(anchorY, cell.picY, p);
         float angle = cell.angle * std::clamp(p, 0.f, 1.15f);
-        float cosA = std::cos(angle), sinA = std::sin(angle);
-        float invSc = 1.f / sc;
-
-        float R = cell.picW * 0.5f;
-        float shadowRad = 5.0f * scaleDpi;
-        float shadowOffY = 2.6f * scaleDpi * sc;
-        float pad = 16.f * scaleDpi;
-        RECT box = rotatedBounds(cx, cy + shadowOffY * 0.5f, cell.picW * sc + 2 * pad,
-                                 cell.picH * sc + 2 * pad, angle);
-        int x0 = std::max(0, int(box.left)), y0 = std::max(0, int(box.top));
-        int x1 = std::min(W, int(box.right)), y1 = std::min(H, int(box.bottom));
-
-        float baseTone = dark ? std::lerp(42.f, 64.f, h) : std::lerp(247.f, 255.f, h);
-        float rimDelta = dark ? std::lerp(52.f, 76.f, h) : -std::lerp(36.f, 52.f, h);
-        float glassAlpha = dark ? (0.87f + 0.07f * h) : (0.90f + 0.06f * h);
-        float arrowTone = dark ? std::lerp(245.f, 255.f, h) : std::lerp(36.f, 18.f, h);
-        float shadowMax = (dark ? 0.28f : 0.18f) * (1.f + 0.16f * h);
-
-        for (int y = y0; y < y1; ++y) {
-            auto* row = bits + size_t(y) * W;
-            float dy = y + 0.5f - cy;
-            float sdy = dy - shadowOffY;
-            for (int x = x0; x < x1; ++x) {
-                float dx = x + 0.5f - cx;
-                float d = (std::hypot(dx, dy) - R * sc);
-                if (d > pad)
-                    continue;
-                float cover = std::clamp(0.5f - d, 0.f, 1.f);
-                float shade = 0.f;
-                if (cover < 1.f) {
-                    float sd = std::hypot(dx, sdy) - R * sc;
-                    float falloff = std::max(0.f, sd) / shadowRad;
-                    if (falloff < 3.4f) {
-                        float ny = std::clamp((sdy + R * sc) / (2.f * R * sc), 0.f, 1.f);
-                        shade = shadowMax * (0.65f + 0.35f * ny) * std::exp(-0.5f * falloff * falloff);
-                    }
-                }
-                if (cover <= 0.f && shade <= 0.002f)
-                    continue;
-                float arrowCover = 0.f;
-                float sheen = 0.f;
-                if (cover > 0.f) {
-                    float lx = (dx * cosA + dy * sinA) * invSc;
-                    float ly = (-dx * sinA + dy * cosA) * invSc;
-                    float ad = sdShareArrow(lx / R, ly / R) * R * sc;
-                    arrowCover = std::clamp(0.5f - ad, 0.f, 1.f);
-                    sheen = (dark ? 8.f : 4.f) * std::clamp(-ly / R, 0.f, 1.f);
-                }
-                float rim = std::clamp(d + 1.45f, 0.f, 1.f);
-                float panel = std::clamp(baseTone + sheen + rim * rimDelta, 0.f, 255.f);
-                float fill = cover * (glassAlpha + (1.f - glassAlpha) * arrowCover);
-                float outA = std::clamp(fill + shade * (1.f - cover), 0.f, 1.f) * alpha;
-                float val = fill * std::lerp(panel, arrowTone, arrowCover) * alpha;
-                blendOver(row[x], val, val, val, outA);
-            }
+        float capSc = std::max(0.1f, std::lerp(0.55f, 1.f, p) * (1.f + 0.025f * h));
+        float capX = std::lerp(anchorX, cell.capX, p);
+        float capY = std::lerp(anchorY, cell.capY, p);
+        blitSprite(cell.capSprite, capX, capY, capSc, angle, alpha, h);
+        if (includePic) {
+            float picSc = std::max(0.1f, std::lerp(0.55f, 1.f, p) * (1.f + 0.06f * h));
+            float picX = std::lerp(anchorX, cell.picX, p);
+            float picY = std::lerp(anchorY, cell.picY, p);
+            blitSprite(cell.picSprite, picX, picY, picSc, angle, alpha, h);
         }
     };
 
     // Draw farthest-to-nearest so near items sit in front while emerging from the folder anchor.
-    drawCapsule(explorer, explorer.progress.value, explorer.hover.value);
-    drawExplorerButton(explorer, explorer.progress.value, explorer.hover.value);
-    for (int i = int(cells.size()) - 1; i >= 0; --i) {
-        const auto& cell = cells[i];
-        drawCapsule(cell, cell.progress.value, cell.hover.value);
-        if (!entries.empty())
-            drawArtwork(cell, cell.progress.value, cell.hover.value);
-    }
+    drawCell(explorer, true);
+    for (int i = int(cells.size()) - 1; i >= 0; --i)
+        drawCell(cells[i], !entries.empty());
     present();
 }
 
@@ -1068,6 +1253,7 @@ void FolderStack::refreshItems(UINT_PTR generation) {
     {
         std::lock_guard lock(job->lock);
         entries = job->entries;
+        totalCount = job->totalCount;
         unreadable = job->unreadable;
     }
     loading = false;
@@ -1107,6 +1293,12 @@ void FolderStack::setTooltip() {
             continue;
         RECT box = rotatedBounds(cells[i].capX, cells[i].capY, cells[i].capW, cells[i].capH, cells[i].angle);
         TOOLINFOW tool{sizeof tool, TTF_SUBCLASS, window, i + 1, box};
+        tool.lpszText = LPSTR_TEXTCALLBACKW;
+        SendMessageW(tooltip, TTM_ADDTOOLW, 0, LPARAM(&tool));
+    }
+    if (explorer.caption.truncated || explorer.caption.display != explorerFullCaption) {
+        RECT box = rotatedBounds(explorer.capX, explorer.capY, explorer.capW, explorer.capH, explorer.angle);
+        TOOLINFOW tool{sizeof tool, TTF_SUBCLASS, window, entries.size() + 1, box};
         tool.lpszText = LPSTR_TEXTCALLBACKW;
         SendMessageW(tooltip, TTM_ADDTOOLW, 0, LPARAM(&tool));
     }
@@ -1204,9 +1396,12 @@ LRESULT CALLBACK FolderStack::proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     }
     case WM_NOTIFY: {
         auto* tip = reinterpret_cast<NMTTDISPINFOW*>(l);
-        if (tip->hdr.hwndFrom == self->tooltip && tip->hdr.code == TTN_GETDISPINFOW &&
-            tip->hdr.idFrom >= 1 && tip->hdr.idFrom <= self->entries.size())
-            tip->lpszText = self->entries[tip->hdr.idFrom - 1].name.data();
+        if (tip->hdr.hwndFrom == self->tooltip && tip->hdr.code == TTN_GETDISPINFOW) {
+            if (tip->hdr.idFrom >= 1 && tip->hdr.idFrom <= self->entries.size())
+                tip->lpszText = self->entries[tip->hdr.idFrom - 1].name.data();
+            else if (tip->hdr.idFrom == self->entries.size() + 1)
+                tip->lpszText = self->explorerFullCaption.data();
+        }
         break;
     }
     case WM_KEYDOWN:
@@ -1266,10 +1461,11 @@ bool FolderStack::open(HWND dock, HWND controller, int index, fs::path path, REC
     motion = animated;
     loading = true;
     revealed = false;
+    totalCount = 0;
     dc = CreateCompatibleDC(nullptr);
-    font = CreateFontW(-px(12.5f), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY,
+    font = CreateFontW(-px(12.5f), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY,
                        DEFAULT_PITCH, L"Microsoft YaHei UI");
-    font2x = CreateFontW(-px(25.f), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY,
+    font2x = CreateFontW(-px(25.f), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY,
                          DEFAULT_PITCH, L"Microsoft YaHei UI");
     if (!dc || !font || !font2x) {
         close();
@@ -1289,8 +1485,10 @@ void FolderStack::setDark(bool dark) {
     if (darkMode == dark)
         return;
     darkMode = dark;
-    if (shown() && revealed)
+    if (shown() && revealed) {
+        rebakeSprites();
         render();
+    }
 }
 
 void FolderStack::outsideClick(POINT p) {
@@ -1346,6 +1544,8 @@ void FolderStack::close() {
     frame = {};
     cells.clear();
     entries.clear();
+    explorerFullCaption.clear();
+    totalCount = 0;
     hot = pressed = -1;
     revealed = retiring = tracking = loading = unreadable = false;
     notifyDock();
@@ -1415,7 +1615,7 @@ integration::Icon FolderStack::collapseIcon(int side, bool dark) {
         }
     }
 
-    auto mask = CreateBitmap(size, size, 1, 1, nullptr);
+    auto mask = zeroMask(size, size);
     ICONINFO icon{TRUE, 0, 0, mask, bitmap};
     auto asset = std::make_shared<integration::Asset>();
     if (mask)

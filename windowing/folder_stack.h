@@ -10,6 +10,12 @@ class FolderStack {
         int shadowPad{};
         bool card{};
     };
+    struct CachedSprite {
+        int width{}, height{};
+        float centerX{}, centerY{};
+        vector<RGBQUAD> normal;
+        vector<RGBQUAD> hovered;
+    };
     struct TextMask {
         int width{}, height{};
         vector<uint8_t> alpha;
@@ -32,6 +38,8 @@ class FolderStack {
         double delay{};
         TextMask caption;
         SpriteBitmap artwork;
+        CachedSprite capSprite;
+        CachedSprite picSprite;
         const integration::Asset* decodedIcon{};
         bool decodedThumbnail{};
         bool decodedDirectory{};
@@ -48,12 +56,13 @@ class FolderStack {
     RECT work{}, anchor{}, frame{};
     float anchorX{}, anchorY{};
     Cell explorer;
+    wstring explorerFullCaption;
     vector<Cell> cells;
     vector<Entry> entries;
     std::shared_ptr<Job> job;
     fs::path folder;
     std::function<void(const fs::path&)> openPath;
-    int tile = -1, side{}, limit{}, hot = -1, pressed = -1;
+    int tile = -1, side{}, limit{}, totalCount{}, hot = -1, pressed = -1;
     float dpi = 1.f;
     double lastFrame{}, animStart{}, retireStart{};
     bool darkMode{}, motion{}, revealed{}, retiring{}, loading{}, unreadable{}, tracking{};
@@ -63,6 +72,10 @@ class FolderStack {
     bool vertical() const { return side >= 2; }
     bool arrange();
     void syncArtwork();
+    void bakeCapsule(Cell& cell) const;
+    void bakeArtwork(Cell& cell) const;
+    void bakeExplorer();
+    void rebakeSprites();
     void prepareText(Cell& cell, const wstring& text, int maxWidth);
     void beginReveal();
     void render();
