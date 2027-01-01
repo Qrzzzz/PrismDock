@@ -92,6 +92,7 @@ struct Dialog {
     bool previewQueued = false;
     static constexpr int previews[] = {0, 150, 250, 360, 500, 750, 1000};
     static constexpr int edges[] = {0, 100, 250, 500};
+    static constexpr int folderLimits[] = {5, 7, 10, 12};
     static constexpr int DockVisual::* fields[] = {&DockVisual::size,    &DockVisual::gap,
                                                    &DockVisual::radius,  &DockVisual::margin,
                                                    &DockVisual::opacity, &DockVisual::bend,
@@ -169,10 +170,10 @@ struct Dialog {
     vector<int> controls(HWND h) const {
         vector<int> values{panel.appearance(), fileLimit, int(SendDlgItemMessageW(h, 17, TBM_GETPOS, 0, 0))};
         values.push_back(panel.shortcut());
-        for (int k : {10, 12, 13, 14, 161, 163, 205})
+        for (int k : {10, 12, 13, 14, 161, 163, 205, 211, 213, 215, 217})
             values.push_back(int(SendDlgItemMessageW(h, k, CB_GETCURSEL, 0, 0)));
         for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 57, 58, 59, 155, 164, 165, 166, 167, 168, 169,
-                      200, 201, 202, 203})
+                      200, 201, 202, 203, 218})
             values.push_back(IsDlgButtonChecked(h, k));
         for (int k = 20; k <= 28; ++k)
             values.push_back(int(SendDlgItemMessageW(h, k, TBM_GETPOS, 0, 0)));
@@ -351,6 +352,11 @@ struct Dialog {
             for (int k : {160, 161})
                 EnableWindow(GetDlgItem(h, k), enabled);
         };
+        auto syncFolder = [&] {
+            bool expand = selected(211) == int(FolderClick::Expand);
+            for (int k : {212, 213, 214, 215, 216, 217})
+                EnableWindow(GetDlgItem(h, k), expand);
+        };
         auto setSlider = [&](int i, int value) {
             send(20 + i, TBM_SETPOS, TRUE, value);
             readout(i);
@@ -378,8 +384,8 @@ struct Dialog {
                 L"设置窗口主题、亚克力背景、程序坞主题、圆角半径、不透明度、折射厚度、磨砂半径、着色强度和图标映色。",
                 L"固定项列表、锁定与溢出、最近使用与文件数量上限、黑名单、右键菜单、回收站提示和桌面图标。",
                 L"",
-                L"窗口收放动画、未读消息角标和任务进度。",
-                L"悬停名称、缩略图与延迟、Peek、单击行为、中键启动与关闭、滚轮切换、拖放唤出与触边设置。",
+                L"窗口收放动画、未读消息角标、任务进度和扇形多列网格。",
+                L"悬停名称、缩略图与延迟、Peek、单击行为、中键启动与关闭、滚轮切换、拖放唤出、固定文件夹与触边设置。",
                 L"全局唤出快捷键和数字键快速启动。", L""};
             if (!*Panel::resetLabel(page) ||
                 !confirm(h, panel.appearance(), Panel::resetLabel(page),
@@ -443,7 +449,12 @@ struct Dialog {
                 send(17, TBM_SETPOS, TRUE, defaults.edgeWidth);
                 check(164, defaults.wheel);
                 check(165, defaults.dragSwitch);
+                select(211, int(defaults.folderClick));
+                select(213, int(defaults.folderAction));
+                select(215, int(defaults.folderSort));
+                select(217, 1);
                 syncHover();
+                syncFolder();
                 break;
             case Panel::Keys:
                 panel.setShortcut(defaults.shortcut);
@@ -453,6 +464,7 @@ struct Dialog {
                 check(59, defaults.genie);
                 check(167, defaults.badges);
                 check(168, defaults.progress);
+                check(218, defaults.folderGrid);
                 break;
             default:
                 break;
@@ -576,6 +588,15 @@ struct Dialog {
             delays(161, cfg.previewDelay, previews);
             delays(163, cfg.edgeDelay, edges);
             combo(205, int(cfg.singleWindowClick), {L"在前台时最小化", L"仅激活窗口", L"启动新窗口"});
+            combo(211, int(cfg.folderClick), {L"展开预览", L"直接打开"});
+            combo(213, int(cfg.folderAction), {L"底部", L"顶部", L"隐藏"});
+            combo(215, int(cfg.folderSort), {L"修改时间", L"名称", L"文件夹优先"});
+            int limitIdx = 1;
+            for (int i = 0; i < 4; ++i)
+                if (folderLimits[i] == cfg.folderLimit)
+                    limitIdx = i;
+            combo(217, limitIdx, {L"5 项", L"7 项", L"10 项", L"12 项"});
+            syncFolder();
             CheckDlgButton(h, 200, cfg.hoverPreviews);
             CheckDlgButton(h, 201, cfg.peek);
             CheckDlgButton(h, 202, cfg.middleLaunch);
@@ -588,6 +609,7 @@ struct Dialog {
             CheckDlgButton(h, 167, cfg.badges);
             CheckDlgButton(h, 168, cfg.progress);
             CheckDlgButton(h, 169, cfg.reflections);
+            CheckDlgButton(h, 218, cfg.folderGrid);
 
             combo(13, cfg.side, {L"底部", L"顶部", L"左侧", L"右侧"});
             combo(14, cfg.theme, {L"跟随系统", L"浅色", L"深色"});
@@ -666,6 +688,11 @@ struct Dialog {
             next.middleLaunch = IsDlgButtonChecked(h, 202);
             next.middleClose = IsDlgButtonChecked(h, 203);
             next.singleWindowClick = SingleWindowClick(selected(205));
+            next.folderClick = FolderClick(selected(211));
+            next.folderAction = FolderAction(selected(213));
+            next.folderSort = FolderSort(selected(215));
+            next.folderLimit = folderLimits[std::clamp(selected(217), 0, 3)];
+            next.folderGrid = IsDlgButtonChecked(h, 218);
             next.overflow = IsDlgButtonChecked(h, 57);
             layoutChanged |= next.overflow != cfg.overflow || next.shortcut != cfg.shortcut ||
                              cfg.edgeDelay != next.edgeDelay || cfg.badges != next.badges ||
@@ -935,6 +962,8 @@ struct Dialog {
             }
             if (k == 200)
                 syncHover();
+            if (k == 211 && HIWORD(w) == CBN_SELCHANGE)
+                syncFolder();
         }
         if (id == 102 || id == 105) {
             if (k == 42) {

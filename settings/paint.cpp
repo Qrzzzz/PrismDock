@@ -233,8 +233,11 @@ void Panel::drawPage(Paint& p) {
         divider(282);
         p.text(content(228, 292, 538, 24), L"鼠标操作", strong, c.text);
         divider(552);
-        p.text(content(228, 563, 190, 30), L"触边唤出", strong, c.text);
-        p.text(content(438, 563, 328, 30), L"在「常规」中选择智能隐藏后可用", small, c.muted, DT_RIGHT);
+        p.text(content(228, 563, 190, 30), L"固定文件夹", strong, c.text);
+        p.text(content(420, 563, 346, 30), L"中键点击固定文件夹可直接打开目录", small, c.muted, DT_RIGHT);
+        divider(796);
+        p.text(content(228, 807, 190, 30), L"触边唤出", strong, c.text);
+        p.text(content(438, 807, 328, 30), L"在「常规」中选择智能隐藏后可用", small, c.muted, DT_RIGHT);
     } else if (page == Keys) {
         p.text(content(228, 64, 450, 28), L"全局唤出程序坞", strong, c.text);
         p.text(content(228, 197, 85, 34), L"常用预设", body, c.muted);
@@ -257,6 +260,9 @@ void Panel::drawPage(Paint& p) {
         p.text(content(228, 357, 538, 25), L"仅识别窗口标题中的数字，部分应用不提供，结果可能有误。", small,
                c.muted);
         p.text(content(228, 382, 538, 25), L"不访问通知中心，不保存窗口标题。", small, c.muted);
+        divider(418);
+        p.text(content(228, 480, 538, 25), L"展开目录时在保留圆弧曲率与渐进倾角的前提下自动分列展示。", small,
+               c.muted);
     } else if (page == About) {
         divider(138);
         DrawIconEx(p.dc, px(228), px(70) + pageOffset(), logo, px(56), px(56), 0, nullptr, DI_NORMAL);
@@ -448,6 +454,14 @@ void Panel::drawItem(Paint& p, Item& it) {
                 detail = help[id - 120];
             if (id == 160)
                 detail = L"指针在图标上停留多久后展开预览";
+            if (id == 210)
+                detail = L"展开预览时，中键点击固定文件夹仍可直接打开目录";
+            if (id == 212)
+                detail = L"置底紧贴程序坞，可缩短鼠标移动距离";
+            if (id == 214)
+                detail = L"控制扇形快速浏览中目录项的排列顺序";
+            if (id == 216)
+                detail = L"屏幕空间不足时会自动减少实际显示数量";
             if (id == 162)
                 detail = L"智能隐藏时，忽略快速划过屏幕边缘的操作";
             if (id == 130)
@@ -508,7 +522,7 @@ void Panel::drawItem(Paint& p, Item& it) {
     case Toggle: {
         if (!sheet && (id == 16 || id == 31 || id == 35 || id == 11 || id == 32 || id == 18 ||
                        id == 57 || id == 36 || id == 155 || (id >= 164 && id <= 169) || id == 200 ||
-                       id == 202)) {
+                       id == 202 || id == 218)) {
             auto line = r;
             line.bottom = px(20);
             p.text(line, caption, body, ink);
@@ -524,7 +538,8 @@ void Panel::drawItem(Paint& p, Item& it) {
                    : id == 169 ? L"图标放大时，附近的玻璃边缘会映出淡淡的图标色"
                    : id == 168 ? L"识别下载、复制等任务标题中的百分比，在图标下沿显示进度"
                    : id == 200 ? L"点击多窗口应用时可手动打开缩略图"
-                   : id == 202 ? L"直接启动应用，能否新开窗口取决于应用本身"
+                   : id == 202 ? L"直接启动应用或打开固定文件夹，能否新开窗口取决于应用本身"
+                   : id == 218 ? L"以多列弧形网格展开固定文件夹，保留圆弧曲率与渐进倾角"
                    : id == 57  ? L"优先减少最近项，仍放不下时在末尾显示更多菜单"
                    : id == 36  ? L"隐藏后会自动固定到程序坞，恢复桌面图标后可取消固定"
                    : id == 18  ? L"直接显示跳转列表，折叠程序坞选项"

@@ -564,11 +564,12 @@ void Dock::tick(double now) {
     }
     for (int i = 0; i < n; i++) {
         auto& t = tiles[i];
+        bool expanded = model.folderStack.openedAt(h, i);
         float d = (a - l.span * .5f + (i < int(c.pins.size()) ? .5f : -.5f) * l.divider) / l.step -
                   (i + .5f - n * .5f);
         float z = external    ? ((trashHover && over == i) || dragTarget == i ? .32f : 0.f)
                   : held == i ? .48f
-                  : stackOpen ? t.zoom.value
+                  : stackOpen ? (expanded ? .26f : 0.f)
                               : (inside && !drag ? .48f * expf(-.65f * d * d) : 0);
         moving |= t.zoom.step(z, dt, anim, inside ? 48.f : 26.f);
         moving |= t.lift.step(i == lifted ? 1.f : 0.f, dt, anim, 24, 19);
@@ -641,14 +642,12 @@ void Dock::tick(double now) {
         float factor = std::clamp(t.entry.value, 0.f, 1.f) * shown;
         auto state = i < int(model.running.size()) ? model.running[i] : Model::Running{};
         bool expanded = model.folderStack.openedAt(h, i);
-        auto artwork = expanded ? FolderStack::collapseIcon(c.side, model.dark) : t.icon;
-        if (expanded)
-            state = {};
+        auto artwork = expanded && t.icon ? FolderStack::activeFolderIcon(t.icon, model.dark) : t.icon;
         sprites.push_back({artwork && i != l.more ? artwork->image : nullptr, l.vertical ? b : pos,
                            l.vertical ? pos : b, size * (.68f + .32f * t.entry.value), state.count, factor,
                            artwork, state.front, i == l.more, state.progress});
-        if (!expanded && look.reflections && t.zoom.value > .01f) {
-            float zoom = std::min(t.zoom.value / .48f, 1.f);
+        if (look.reflections && (expanded || t.zoom.value > .01f)) {
+            float zoom = expanded ? .92f : std::min(t.zoom.value / .48f, 1.f);
             float distance = std::abs(t.dragCross * t.lift.value) / l.icon;
             sprites.back().reflection = zoom * zoom * std::clamp(1.25f - distance, 0.f, 1.f);
         }
@@ -972,7 +971,7 @@ void Dock::previewWindows(int i, const vector<integration::Window>& handles, boo
 void Dock::invoke(int i, Invoke action) {
     if (i < 0 || i >= int(tiles.size()) || i >= int(model.items.size()))
         return;
-    if (action == Invoke::Click && model.folderStack.openedAt(h, i)) {
+    if ((action == Invoke::Click || action == Invoke::Keyboard) && model.folderStack.openedAt(h, i)) {
         model.folderStack.dismiss();
         return;
     }
@@ -989,7 +988,8 @@ void Dock::invoke(int i, Invoke action) {
     }
     KillTimer(h, Genie::timer);
     genie.stop();
-    if (action == Invoke::Click && i < int(c.pins.size())) {
+    if ((action == Invoke::Click || action == Invoke::Keyboard) && c.folderClick == FolderClick::Expand &&
+        i < int(c.pins.size())) {
         const auto& pin = c.pins[i];
         auto icon = model.iconFor(i);
         fs::path folder = icon ? icon->target : integration::fileTarget(pin.path);
@@ -1000,8 +1000,9 @@ void Dock::invoke(int i, Invoke action) {
                 auto launch = [shared = &model](const fs::path& path) {
                     shared->launch(shared->hub, Pin{path.wstring()});
                 };
+                FolderStack::Options options{c.folderAction, c.folderSort, c.folderLimit, c.folderGrid};
                 if (model.folderStack.open(h, model.hub, i, folder, l.mi.rcWork, itemAnchor(i), c.side,
-                                           l.dpi, model.dark, model.animate(), std::move(launch))) {
+                                           l.dpi, model.dark, model.animate(), options, std::move(launch))) {
                     schedule();
                     return;
                 }

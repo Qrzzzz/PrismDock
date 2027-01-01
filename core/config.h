@@ -19,6 +19,9 @@ struct DockVisual {
     }
 };
 enum class SingleWindowClick { Minimize, Activate, NewWindow };
+enum class FolderClick { Expand, Open };
+enum class FolderAction { Bottom, Top, Hidden };
+enum class FolderSort { Modified, Name, FoldersFirst };
 struct Config : DockVisual {
     static constexpr int defaultRecent = 3;
     static constexpr int defaultPreviewDelay = 360;
@@ -29,6 +32,11 @@ struct Config : DockVisual {
     bool trashHint = true, genie = false, compactMenu = true, overflow = false;
     bool middleLaunch = true, middleClose = true, hoverPreviews = true, peek = true;
     SingleWindowClick singleWindowClick = SingleWindowClick::Minimize;
+    FolderClick folderClick = FolderClick::Expand;
+    FolderAction folderAction = FolderAction::Bottom;
+    FolderSort folderSort = FolderSort::Modified;
+    int folderLimit = 7;
+    bool folderGrid = false;
     int shortcut = 0, previewDelay = defaultPreviewDelay, edgeDelay = 0;
     bool wheel = true, dragSwitch = true, pinLock = false, digits = true;
     bool badges = false, progress = false;
@@ -111,6 +119,11 @@ struct Config : DockVisual {
         hoverPreviews = n(L"hoverPreviews", 1, 0, 1);
         peek = n(L"peek", 1, 0, 1);
         singleWindowClick = SingleWindowClick(n(L"singleWindowClick", 0, 0, 2));
+        folderClick = FolderClick(n(L"folderClick", 0, 0, 1));
+        folderAction = FolderAction(n(L"folderAction", 0, 0, 2));
+        folderSort = FolderSort(n(L"folderSort", 0, 0, 2));
+        folderLimit = n(L"folderLimit", 7, 5, 12);
+        folderGrid = n(L"folderGrid", 0, 0, 1);
         overflow = n(L"overflow", 0, 0, 1);
         compactMenu = n(L"compactMenu", 1, 0, 1);
         names = n(L"names", 1, 0, 1);
@@ -219,6 +232,11 @@ struct Config : DockVisual {
         num(L"hoverPreviews", hoverPreviews);
         num(L"peek", peek);
         num(L"singleWindowClick", int(singleWindowClick));
+        num(L"folderClick", int(folderClick));
+        num(L"folderAction", int(folderAction));
+        num(L"folderSort", int(folderSort));
+        num(L"folderLimit", folderLimit);
+        num(L"folderGrid", folderGrid);
         num(L"overflow", overflow);
         num(L"compactMenu", compactMenu);
         num(L"recent", recent);
