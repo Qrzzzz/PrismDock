@@ -15,7 +15,7 @@ bool ensureBin(vector<Pin>& pins) {
         return true;
     if (pins.size() >= 256)
         return false;
-    pins.push_back({bin, L"回收站"});
+    pins.push_back({bin, i18n::tr(L"回收站")});
     return true;
 }
 static constexpr auto desktopKey =
@@ -232,7 +232,7 @@ static wstring appid(IPropertyStore* store) {
 }
 wstring title(const Pin& p, bool menu) {
     if (p.path == bin)
-        return p.name.empty() ? L"回收站" : p.name;
+        return p.name.empty() ? wstring(i18n::tr(L"回收站")) : p.name;
     if (isWeb(p.path))
         return p.name.empty() ? webHost(p.path) : p.name;
     fs::path path(fileTarget(p.path));
@@ -854,7 +854,7 @@ bool binFull() {
     return SUCCEEDED(SHQueryRecycleBinW(nullptr, &b)) && b.i64NumItems > 0;
 }
 void recycle(HWND h, const vector<wstring>& paths) {
-    if (MessageBoxW(h, (L"将 " + std::to_wstring(paths.size()) + L" 个项目移至回收站？").c_str(),
+    if (MessageBoxW(h, i18n::fmt(L"将 {0} 个项目移至回收站？", {std::to_wstring(paths.size())}).c_str(),
                     L"Prism Dock", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) != IDOK)
         return;
     ComPtr<IFileOperation> op;
@@ -872,7 +872,7 @@ void recycle(HWND h, const vector<wstring>& paths) {
         }
         check(op->PerformOperations());
     } catch (HRESULT) {
-        MessageBoxW(h, L"无法移至回收站。仅支持本地固定磁盘。", L"Prism Dock", MB_ICONWARNING);
+        MessageBoxW(h, i18n::tr(L"无法移至回收站。仅支持本地固定磁盘。"), L"PrismDock", MB_ICONWARNING);
     }
 }
 static FORMATETC format{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};

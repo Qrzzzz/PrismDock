@@ -10,8 +10,8 @@ constexpr float degToRad = pi / 180.f;
 
 const wchar_t* emptyCaption(bool loading, bool unreadable) {
     if (loading)
-        return L"正在读取文件夹…";
-    return unreadable ? L"无法读取文件夹" : L"此文件夹为空";
+        return i18n::tr(L"正在读取文件夹…");
+    return unreadable ? i18n::tr(L"无法读取文件夹") : i18n::tr(L"此文件夹为空");
 }
 
 wstring folderDisplayName(fs::path path) {
@@ -274,9 +274,9 @@ std::pair<wstring, bool> fitMiddleEllipsis(HDC dc, const wstring& text, int maxW
         return {text, false};
     const wstring dots = L"\u2026";
     size_t len = text.size();
-    size_t countSuffix = text.rfind(L" · 共 ");
+    size_t countSuffix = text.rfind(L" · ");
     size_t dot = text.rfind(L'.');
-    size_t tailMin = (countSuffix != wstring::npos && countSuffix > 0 && len - countSuffix <= 18)
+    size_t tailMin = (countSuffix != wstring::npos && countSuffix > 0 && len - countSuffix <= 22)
                          ? (len - countSuffix + 2)
                    : (dot != wstring::npos && dot > 0 && len - dot <= 8) ? (len - dot + 3)
                                                                          : 6;
@@ -905,10 +905,10 @@ bool FolderStack::arrange() {
 
     wstring folderName = folderDisplayName(folder);
     bool hasOverflow = !loading && totalCount > int(entries.size());
-    explorerFullCaption = folderName.empty() ? wstring(L"打开文件夹")
-                                             : (L"打开「" + folderName + L"」");
+    explorerFullCaption = folderName.empty() ? wstring(i18n::tr(L"打开文件夹"))
+                                             : i18n::fmt(L"打开「{0}」", {folderName});
     if (hasOverflow)
-        explorerFullCaption += L" · 共 " + std::to_wstring(totalCount) + L" 项";
+        explorerFullCaption += i18n::fmt(L" · 共 {0} 项", {std::to_wstring(totalCount)});
 
     int actionH = px(30);
     int actionIconArea = px(15) + px(7);
@@ -1848,7 +1848,7 @@ bool FolderStack::open(HWND dock, HWND controller, int index, fs::path path, REC
     cls.hCursor = LoadCursorW(nullptr, IDC_HAND);
     RegisterClassW(&cls);
     window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, cls.lpszClassName,
-                             L"文件夹快速浏览", WS_POPUP, 0, 0, 1, 1, controller, nullptr, cls.hInstance,
+                             i18n::tr(L"文件夹快速浏览"), WS_POPUP, 0, 0, 1, 1, controller, nullptr, cls.hInstance,
                              this);
     if (!window)
         return false;
@@ -1864,9 +1864,9 @@ bool FolderStack::open(HWND dock, HWND controller, int index, fs::path path, REC
     lastMouse = {-100000, -100000};
     dc = CreateCompatibleDC(nullptr);
     font = CreateFontW(-px(12.5f), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY,
-                       DEFAULT_PITCH, L"Microsoft YaHei UI");
+                       DEFAULT_PITCH, i18n::fontFace());
     font2x = CreateFontW(-px(25.f), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY,
-                         DEFAULT_PITCH, L"Microsoft YaHei UI");
+                         DEFAULT_PITCH, i18n::fontFace());
     if (!dc || !font || !font2x) {
         close();
         return false;

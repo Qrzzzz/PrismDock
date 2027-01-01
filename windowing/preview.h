@@ -546,7 +546,7 @@ class PreviewPanel {
         wc.hCursor = LoadCursorW(nullptr, IDC_HAND);
         RegisterClassW(&wc);
         h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | (motion ? WS_EX_LAYERED : 0), wc.lpszClassName,
-                            L"窗口预览", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, wc.hInstance, this);
+                            i18n::tr(L"窗口预览"), WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, wc.hInstance, this);
         if (!h)
             return;
         // Measure the actual DWM sources before showing the popup to avoid wide side gutters.
@@ -615,7 +615,7 @@ class PreviewPanel {
         closeHot = false;
         symbols = surface::symbols(int(14 * dpi));
         font = CreateFontW(-int(12 * dpi), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
-                           ANTIALIASED_QUALITY, 0, L"Microsoft YaHei UI");
+                           ANTIALIASED_QUALITY, 0, i18n::fontFace());
         theme = OpenThemeData(h, L"Window");
         canvas = {w, hgt};
         overlay =

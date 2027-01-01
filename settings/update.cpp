@@ -1,4 +1,5 @@
 #include "update.h"
+#include "core/i18n.h"
 #include "prism_install_update.h"
 #include <cstdio>
 #include <wincrypt.h>
@@ -199,29 +200,29 @@ bool parseUpdateProgress(std::string_view text, UpdateProgress& progress) {
 
     wstring wideDetail = utf8ToWide(detail);
     if (failed) {
-        progress.headline = L"更新失败";
-        progress.detail = wideDetail.empty() ? L"更新过程中发生错误，请重试或手动下载。" : wideDetail;
+        progress.headline = i18n::tr(L"更新失败");
+        progress.detail = wideDetail.empty() ? wstring(i18n::tr(L"更新过程中发生错误，请重试或手动下载。")) : wideDetail;
         progress.stepDetails[step] = progress.detail;
         return true;
     }
 
     wstring verTag = progress.target ? L" v" + formatVersion(*progress.target) : L"";
-    progress.headline = L"正在更新至 PrismDock" + verTag + L"（第 " + std::to_wstring(step + 1) + L" / " +
-                        std::to_wstring(UpdateProgress::stepCount) + L" 步）";
+    progress.headline = i18n::fmt(L"正在更新至 PrismDock{0}（第 {1} / {2} 步）",
+                                  {verTag, std::to_wstring(step + 1), std::to_wstring(UpdateProgress::stepCount)});
 
     if (step > 0)
-        progress.stepDetails[0] = L"已获取 SHA-256 校验值";
+        progress.stepDetails[0] = i18n::tr(L"已获取 SHA-256 校验值");
     if (step > 1) {
         progress.stepDetails[1] =
-            progress.downloaded > 0 ? L"已下载 " + formatBytes(progress.downloaded) : L"下载完成";
+            progress.downloaded > 0 ? i18n::fmt(L"已下载 {0}", {formatBytes(progress.downloaded)}) : wstring(i18n::tr(L"下载完成"));
     }
     if (step > 2)
-        progress.stepDetails[2] = L"SHA-256 校验通过";
+        progress.stepDetails[2] = i18n::tr(L"SHA-256 校验通过");
     if (step > 3)
-        progress.stepDetails[3] = L"已核验程序版本" + verTag;
+        progress.stepDetails[3] = i18n::fmt(L"已核验程序版本{0}", {verTag});
 
     if (step == 1 && (downloaded > 0 || total > 0)) {
-        wstring transfer = L"已下载 " + formatBytes(downloaded);
+        wstring transfer = i18n::fmt(L"已下载 {0}", {formatBytes(downloaded)});
         if (total > 0)
             transfer += L" / " + formatBytes(total);
         if (speed > 0)

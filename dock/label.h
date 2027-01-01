@@ -1,5 +1,6 @@
 #pragma once
 #include "layout.h"
+#include "core/i18n.h"
 
 // The popup never receives focus or pointer input.
 struct LabelSurface {
@@ -67,7 +68,7 @@ struct LabelSurface {
 
             auto font =
                 CreateFontW(-px(trash ? 16 : 14), 0, 0, 0, trash ? FW_BOLD : FW_MEDIUM, 0, 0, 0,
-                            DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
+                            DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, DEFAULT_PITCH, i18n::fontFace());
             auto oldFont = SelectObject(dc, font);
             SIZE extent{};
             vector<wstring> lines;

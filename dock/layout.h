@@ -86,16 +86,17 @@ struct Layout {
         auto fit = limits(c, displays(c));
         if (fit.recent == c.recent && fit.ratio >= 1 && !fit.hidden)
             return true;
-        wstring text = L"固定 " + std::to_wstring(c.pins.size()) + L" 项，加上最近使用 " +
-                       std::to_wstring(c.recent) +
-                       L" 项后，程序坞将超出屏幕可用范围。继续后将先减少最近使用槽位。\n\n";
-        text += L"最近使用将显示最多 " + std::to_wstring(fit.recent) + L" 项";
+        wstring text = i18n::fmt(
+            L"固定 {0} 项，加上最近使用 {1} 项后，程序坞将超出屏幕可用范围。继续后将先减少最近使用槽位。\n\n",
+            {std::to_wstring(c.pins.size()), std::to_wstring(c.recent)});
+        text += i18n::fmt(L"最近使用将显示最多 {0} 项", {std::to_wstring(fit.recent)});
         if (fit.hidden)
-            text += L"，最多有 " + std::to_wstring(fit.hidden) + L" 个固定项收进「更多」";
+            text += i18n::fmt(L"，最多有 {0} 个固定项收进「更多」", {std::to_wstring(fit.hidden)});
         if (fit.ratio < 1)
-            text += L"，程序坞最小将缩至原来的 " + std::to_wstring(int(std::round(100 * fit.ratio))) + L"%";
-        text += L"。固定项会全部保留，空间恢复后自动还原。\n\n是否继续？";
-        return MessageBoxW(owner, text.c_str(), L"程序坞过长", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) ==
+            text += i18n::fmt(L"，程序坞最小将缩至原来的 {0}%",
+                              {std::to_wstring(int(std::round(100 * fit.ratio)))});
+        text += i18n::tr(L"。固定项会全部保留，空间恢复后自动还原。\n\n是否继续？");
+        return MessageBoxW(owner, text.c_str(), i18n::tr(L"程序坞过长"), MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) ==
                IDYES;
     }
     void init(HMONITOR mon, const Config& c, float overrideScale = 0) {

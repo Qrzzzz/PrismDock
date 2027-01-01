@@ -102,7 +102,7 @@ class List {
                                        IID_PPV_ARGS(&lists))) &&
             SUCCEEDED(lists->SetAppID(appId.c_str())) &&
             SUCCEEDED(lists->GetList(kind, 10, IID_PPV_ARGS(&values))))
-            group(parent, kind == ADLT_RECENT ? L"最近使用" : L"常用", values.Get());
+            group(parent, kind == ADLT_RECENT ? i18n::tr(L"最近使用") : i18n::tr(L"常用"), values.Get());
     }
     void load(HMENU parent) {
         ComPtr<Automatic> automatic;
@@ -111,7 +111,7 @@ class List {
                                        reinterpret_cast<void**>(automatic.GetAddressOf()))) &&
             SUCCEEDED(automatic->Initialize(appId.c_str(), nullptr, nullptr)) &&
             SUCCEEDED(automatic->Read(0, 10, 1, IID_PPV_ARGS(&pins))))
-            group(parent, L"已固定", pins.Get());
+            group(parent, i18n::tr(L"已固定"), pins.Get());
 
         ComPtr<Categories> categories;
         UINT count{};
@@ -143,10 +143,10 @@ class List {
                 }
                 ComPtr<IObjectCollection> items;
                 if (SUCCEEDED(categories->Read(i, IID_PPV_ARGS(&items))))
-                    group(parent, *name ? name : L"应用项目", items.Get());
+                    group(parent, *name ? name : i18n::tr(L"应用项目"), items.Get());
             }
         }
-        group(parent, L"任务", tasks.Get());
+        group(parent, i18n::tr(L"任务"), tasks.Get());
     }
 
     ComPtr<IAssocHandler> handlerFor(IShellItem* item) const {
@@ -242,7 +242,7 @@ class List {
             return false;
         auto hr = open(owner, entries[id - first].Get());
         if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_CANCELLED))
-            MessageBoxW(owner, L"无法打开这个跳转列表项目。", L"PrismDock", MB_ICONWARNING);
+            MessageBoxW(owner, i18n::tr(L"无法打开这个跳转列表项目。"), L"PrismDock", MB_ICONWARNING);
         return true;
     }
 };

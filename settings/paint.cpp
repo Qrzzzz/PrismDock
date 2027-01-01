@@ -32,7 +32,7 @@ struct SliderTrack {
 };
 RECT Panel::listEditRect(RECT itemRect) const {
     int mid = (itemRect.top + itemRect.bottom) / 2;
-    int h = px(24), w = px(46);
+    int h = px(24), w = px(56);
     int right = itemRect.right - px(44);
     return {right - w, mid - h / 2, right, mid + h / 2};
 }
@@ -90,12 +90,16 @@ void Panel::drawListRow(DRAWITEMSTRUCT& d, HICON icon, const wstring& title, con
         p.fill(edit, border, px(5));
         InflateRect(&edit, -1, -1);
         p.fill(edit, face, px(5) - 1);
-        p.text(edit, L"编辑", small, hovered ? c.accent : c.text, DT_CENTER);
+        p.text(edit, i18n::tr(L"编辑"), small, hovered ? c.accent : c.text, DT_CENTER);
         rightBound = edit.left - px(10);
     }
     RECT textRect{r.left + px(52), r.top + px(6), rightBound, r.bottom - px(6)};
     if (!badge.empty()) {
-        int badgeW = px(int(badge.size()) > 5 ? 104 : 56);
+        SIZE badgeSz{};
+        auto prevFont = SelectObject(dc, small);
+        GetTextExtentPoint32W(dc, badge.c_str(), int(badge.size()), &badgeSz);
+        SelectObject(dc, prevFont);
+        int badgeW = std::clamp(int(badgeSz.cx) + px(10), px(44), px(140));
         RECT tag{textRect.right - badgeW, textRect.top, textRect.right, textRect.bottom};
         textRect.right = tag.left - px(8);
         p.text(tag, badge.c_str(), small, c.muted, DT_RIGHT);
@@ -132,8 +136,8 @@ void Panel::draw(Paint& p) {
             auto tone = warningSheet ? (c.dark ? RGB(255, 197, 128) : RGB(154, 65, 0)) : c.accent;
             p.fill(area(24, 24, 4, 22), tone, px(2));
             p.text(area(36, 20, baseWidth - 60, 28), sheetTitle.c_str(), heading, c.text);
-            p.text(area(24, 60, baseWidth - 48, 82), sheetBody.c_str(), body, c.muted, DT_WORDBREAK);
-            p.fill(area(24, 152, baseWidth - 48, 1), mix(c.paper, c.border, .7f));
+            p.text(area(24, 60, baseWidth - 48, 92), sheetBody.c_str(), body, c.muted, DT_WORDBREAK);
+            p.fill(area(24, 160, baseWidth - 48, 1), mix(c.paper, c.border, .7f));
             return;
         }
         p.text(area(24, 18, baseWidth - 48, 28), sheetTitle.c_str(), heading, c.text);
@@ -147,7 +151,7 @@ void Panel::draw(Paint& p) {
                 DrawIconEx(dc, px(38), px(86), previewIcon, px(36), px(36), 0, nullptr, DI_NORMAL);
             auto titleColor = previewTitle.empty() ? c.muted : c.text;
             p.text(area(86, 84, baseWidth - 122, 22),
-                   previewTitle.empty() ? L"未命名项目" : previewTitle.c_str(), strong, titleColor);
+                   previewTitle.empty() ? i18n::tr(L"未命名项目") : previewTitle.c_str(), strong, titleColor);
             p.text(area(86, 106, baseWidth - 122, 18), previewDetail.c_str(), small, c.muted);
         }
         auto danger = c.dark ? RGB(255, 138, 128) : RGB(196, 43, 28);
@@ -174,18 +178,18 @@ void Panel::draw(Paint& p) {
         p.fill(area(24, baseHeight - 62, baseWidth - 48, 1), mix(c.paper, c.border, .7f));
         return;
     }
-    p.fill(area(0, 0, 800, 552), c.rail);
-    p.fill(area(196, 0, 604, 552), c.paper);
-    p.fill(area(196, 0, 1, 552), c.border);
-    p.fill(area(228, 480, 538, 1), c.border);
-    DrawIconEx(dc, px(26), px(32), logo, px(42), px(42), 0, nullptr, DI_NORMAL);
-    p.text(area(79, 30, 110, 23), L"PrismDock", strong, c.text);
-    p.text(area(79, 52, 110, 20), version, small, c.muted);
+    p.fill(area(0, 0, baseWidth, baseHeight), c.rail);
+    p.fill(area(railWidth, 0, baseWidth - railWidth, baseHeight), c.paper);
+    p.fill(area(railWidth, 0, 1, baseHeight), c.border);
+    p.fill(area(contentLeft, 480, contentWidth, 1), c.border);
+    DrawIconEx(dc, px(24), px(32), logo, px(42), px(42), 0, nullptr, DI_NORMAL);
+    p.text(area(77, 30, 134, 23), L"PrismDock", strong, c.text);
+    p.text(area(77, 52, 134, 20), version, small, c.muted);
     p.fill(area(8, navY + 12, 3, 18), c.accent, px(2));
-    auto title = area(227, 17, 512, 42);
-    p.text(title, headings[page], heading, c.text);
+    auto title = area(contentLeft, 17, 250, 42);
+    p.text(title, i18n::tr(headings[page]), heading, c.text);
     if (page == Layout || page == Appearance || page == Apps)
-        p.text(area(460, 17, 306, 42), L"点击数值输入，双击滑块恢复参考值", small, c.muted, DT_RIGHT);
+        p.text(area(480, 17, 346, 42), i18n::tr(L"点击数值输入，双击滑块恢复参考值"), small, c.muted, DT_RIGHT);
     auto view = viewport();
     Paint bodyPaint = p;
     if (IntersectRect(&bodyPaint.clip, &p.clip, &view)) {
@@ -198,10 +202,17 @@ void Panel::draw(Paint& p) {
     }
     drawScrollbar(p);
     if (dirty) {
-        p.fill(area(442, 508, 6, 6), c.accent, px(3));
-        p.text(area(454, 492, 96, 38), L"有未保存更改", small, c.muted, DT_RIGHT);
+        auto dirtyText = i18n::tr(L"有未保存更改");
+        auto box = area(486, 492, 122, 38);
+        SIZE sz{};
+        auto prevFont = SelectObject(dc, small);
+        GetTextExtentPoint32W(dc, dirtyText, int(wcslen(dirtyText)), &sz);
+        SelectObject(dc, prevFont);
+        int dotX = std::max<int>(box.left, box.right - std::min<int>(sz.cx, box.right - box.left - px(14)) - px(12));
+        p.fill({dotX, px(508), dotX + px(6), px(514)}, c.accent, px(3));
+        p.text(box, dirtyText, small, c.muted, DT_RIGHT);
     }
-    p.text(area(20, 433, 162, 49), status.c_str(), small, c.muted, DT_WORDBREAK);
+    p.text(area(18, 431, railWidth - 32, 50), status.c_str(), small, c.muted, DT_WORDBREAK);
 }
 
 void Panel::drawPage(Paint& p) {
@@ -211,17 +222,17 @@ void Panel::drawPage(Paint& p) {
         OffsetRect(&r, 0, pageOffset());
         return r;
     };
-    auto divider = [&](int y) { p.fill(content(228, y, 538, 1), mix(c.paper, c.border, .7f)); };
+    auto divider = [&](int y) { p.fill(content(contentLeft, y, contentWidth, 1), mix(c.paper, c.border, .7f)); };
     if (page == General) {
-        divider(176);
-        p.text(content(228, 188, 538, 24), L"触边唤出", strong, c.text);
-        divider(374);
-        divider(486);
+        divider(220);
+        p.text(content(contentLeft, 232, contentWidth, 24), i18n::tr(L"触边唤出"), strong, c.text);
+        divider(418);
+        divider(528);
     } else if (page == Layout) {
         divider(186);
     } else if (page == Appearance) {
-        p.text(content(228, 71, 218, 28), L"材质预设", strong, c.text);
-        p.text(content(456, 71, 310, 28), L"即时预览，可继续微调", small, c.muted, DT_RIGHT);
+        p.text(content(contentLeft, 71, 220, 28), i18n::tr(L"材质预设"), strong, c.text);
+        p.text(content(486, 71, 340, 28), i18n::tr(L"即时预览，可继续微调"), small, c.muted, DT_RIGHT);
         divider(160);
         divider(489);
     } else if (page == Backup) {
@@ -229,41 +240,41 @@ void Panel::drawPage(Paint& p) {
         divider(202);
     } else if (page == Apps) {
         divider(220);
-        p.text(content(228, 232, 538, 24), L"固定文件夹", strong, c.text);
+        p.text(content(contentLeft, 232, contentWidth, 24), i18n::tr(L"固定文件夹"), strong, c.text);
         divider(460);
         divider(628);
         divider(690);
     } else if (page == Interaction) {
-        p.text(content(228, 70, 538, 24), L"悬停与预览", strong, c.text);
+        p.text(content(contentLeft, 70, contentWidth, 24), i18n::tr(L"悬停与预览"), strong, c.text);
         divider(338);
-        p.text(content(228, 350, 538, 24), L"鼠标操作", strong, c.text);
+        p.text(content(contentLeft, 350, contentWidth, 24), i18n::tr(L"鼠标操作"), strong, c.text);
         divider(574);
-        p.text(content(228, 586, 538, 24), L"全局快捷键", strong, c.text);
-        p.text(content(228, 714, 85, 34), L"常用预设", body, c.muted);
+        p.text(content(contentLeft, 586, contentWidth, 24), i18n::tr(L"全局快捷键"), strong, c.text);
+        p.text(content(contentLeft, 714, 92, 34), i18n::tr(L"常用预设"), body, c.muted);
         divider(812);
-        p.text(content(228, 824, 430, 24), L"键盘操作速查", strong, c.text);
+        p.text(content(contentLeft, 824, 430, 24), i18n::tr(L"键盘操作速查"), strong, c.text);
         const wchar_t* labels[] = {L"再次按下  /  长按", L"程序坞方向键", L"展开文件夹后", L"Enter  /  Esc"};
         const wchar_t* actions[] = {L"选择下一项  /  加速连选，松开后停留", L"前后选择，支持循环切换",
                                     L"方向键 / Home / End 选择项目", L"打开选中项  /  收起程序坞或文件夹预览"};
         for (int i = 0; i < 4; i++) {
-            p.text(content(228, 856 + i * 30, 182, 26), labels[i], body, c.muted);
-            p.text(content(412, 856 + i * 30, 354, 26), actions[i], body, c.text);
+            p.text(content(contentLeft, 856 + i * 30, 200, 26), i18n::tr(labels[i]), body, c.muted);
+            p.text(content(466, 856 + i * 30, 360, 26), i18n::tr(actions[i]), body, c.text);
         }
     } else if (page == Lab) {
-        p.text(content(228, 118, 538, 26), L"此功能处于实验阶段，运行很不稳定，不建议开启。", body,
+        p.text(content(contentLeft, 118, contentWidth, 26), i18n::tr(L"此功能处于实验阶段，运行很不稳定，不建议开启。"), body,
                c.dark ? RGB(255, 197, 128) : RGB(154, 65, 0));
-        p.text(content(228, 146, 538, 26),
-               L"开启后，单窗口应用会向图标收拢或从图标展开，可能出现闪烁或空白。", small, c.muted);
+        p.text(content(contentLeft, 146, contentWidth, 26),
+               i18n::tr(L"开启后，单窗口应用会向图标收拢或从图标展开，可能出现闪烁或空白。"), small, c.muted);
         divider(190);
-        p.text(content(228, 357, 538, 25), L"仅识别窗口标题中的数字，部分应用不提供，结果可能有误。", small,
+        p.text(content(contentLeft, 357, contentWidth, 25), i18n::tr(L"仅识别窗口标题中的数字，部分应用不提供，结果可能有误。"), small,
                c.muted);
-        p.text(content(228, 382, 538, 25), L"不访问通知中心，不保存窗口标题。", small, c.muted);
+        p.text(content(contentLeft, 382, contentWidth, 25), i18n::tr(L"不访问通知中心，不保存窗口标题。"), small, c.muted);
         divider(418);
     } else if (page == About) {
         divider(138);
-        DrawIconEx(p.dc, px(228), px(70) + pageOffset(), logo, px(56), px(56), 0, nullptr, DI_NORMAL);
-        p.text(content(298, 70, 420, 32), L"PrismDock", heading, c.text);
-        p.text(content(299, 102, 420, 22), L"Windows x64    ·    MIT License", body, c.muted);
+        DrawIconEx(p.dc, px(contentLeft), px(70) + pageOffset(), logo, px(56), px(56), 0, nullptr, DI_NORMAL);
+        p.text(content(326, 70, 420, 32), L"PrismDock", heading, c.text);
+        p.text(content(327, 102, 420, 22), L"Windows x64    ·    MIT License", body, c.muted);
         drawUpdateCard(p);
     }
 }
@@ -302,13 +313,13 @@ void Panel::drawUpdateCard(Paint& p) {
     bool checking = updateProgress.phase == UpdateProgress::Checking;
     bool active = running || checking;
 
-    auto card = content(228, 196, 538, 216);
+    auto card = content(contentLeft, 196, contentWidth, 216);
     auto border = failed ? mix(c.border, danger, .55f) : c.border;
     p.fill(card, border, px(10));
     InflateRect(&card, -1, -1);
     p.fill(card, mix(c.paper, c.control, c.dark ? .72f : .88f), px(10) - 1);
 
-    p.text(content(244, 206, 376, 22), updateProgress.headline.c_str(), strong, failed ? danger : c.text);
+    p.text(content(272, 206, 390, 22), updateProgress.headline.c_str(), strong, failed ? danger : c.text);
 
     wstring badge;
     COLORREF badgeColor = c.muted;
@@ -316,28 +327,28 @@ void Panel::drawUpdateCard(Paint& p) {
         badge = std::to_wstring(updateProgress.percent) + L"%";
         badgeColor = c.accent;
     } else if (running) {
-        badge = L"进行中";
+        badge = i18n::tr(L"进行中");
         badgeColor = c.accent;
     } else if (checking) {
-        badge = L"检查中";
+        badge = i18n::tr(L"检查中");
         badgeColor = c.accent;
     } else if (updateProgress.phase == UpdateProgress::Available) {
-        badge = L"准备就绪";
+        badge = i18n::tr(L"准备就绪");
         badgeColor = c.accent;
     } else if (updateProgress.phase == UpdateProgress::UpToDate) {
-        badge = L"已是最新";
+        badge = i18n::tr(L"已是最新");
         badgeColor = success;
     } else if (updateProgress.phase == UpdateProgress::Ahead) {
-        badge = L"开发版本";
+        badge = i18n::tr(L"开发版本");
     } else if (failed) {
-        badge = L"已中止";
+        badge = i18n::tr(L"已中止");
         badgeColor = danger;
     } else {
-        badge = L"手动更新";
+        badge = i18n::tr(L"手动更新");
     }
-    p.text(content(624, 206, 126, 22), badge.c_str(), small, badgeColor, DT_RIGHT);
+    p.text(content(668, 206, 142, 22), badge.c_str(), small, badgeColor, DT_RIGHT);
 
-    auto bar = content(244, 234, 506, 8);
+    auto bar = content(272, 234, 538, 8);
     int barRadius = std::max(2, int(bar.bottom - bar.top) / 2);
     int barW = std::max<int>(1, bar.right - bar.left);
     p.fill(bar, mix(c.border, c.muted, .18f), barRadius);
@@ -364,8 +375,8 @@ void Panel::drawUpdateCard(Paint& p) {
         p.fill(bar, mix(c.paper, success, c.dark ? .45f : .35f), barRadius);
     }
 
-    p.text(content(244, 247, 506, 18), updateProgress.detail.c_str(), small, failed ? danger : c.muted);
-    p.fill(content(244, 271, 506, 1), mix(c.paper, c.border, .65f));
+    p.text(content(272, 247, 538, 18), updateProgress.detail.c_str(), small, failed ? danger : c.muted);
+    p.fill(content(272, 271, 538, 1), mix(c.paper, c.border, .65f));
 
     static constexpr const wchar_t* stepTitles[UpdateProgress::stepCount] = {
         L"获取校验清单", L"下载更新包", L"校验文件完整性", L"解压并核验版本", L"重启并替换程序"};
@@ -379,7 +390,7 @@ void Panel::drawUpdateCard(Paint& p) {
     for (int i = 0; i < UpdateProgress::stepCount; ++i) {
         int rowY = 278 + i * 25;
         auto state = updateProgress.steps[i];
-        auto dot = content(244, rowY + 4, 16, 16);
+        auto dot = content(272, rowY + 4, 16, 16);
         int dotRadius = std::max(2, int(dot.right - dot.left) / 2);
         wchar_t numBuf[2]{wchar_t(L'1' + i), L'\0'};
         if (state == UpdateProgress::Done) {
@@ -404,14 +415,14 @@ void Panel::drawUpdateCard(Paint& p) {
                               : state == UpdateProgress::Done   ? c.text
                               : active                          ? c.muted
                                                                 : mix(c.text, c.muted, .25f);
-        p.text(content(268, rowY, 112, 24), stepTitles[i], small, titleColor);
+        p.text(content(296, rowY, 148, 24), i18n::tr(stepTitles[i]), small, titleColor);
 
         const wstring& customDetail = updateProgress.stepDetails[i];
-        const wchar_t* desc = customDetail.empty() ? stepDefaults[i] : customDetail.c_str();
+        const wchar_t* desc = customDetail.empty() ? i18n::tr(stepDefaults[i]) : customDetail.c_str();
         COLORREF descColor = state == UpdateProgress::Error    ? danger
                              : state == UpdateProgress::Active ? c.accent
                                                                : c.muted;
-        p.text(content(384, rowY, 366, 24), desc, small, descColor);
+        p.text(content(450, rowY, 360, 24), desc, small, descColor);
     }
 }
 
@@ -482,7 +493,7 @@ void Panel::drawItem(Paint& p, Item& it) {
             line.bottom = px(19);
             p.text(line, caption, body, ink);
             r.top = line.bottom;
-            p.text(r, detail, small, c.muted);
+            p.text(r, i18n::tr(detail), small, c.muted);
             break;
         }
         bool mutedLabel = id == 154 || id == 196 || (sheet && id == 53);
@@ -513,41 +524,43 @@ void Panel::drawItem(Paint& p, Item& it) {
         int alpha = c.dark ? 38 : 119;
         p.fill(r, face, px(8), c.acrylic ? alpha + int((255 - alpha) * (.36f * mark + wash)) : 255);
         p.text(area(10, 0, 34, 42), glyphs[id - 80], symbols, mix(c.muted, c.accent, mark), DT_CENTER);
-        p.text(area(47, 0, 114, 42), caption, body, mix(ink, c.accent, mark));
+        p.text(area(46, 0, 144, 42), caption, body, mix(ink, c.accent, mark));
         break;
     }
     case Toggle: {
+        RECT textArea = r;
+        textArea.right = std::max<LONG>(textArea.left, r.right - px(58));
         if (!sheet && (id == 16 || id == 31 || id == 35 || id == 11 || id == 32 || id == 18 ||
                        id == 57 || id == 36 || id == 155 || (id >= 164 && id <= 169) || id == 200 ||
                        id == 202 || id == 218)) {
-            auto line = r;
+            auto line = textArea;
             line.bottom = px(20);
             p.text(line, caption, body, ink);
             line.top = line.bottom;
             line.bottom = r.bottom;
             p.text(line,
-                   id == 11    ? L"智能隐藏时，指针移到停靠边中央即可唤出"
-                   : id == 155 ? L"唤出后按 1–9 打开前九个可见固定项"
-                   : id == 164 ? L"在应用图标上滚动，按预览顺序切换同一应用的窗口"
-                   : id == 165 ? L"停在图标中央半秒可切换窗口，拖到图标之间仍可固定"
-                   : id == 166 ? L"防止拖动排序、拖出删除和拖入固定，仍可在菜单中管理"
-                   : id == 167 ? L"识别标题前的未读数，如「(3) 收件箱」"
-                   : id == 169 ? L"图标放大时，附近的玻璃边缘会映出淡淡的图标色"
-                   : id == 168 ? L"识别下载、复制等任务标题中的百分比，在图标下沿显示进度"
-                   : id == 200 ? L"点击多窗口应用时可手动打开缩略图"
-                   : id == 202 ? L"直接启动应用，能否新开窗口取决于应用本身"
-                   : id == 218 ? L"以多列弧形网格展开固定文件夹，保留圆弧曲率与渐进倾角"
-                   : id == 57  ? L"优先减少最近项，仍放不下时在末尾显示更多菜单"
-                   : id == 36  ? L"隐藏后会自动固定到程序坞，恢复桌面图标后可取消固定"
-                   : id == 18  ? L"直接显示跳转列表，折叠程序坞选项"
-                   : id == 32  ? L"登录 Windows 后自动启动 PrismDock"
-                   : id == 16  ? ((style & 2) && !transparent ? L"系统未启用透明效果，当前使用实色"
-                                                              : L"为设置窗口使用半透明材质")
-                   : id == 31  ? L"背景采样上限为 30 帧 / 秒，滑动仍跟随屏幕刷新率"
-                               : L"随屏幕和项目数量调整，拖动图标大小可切换为手动",
+                   i18n::tr(id == 11    ? L"智能隐藏时，指针移到停靠边中央即可唤出"
+                            : id == 155 ? L"唤出后按 1–9 打开前九个可见固定项"
+                            : id == 164 ? L"在应用图标上滚动，按预览顺序切换同一应用的窗口"
+                            : id == 165 ? L"停在图标中央半秒可切换窗口，拖到图标之间仍可固定"
+                            : id == 166 ? L"防止拖动排序、拖出删除和拖入固定，仍可在菜单中管理"
+                            : id == 167 ? L"识别标题前的未读数，如「(3) 收件箱」"
+                            : id == 169 ? L"图标放大时，附近的玻璃边缘会映出淡淡的图标色"
+                            : id == 168 ? L"识别下载、复制等任务标题中的百分比，在图标下沿显示进度"
+                            : id == 200 ? L"点击多窗口应用时可手动打开缩略图"
+                            : id == 202 ? L"直接启动应用，能否新开窗口取决于应用本身"
+                            : id == 218 ? L"以多列弧形网格展开固定文件夹，保留圆弧曲率与渐进倾角"
+                            : id == 57  ? L"优先减少最近项，仍放不下时在末尾显示更多菜单"
+                            : id == 36  ? L"隐藏后会自动固定到程序坞，恢复桌面图标后可取消固定"
+                            : id == 18  ? L"直接显示跳转列表，折叠程序坞选项"
+                            : id == 32  ? L"登录 Windows 后自动启动 PrismDock"
+                            : id == 16  ? ((style & 2) && !transparent ? L"系统未启用透明效果，当前使用实色"
+                                                                       : L"为设置窗口使用半透明材质")
+                            : id == 31  ? L"背景采样上限为 30 帧 / 秒，滑动仍跟随屏幕刷新率"
+                                        : L"随屏幕和项目数量调整，拖动图标大小可切换为手动"),
                    small, c.muted);
         } else
-            p.text(r, caption, body, ink);
+            p.text(textArea, caption, body, ink);
         int w = px(42), hh = px(23), x = r.right - w - 1, y = mid - hh / 2;
         auto on = active ? c.accent : c.muted;
         auto face = mix(mix(c.control, c.hover, hover), on, it.mark);
@@ -588,9 +601,13 @@ void Panel::drawItem(Paint& p, Item& it) {
                 if (v != track.value)
                     p.fill({x - px(2), mid - px(2), x + px(2), mid + px(2)},
                            v < track.value ? c.onAccent : c.muted, px(2));
-                if (v < 3)
-                    p.text({x - px(16), px(30), x + px(16), r.bottom}, labels[v], small,
-                           v == track.value ? action : c.muted, DT_CENTER);
+                if (v < 3) {
+                    UINT align = v == 0 ? DT_LEFT : v == 2 ? DT_RIGHT : DT_CENTER;
+                    LONG lx = v == 0 ? r.left : v == 2 ? x - px(64) : x - px(44);
+                    LONG rx = v == 0 ? x + px(64) : v == 2 ? r.right : x + px(44);
+                    p.text({lx, px(30), rx, r.bottom}, i18n::tr(labels[v]), small,
+                           v == track.value ? action : c.muted, align);
+                }
                 continue;
             }
             bool major = v == anchor;
@@ -733,7 +750,7 @@ void Panel::animate() {
             else
                 more = true;
             shiftPage(pageShift);
-            auto view = area(198, contentTop, 602, contentBottom - contentTop);
+            auto view = area(railWidth + 2, contentTop, baseWidth - railWidth - 2, contentBottom - contentTop);
             InvalidateRect(window, &view, FALSE);
         }
         float thumbGoal = thumbHover || thumbDrag ? 1.f : 0.f;
@@ -752,7 +769,7 @@ void Panel::animate() {
         int offset = direction * int(std::round(px(11) * t * t * t));
         if (offset != pageShift) {
             shiftPage(offset);
-            auto body = area(201, 6, 590, 482);
+            auto body = area(railWidth + 5, 6, baseWidth - railWidth - 10, 482);
             InvalidateRect(window, &body, FALSE);
         }
         int y = navGoal + int(std::round((navStart - navGoal) * t * t * (3 - 2 * t)));
@@ -799,7 +816,7 @@ void Panel::animate() {
                 updatePulse += dt * 0.78f;
                 if (updatePulse >= 1.f)
                     updatePulse -= 1.f;
-                auto barRect = area(240, 230, 514, 16);
+                auto barRect = area(268, 230, 546, 16);
                 InvalidateRect(window, &barRect, FALSE);
                 more = true;
             }
@@ -811,7 +828,7 @@ void Panel::animate() {
                     updateBarValue = goal;
                 else
                     more = true;
-                auto barRect = area(240, 230, 514, 16);
+                auto barRect = area(268, 230, 546, 16);
                 InvalidateRect(window, &barRect, FALSE);
             }
         }
@@ -840,7 +857,7 @@ LRESULT CALLBACK Panel::controlProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR
                        (GetKeyState(VK_MENU) < 0 ? MOD_ALT : 0) |
                        (GetKeyState(VK_SHIFT) < 0 ? MOD_SHIFT : 0) |
                        (GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0 ? MOD_WIN : 0);
-            SetWindowTextW(h, mods ? hotkey::name(mods << 8).c_str() : L"请按下组合键…");
+            SetWindowTextW(h, mods ? hotkey::name(mods << 8).c_str() : i18n::tr(L"请按下组合键…"));
             return 0;
         }
         if (m == WM_KEYDOWN || m == WM_SYSKEYDOWN) {
