@@ -3,6 +3,7 @@
 #include "windowing/surface.h"
 #include "update.h"
 #include <commctrl.h>
+#include <unordered_map>
 
 namespace settings {
 using surface::initialAppearance;
@@ -11,14 +12,16 @@ using surface::Palette;
 class Panel {
   public:
     enum Page { General, Layout, Appearance, Apps, About, Lab, Interaction, Backup, All };
+    enum Subpage { Root = 0, SubEdge = 1, SubFolders = 2, SubHover = 3, SubShortcuts = 4, SubCount = 5 };
 
   private:
-    enum Kind { Nav, Action, Toggle, Selector, Slider, Label, Number, Field, List };
+    enum Kind { Nav, Action, Toggle, Selector, Slider, Label, Number, Field, List, Entry };
     struct Item {
         int page, id;
         Kind kind;
         int x, y, w, h;
         const wchar_t* text;
+        int subpage = Root;
         HWND handle{};
         float hover{}, mark{};
         bool tracking{};
@@ -27,13 +30,17 @@ class Panel {
     };
     HWND window{};
     Page page = General;
+    int subpage = Root;
     int style{}, dpi{}, grabOffset{}, pageShift{};
     int baseWidth = 860, baseHeight = 552;
     static constexpr int railWidth = 224, contentLeft = 256, contentWidth = 570;
     static constexpr int contentTop = 70, contentBottom = 472;
-    double scrollOffset{}, scrollTargets[All]{};
+    double scrollOffset{}, scrollTargets[All + SubCount]{};
     int scrollLimit{}, thumbGrab{};
     bool thumbHover{}, thumbDrag{};
+    RECT backRect{}, parentCrumbRect{};
+    bool backHover{}, parentCrumbHover{};
+    std::unordered_map<int, wstring> entrySummaries;
     float thumbMotion{};
     double transitionStart{};
     int direction{}, navY{100}, navStart{100}, navGoal{100};
@@ -60,7 +67,9 @@ class Panel {
     void layout();
     void freeFonts();
     void freePreview();
-    void switchPage(Page next);
+    int scrollSlot(Page p, int sub) const { return sub ? All + sub - 1 : int(p); }
+    bool itemActive(const Item& it) const { return it.page == page && it.subpage == subpage; }
+    void switchPage(Page next, int nextSub = Root);
     bool motionEnabled() const;
     bool updateAnimating() const;
     void startMotion();
@@ -105,13 +114,21 @@ class Panel {
     const Palette& theme() const { return colors; }
     int appearance() const { return style; }
     Page currentPage() const { return page; }
-    static const wchar_t* resetLabel(Page page);
+    int currentSubpage() const { return subpage; }
+    bool inSubpage() const { return subpage != Root; }
+    bool goBack();
+    void setEntrySummary(int id, const wstring& text);
+    static const wchar_t* subpageTitle(int subpage);
+    static const wchar_t* resetLabel(Page page, int subpage = Root);
     int listRowHeight() const { return px(52); }
     int hoveredEditRow() const { return hoverEditRow; }
     RECT listEditRect(RECT itemRect) const;
     void drawListRow(DRAWITEMSTRUCT& d, HICON icon, const wstring& title, const wstring& subtitle,
                      const wstring& badge, bool checked, bool hasCheckbox, bool hasEdit) const;
-    bool changingPage(int id) const { return !sheet && id >= 80 && id < 80 + All && id != 80 + page; }
+    bool changingPage(int id) const {
+        return !sheet && ((id >= 80 && id < 80 + All && (id != 80 + page || subpage != Root)) ||
+                          (id >= 220 && id <= 223));
+    }
     void applyStyle(int next);
     void retranslate();
     void setPins(size_t count);

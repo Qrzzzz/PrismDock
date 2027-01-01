@@ -4,7 +4,30 @@
 #include <uxtheme.h>
 
 namespace settings {
-const wchar_t* Panel::resetLabel(Page page) {
+const wchar_t* Panel::subpageTitle(int sub) {
+    switch (sub) {
+    case SubEdge:
+        return L"触边唤出与安全区";
+    case SubFolders:
+        return L"固定文件夹";
+    case SubHover:
+        return L"悬停与窗口预览";
+    case SubShortcuts:
+        return L"快捷键与快速启动";
+    default:
+        return L"";
+    }
+}
+
+const wchar_t* Panel::resetLabel(Page page, int sub) {
+    if (sub == SubEdge)
+        return i18n::tr(L"重置触边唤出设置");
+    if (sub == SubFolders)
+        return i18n::tr(L"重置固定文件夹设置");
+    if (sub == SubHover)
+        return i18n::tr(L"重置悬停与预览设置");
+    if (sub == SubShortcuts)
+        return i18n::tr(L"重置快捷键设置");
     static constexpr const wchar_t* labels[] = {L"重置常规设置",       L"重置布局参数", L"重置外观参数",
                                                 L"重置应用与文件设置", L"",             L"重置实验室设置",
                                                 L"重置交互与快捷键设置", L""};
@@ -36,14 +59,15 @@ void Panel::create(HWND h, int choice) {
              {General, 10, Selector, 586, 125, 240, 34, L"显示模式"},
              {General, 111, Label, 256, 172, 318, 36, L"显示器"},
              {General, 12, Selector, 586, 173, 240, 34, L"显示器"},
-             {General, 11, Toggle, 256, 264, 570, 38, L"触边唤出程序坞"},
-             {General, 162, Label, 256, 312, 318, 38, L"触边停留时间"},
-             {General, 163, Selector, 586, 313, 240, 34, L"触边停留时间"},
-             {General, 130, Label, 256, 360, 318, 38, L"唤出安全区"},
-             {General, 17, Slider, 586, 354, 240, 52, L"唤出安全区宽度"},
-             {General, 30, Toggle, 256, 432, 570, 36, L"交互动画"},
-             {General, 31, Toggle, 256, 478, 570, 38, L"节能模式"},
-             {General, 32, Toggle, 256, 542, 570, 38, L"开机自启动"},
+             {General, 220, Entry, 256, 234, 570, 56, L"触边唤出与安全区"},
+             {General, 30, Toggle, 256, 316, 570, 36, L"交互动画"},
+             {General, 31, Toggle, 256, 362, 570, 38, L"节能模式"},
+             {General, 32, Toggle, 256, 424, 570, 38, L"开机自启动"},
+             {General, 11, Toggle, 256, 78, 570, 38, L"触边唤出程序坞", SubEdge},
+             {General, 162, Label, 256, 126, 318, 38, L"触边停留时间", SubEdge},
+             {General, 163, Selector, 586, 127, 240, 34, L"触边停留时间", SubEdge},
+             {General, 130, Label, 256, 174, 318, 38, L"唤出安全区", SubEdge},
+             {General, 17, Slider, 586, 168, 240, 52, L"唤出安全区宽度", SubEdge},
 
              {Layout, 112, Label, 256, 81, 318, 34, L"停靠位置"},
              {Layout, 13, Selector, 586, 81, 240, 34, L"停靠位置"},
@@ -66,37 +90,40 @@ void Panel::create(HWND h, int choice) {
              {Apps, 37, Action, 680, 76, 146, 36, L"管理固定项…"},
              {Apps, 57, Toggle, 256, 122, 570, 38, L"放不下的固定项收进「更多」"},
              {Apps, 166, Toggle, 256, 170, 570, 38, L"锁定固定项位置"},
-             {Apps, 210, Label, 256, 264, 318, 38, L"固定文件夹单击行为"},
-             {Apps, 211, Selector, 586, 265, 240, 34, L"固定文件夹单击行为"},
-             {Apps, 212, Label, 256, 312, 318, 38, L"打开入口位置"},
-             {Apps, 213, Selector, 586, 313, 240, 34, L"打开入口位置"},
-             {Apps, 214, Label, 256, 360, 318, 38, L"排序方式"},
-             {Apps, 215, Selector, 586, 361, 240, 34, L"排序方式"},
-             {Apps, 216, Label, 256, 408, 318, 38, L"最多显示项数"},
-             {Apps, 217, Selector, 586, 409, 240, 34, L"最多显示项数"},
-             {Apps, 116, Label, 256, 578, 390, 38, L"最近使用黑名单"},
-             {Apps, 54, Action, 666, 579, 160, 36, L"管理黑名单…"},
-             {Apps, 18, Toggle, 256, 640, 570, 38, L"精简图标右键菜单"},
-             {Apps, 58, Toggle, 256, 702, 570, 36, L"拖入回收站前显示提示"},
-             {Apps, 36, Toggle, 256, 748, 570, 38, L"隐藏桌面上的回收站"},
+             {Apps, 221, Entry, 256, 234, 570, 56, L"固定文件夹"},
+             {Apps, 116, Label, 256, 422, 390, 38, L"最近使用黑名单"},
+             {Apps, 54, Action, 666, 423, 160, 36, L"管理黑名单…"},
+             {Apps, 18, Toggle, 256, 484, 570, 38, L"精简图标右键菜单"},
+             {Apps, 58, Toggle, 256, 546, 570, 36, L"拖入回收站前显示提示"},
+             {Apps, 36, Toggle, 256, 592, 570, 38, L"隐藏桌面上的回收站"},
+             {Apps, 210, Label, 256, 78, 318, 38, L"固定文件夹单击行为", SubFolders},
+             {Apps, 211, Selector, 586, 79, 240, 34, L"固定文件夹单击行为", SubFolders},
+             {Apps, 212, Label, 256, 126, 318, 38, L"打开入口位置", SubFolders},
+             {Apps, 213, Selector, 586, 127, 240, 34, L"打开入口位置", SubFolders},
+             {Apps, 214, Label, 256, 174, 318, 38, L"排序方式", SubFolders},
+             {Apps, 215, Selector, 586, 175, 240, 34, L"排序方式", SubFolders},
+             {Apps, 216, Label, 256, 222, 318, 38, L"最多显示项数", SubFolders},
+             {Apps, 217, Selector, 586, 223, 240, 34, L"最多显示项数", SubFolders},
 
-             {Interaction, 34, Toggle, 256, 102, 570, 36, L"悬停显示项目名称"},
-             {Interaction, 200, Toggle, 256, 148, 570, 38, L"悬停显示窗口缩略图预览"},
-             {Interaction, 160, Label, 256, 196, 318, 38, L"悬停预览延迟"},
-             {Interaction, 161, Selector, 586, 197, 240, 34, L"悬停预览延迟"},
-             {Interaction, 201, Toggle, 256, 244, 570, 36, L"悬停缩略图时临时透视窗口（Peek）"},
-             {Interaction, 203, Toggle, 256, 290, 570, 36, L"中键点击预览缩略图关闭窗口"},
-             {Interaction, 204, Label, 256, 382, 318, 36, L"单击已运行的单窗口应用"},
-             {Interaction, 205, Selector, 586, 383, 240, 34, L"单击已运行的单窗口应用"},
-             {Interaction, 202, Toggle, 256, 428, 570, 38, L"中键点击图标新开窗口"},
-             {Interaction, 164, Toggle, 256, 476, 570, 38, L"滚轮切换窗口"},
-             {Interaction, 165, Toggle, 256, 524, 570, 38, L"拖着文件悬停唤出应用"},
-             {Interaction, 150, Action, 256, 620, 466, 54, L"点击录入快捷键"},
-             {Interaction, 153, Action, 734, 629, 92, 36, L"清除"},
-             {Interaction, 154, Label, 256, 678, 570, 26, L""},
-             {Interaction, 151, Action, 356, 714, 148, 34, L"Copilot 键"},
-             {Interaction, 152, Action, 514, 714, 196, 34, L"Ctrl + Alt + 空格"},
-             {Interaction, 155, Toggle, 256, 762, 570, 38, L"数字键快速启动"},
+             {Interaction, 222, Entry, 256, 78, 570, 56, L"悬停与窗口预览"},
+             {Interaction, 223, Entry, 256, 144, 570, 56, L"快捷键与快速启动"},
+             {Interaction, 204, Label, 256, 258, 318, 36, L"单击已运行的单窗口应用"},
+             {Interaction, 205, Selector, 586, 259, 240, 34, L"单击已运行的单窗口应用"},
+             {Interaction, 202, Toggle, 256, 304, 570, 38, L"中键点击图标新开窗口"},
+             {Interaction, 164, Toggle, 256, 352, 570, 38, L"滚轮切换窗口"},
+             {Interaction, 165, Toggle, 256, 400, 570, 38, L"拖着文件悬停唤出应用"},
+             {Interaction, 34, Toggle, 256, 78, 570, 36, L"悬停显示项目名称", SubHover},
+             {Interaction, 200, Toggle, 256, 124, 570, 38, L"悬停显示窗口缩略图预览", SubHover},
+             {Interaction, 160, Label, 256, 172, 318, 38, L"悬停预览延迟", SubHover},
+             {Interaction, 161, Selector, 586, 173, 240, 34, L"悬停预览延迟", SubHover},
+             {Interaction, 201, Toggle, 256, 220, 570, 36, L"悬停缩略图时临时透视窗口（Peek）", SubHover},
+             {Interaction, 203, Toggle, 256, 266, 570, 36, L"中键点击预览缩略图关闭窗口", SubHover},
+             {Interaction, 150, Action, 256, 106, 466, 54, L"点击录入快捷键", SubShortcuts},
+             {Interaction, 153, Action, 734, 115, 92, 36, L"清除", SubShortcuts},
+             {Interaction, 154, Label, 256, 164, 570, 26, L"", SubShortcuts},
+             {Interaction, 151, Action, 356, 200, 148, 34, L"Copilot 键", SubShortcuts},
+             {Interaction, 152, Action, 514, 200, 196, 34, L"Ctrl + Alt + 空格", SubShortcuts},
+             {Interaction, 155, Toggle, 256, 248, 570, 38, L"数字键快速启动", SubShortcuts},
 
              {Lab, 59, Toggle, 256, 78, 570, 36, L"窗口收放动画（Genie Beta）"},
              {Lab, 167, Toggle, 256, 218, 570, 38, L"未读消息角标（Beta）"},
@@ -124,7 +151,7 @@ void Panel::create(HWND h, int choice) {
                                      L"不透明度",     L"折射厚度",        L"磨砂半径", L"着色强度",
                                      L"最近使用上限", L"文件与文件夹上限"};
     for (int i = 0; i < 10; i++) {
-        static constexpr int rows[] = {200, 254, 218, 308, 262, 306, 350, 394, 474, 524};
+        static constexpr int rows[] = {200, 254, 218, 308, 262, 306, 350, 394, 318, 368};
         int y = rows[i];
         int pageId = i == 2 ? Appearance : i < 4 ? Layout : i < 8 ? Appearance : Apps;
         items.push_back({pageId, 120 + i, Label, 256, y, 160, 38, names[i]});
@@ -133,7 +160,8 @@ void Panel::create(HWND h, int choice) {
     }
     std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
         auto order = [](const Item& i) { return i.kind == Nav ? -1 : i.page; };
-        return order(a) == order(b) ? a.y < b.y : order(a) < order(b);
+        if (order(a) != order(b)) return order(a) < order(b);
+        return a.subpage == b.subpage ? a.y < b.y : a.subpage < b.subpage;
     });
     for (auto& it : items) {
         DWORD flags = WS_CHILD | WS_TABSTOP;
@@ -455,14 +483,14 @@ void Panel::shiftPage(int offset) {
     int shift = pageOffset();
     auto batch = BeginDeferWindowPos(int(items.size()));
     for (auto& item : items)
-        if (item.page == page && batch)
+        if (itemActive(item) && batch)
             batch = DeferWindowPos(batch, item.handle, nullptr, px(item.x), px(item.y) + shift, 0, 0,
                                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     if (batch)
         EndDeferWindowPos(batch);
     auto view = viewport();
     for (auto& item : items) {
-        if (item.page != page)
+        if (!itemActive(item))
             continue;
         RECT bounds{}, visible{};
         GetWindowRect(item.handle, &bounds);
@@ -491,14 +519,15 @@ RECT Panel::scrollThumb() const {
     return track;
 }
 void Panel::scrollTo(double offset, bool immediate) {
-    scrollTargets[page] = std::clamp(offset, 0., double(scrollLimit));
-    if (scrollOffset == scrollTargets[page])
+    int slot = scrollSlot(page, subpage);
+    scrollTargets[slot] = std::clamp(offset, 0., double(scrollLimit));
+    if (scrollOffset == scrollTargets[slot])
         return;
     if (!immediate && motionEnabled()) {
         startMotion();
         return;
     }
-    scrollOffset = scrollTargets[page];
+    scrollOffset = scrollTargets[slot];
     shiftPage(pageShift);
     auto r = area(railWidth + 2, contentTop, baseWidth - railWidth - 2, contentBottom - contentTop);
     InvalidateRect(window, &r, FALSE);
@@ -515,11 +544,12 @@ bool Panel::scrollWheel(WPARAM w, LPARAM l) {
     UINT lines = 3;
     SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
     int step = lines == WHEEL_PAGESCROLL ? contentBottom - contentTop - 36 : int(lines) * 18;
-    scrollTo(scrollTargets[page] - double(GET_WHEEL_DELTA_WPARAM(w)) * step / WHEEL_DELTA);
+    int slot = scrollSlot(page, subpage);
+    scrollTo(scrollTargets[slot] - double(GET_WHEEL_DELTA_WPARAM(w)) * step / WHEEL_DELTA);
     return true;
 }
 void Panel::revealItem(const Item& item) {
-    if (item.page != page || !scrollLimit)
+    if (!itemActive(item) || !scrollLimit)
         return;
     double y = item.y - scrollOffset + pageShift / scale;
     if (y < contentTop)
@@ -527,46 +557,77 @@ void Panel::revealItem(const Item& item) {
     else if (y + item.h > contentBottom)
         scrollTo(item.y + item.h - contentBottom, true);
 }
-void Panel::switchPage(Page next) {
+void Panel::switchPage(Page next, int nextSub) {
+    bool sameTab = (next == page);
+    bool subChanged = (nextSub != subpage);
     navStart = navY;
     for (const auto& item : items)
         if (item.id == 80 + next)
             navGoal = item.y;
-    direction = next == page || !motionEnabled() ? 0 : navGoal > navStart ? 1 : -1;
-    if (!direction)
+    if (!motionEnabled())
+        direction = 0;
+    else if (!sameTab)
+        direction = navGoal > navStart ? 1 : -1;
+    else if (subChanged)
+        direction = nextSub != Root ? 1 : -1;
+    else
+        direction = 0;
+    if (!direction || sameTab)
         navY = navGoal;
     transitionStart = seconds();
     if (thumbDrag)
         ReleaseCapture();
     thumbHover = false;
     thumbMotion = 0;
+    backHover = false;
+    parentCrumbHover = false;
+    if (recording)
+        setShortcut(binding);
     page = next;
+    subpage = nextSub;
     int contentEnd = 0;
     for (const auto& item : items)
-        if (item.page == page)
+        if (itemActive(item))
             contentEnd = std::max(contentEnd, item.y + item.h);
     // Include static bottom text painted by drawPage() (e.g. keyboard quick-reference rows).
-    if (page == Interaction)
-        contentEnd = std::max(contentEnd, 976);
+    if (page == Interaction && subpage == SubShortcuts)
+        contentEnd = std::max(contentEnd, 462);
     scrollLimit = std::max(0, contentEnd - contentBottom);
     if (scrollLimit)
         scrollLimit += 12;
-    scrollOffset = scrollTargets[page] = std::min(scrollTargets[page], double(scrollLimit));
+    int slot = scrollSlot(page, subpage);
+    scrollOffset = scrollTargets[slot] = std::min(scrollTargets[slot], double(scrollLimit));
     if (direction || (page == About && updateAnimating()))
         startMotion();
     shiftPage(direction * px(11));
     for (auto& item : items) {
-        bool show = (item.page == All || item.page == page);
+        bool show = (item.page == All || itemActive(item));
         if (item.id == 39) {
-            auto label = resetLabel(page);
+            auto label = resetLabel(page, subpage);
             SetWindowTextW(item.handle, label);
             show = *label != L'\0';
         }
-        if (item.kind == Nav && !direction)
+        if (item.kind == Nav && (!direction || sameTab))
             item.mark = item.id == 80 + page;
         ShowWindow(item.handle, show ? SW_SHOWNA : SW_HIDE);
     }
     RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
+bool Panel::goBack() {
+    if (sheet || subpage == Root)
+        return false;
+    switchPage(page, Root);
+    return true;
+}
+void Panel::setEntrySummary(int id, const wstring& text) {
+    auto it = entrySummaries.find(id);
+    if (it != entrySummaries.end() && it->second == text)
+        return;
+    entrySummaries[id] = text;
+    if (window && !sheet) {
+        if (HWND ctrl = GetDlgItem(window, id))
+            InvalidateRect(ctrl, nullptr, FALSE);
+    }
 }
 void Panel::applyStyle(int next) {
     style = next;
@@ -598,7 +659,7 @@ void Panel::retranslate() {
             continue;
         SetWindowTextW(it.handle, i18n::tr(it.text));
     }
-    SetDlgItemTextW(window, 39, resetLabel(page));
+    SetDlgItemTextW(window, 39, resetLabel(page, subpage));
     SetDlgItemTextW(window, 117, i18n::fmt(L"当前版本  {0}", {version}).c_str());
     setShortcut(binding);
     if (updateProgress.phase == UpdateProgress::Idle) {
@@ -723,7 +784,15 @@ void Panel::pollUpdate() {
 }
 void Panel::change(int id) {
     if (id >= 80 && id < 80 + All)
-        switchPage(Page(id - 80));
+        switchPage(Page(id - 80), Root);
+    else if (id == 220)
+        switchPage(General, SubEdge);
+    else if (id == 221)
+        switchPage(Apps, SubFolders);
+    else if (id == 222)
+        switchPage(Interaction, SubHover);
+    else if (id == 223)
+        switchPage(Interaction, SubShortcuts);
     else if (id == 94) {
         if ((update && update->running) || updateProgress.phase == UpdateProgress::Running)
             return;
@@ -880,7 +949,41 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
         return true;
     case WM_MOUSEWHEEL:
         return scrollWheel(w, l);
+    case WM_SETCURSOR:
+        if (!sheet && subpage != Root && LOWORD(l) == HTCLIENT) {
+            POINT pt{};
+            GetCursorPos(&pt);
+            ScreenToClient(window, &pt);
+            if (PtInRect(&backRect, pt) || PtInRect(&parentCrumbRect, pt)) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return true;
+            }
+        }
+        break;
+    case WM_XBUTTONUP:
+        if (!sheet && GET_XBUTTON_WPARAM(w) == XBUTTON1 && goBack())
+            return true;
+        break;
+    case WM_SYSKEYDOWN:
+        if (!sheet && w == VK_LEFT && goBack())
+            return true;
+        break;
     case WM_MOUSEMOVE:
+        if (!sheet && subpage != Root) {
+            POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            bool bh = PtInRect(&backRect, pt);
+            bool ph = PtInRect(&parentCrumbRect, pt);
+            if (bh != backHover || ph != parentCrumbHover) {
+                backHover = bh;
+                parentCrumbHover = ph;
+                if (bh || ph) {
+                    TRACKMOUSEEVENT event{sizeof event, TME_LEAVE, window, 0};
+                    TrackMouseEvent(&event);
+                }
+                auto header = area(contentLeft - 6, 14, contentWidth + 12, 48);
+                InvalidateRect(window, &header, FALSE);
+            }
+        }
         if (!sheet && scrollLimit) {
             POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             auto track = scrollTrack();
@@ -904,6 +1007,11 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
         break;
     case WM_MOUSELEAVE:
         thumbHover = false;
+        if (backHover || parentCrumbHover) {
+            backHover = parentCrumbHover = false;
+            auto header = area(contentLeft - 6, 14, contentWidth + 12, 48);
+            InvalidateRect(window, &header, FALSE);
+        }
         startMotion();
         break;
     case WM_LBUTTONUP:
@@ -938,8 +1046,13 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
                     return true;
                 }
             }
-        } else if (scrollLimit) {
+        } else {
             POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            if (subpage != Root && (PtInRect(&backRect, pt) || PtInRect(&parentCrumbRect, pt))) {
+                goBack();
+                return true;
+            }
+            if (scrollLimit) {
             auto track = scrollTrack();
             if (PtInRect(&track, pt)) {
                 auto thumb = scrollThumb();
@@ -951,6 +1064,7 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
                 SendMessageW(window, WM_MOUSEMOVE, w, l);
                 startMotion();
                 return true;
+            }
             }
         }
         break;
@@ -969,7 +1083,7 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
         SetWindowPos(window, nullptr, r->left, r->top, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
         layout();
         if (!sheet)
-            switchPage(page);
+            switchPage(page, subpage);
         else
             RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
         return true;
@@ -1007,7 +1121,8 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
             applyStyle((theme == 0 ? 4 : theme - 1) | (IsDlgButtonChecked(window, 16) ? 2 : 0));
             return true;
         }
-        if (!sheet && LOWORD(w) >= 80 && LOWORD(w) <= 97 && HIWORD(w) == BN_CLICKED) {
+        if (!sheet && ((LOWORD(w) >= 80 && LOWORD(w) <= 97) || (LOWORD(w) >= 220 && LOWORD(w) <= 223)) &&
+            HIWORD(w) == BN_CLICKED) {
             change(LOWORD(w));
             return true;
         }
