@@ -10,9 +10,8 @@ struct Pin {
 };
 inline const wstring bin = L"shell:RecycleBinFolder", apps = L"shell:AppsFolder\\";
 struct DockVisual {
-    int side = 0, size = 50, gap = 9, radius = 24, margin = 10, opacity = 96, bend = 18, blur = 4, tint = 22,
-        theme = 0;
-    bool adaptive = false, reflections = true;
+    int side = 0, size = 50, gap = 9, margin = 10, opacity = 96, bend = 18, blur = 4, tint = 22, theme = 0;
+    bool adaptive = false, reflections = true, squircleIcons = true;
     bool operator==(const DockVisual&) const = default;
     bool sameLayout(const DockVisual& other) const {
         return side == other.side && size == other.size && gap == other.gap && margin == other.margin &&
@@ -40,7 +39,7 @@ struct Config : DockVisual {
     bool folderGrid = false;
     int shortcut = 0, previewDelay = defaultPreviewDelay, edgeDelay = 0;
     bool wheel = true, dragSwitch = true, pinLock = false, digits = true;
-    bool badges = false, progress = false;
+    bool progress = false;
     int recent = 0, recentFiles = 8;
     wstring monitor;
     vector<Pin> pins;
@@ -94,13 +93,13 @@ struct Config : DockVisual {
         side = n(L"side", 0, 0, 3);
         size = n(L"size", 50, 24, 100);
         gap = n(L"gap", 9, 0, 32);
-        radius = n(L"radius", 24, 0, 70);
         margin = n(L"margin", 10, 0, 150);
         opacity = n(L"opacity", 96, 25, 100);
         bend = n(L"bend", 18, 0, 42);
         blur = n(L"blur", 4, 0, 24);
         tint = n(L"tint", 22, 0, 95);
         reflections = n(L"iconReflections", 1, 0, 1);
+        squircleIcons = n(L"squircleIcons", 1, 0, 1);
         theme = n(L"theme", 0, 0, 2);
         appearance = n(L"appearance", 6, 0, 6);
         edge = n(L"edge", 1, 0, 1);
@@ -114,7 +113,6 @@ struct Config : DockVisual {
         dragSwitch = n(L"dragSwitch", 1, 0, 1);
         pinLock = n(L"pinLock", 0, 0, 1);
         digits = n(L"digits", 1, 0, 1);
-        badges = n(L"badges", 0, 0, 1);
         progress = n(L"progress", 0, 0, 1);
         middleLaunch = n(L"middleLaunch", 1, 0, 1);
         middleClose = n(L"middleClose", 1, 0, 1);
@@ -206,13 +204,13 @@ struct Config : DockVisual {
         num(L"side", side);
         num(L"size", size);
         num(L"gap", gap);
-        num(L"radius", radius);
         num(L"margin", margin);
         num(L"opacity", opacity);
         num(L"bend", bend);
         num(L"blur", blur);
         num(L"tint", tint);
         num(L"iconReflections", reflections);
+        num(L"squircleIcons", squircleIcons);
         num(L"theme", theme);
         if (appearance >= 0)
             num(L"appearance", appearance);
@@ -228,7 +226,6 @@ struct Config : DockVisual {
         num(L"dragSwitch", dragSwitch);
         num(L"pinLock", pinLock);
         num(L"digits", digits);
-        num(L"badges", badges);
         num(L"progress", progress);
         num(L"middleLaunch", middleLaunch);
         num(L"middleClose", middleClose);

@@ -340,10 +340,114 @@ static std::array<IconColor, 4> iconColors(const BYTE* pixels, UINT w, UINT h) {
     }
     return colors;
 }
+static void applySolidSquareSquircle(BYTE* buf, UINT w, UINT h) {
+    if (w < 16 || h < 16)
+        return;
+    auto alphaAt = [&](int x, int y) -> BYTE { return buf[(size_t(y) * w + x) * 4 + 3]; };
+    int minX = int(w), minY = int(h), maxX = -1, maxY = -1;
+    for (int y = 0; y < int(h); ++y) {
+        for (int x = 0; x < int(w); ++x) {
+            if (alphaAt(x, y) >= 200) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+    }
+    if (maxX < minX || maxY < minY)
+        return;
+    int bw = maxX - minX + 1, bh = maxY - minY + 1;
+    if (bw < 16 || bh < 16)
+        return;
+    // Gate 1: Strict 1:1 aspect ratio (<= 2% tolerance) — excludes rectangles and banners.
+    if (std::abs(bw - bh) > std::max(1, std::min(bw, bh) / 50))
+        return;
+    // Gate 2: Solid opaque fill rate >= 98.5% inside bounding box — excludes transparent/irregular/circular icons.
+    int total = bw * bh, opaque = 0;
+    for (int y = minY; y <= maxY; ++y)
+        for (int x = minX; x <= maxX; ++x)
+            if (alphaAt(x, y) >= 245)
+                ++opaque;
+    if (opaque * 1000 < total * 985)
+        return;
+    // Gate 3: All 4 sharp corners must be opaque — excludes icons that are already rounded.
+    int inset = std::max(1, std::min(bw, bh) / 64);
+    int probe = std::max(2, std::min(bw, bh) / 48);
+    auto solidCorner = [&](int cx, int cy) {
+        for (int dy = 0; dy < probe; ++dy)
+            for (int dx = 0; dx < probe; ++dx)
+                if (alphaAt(cx + dx, cy + dy) < 240)
+                    return false;
+        return true;
+    };
+    if (!solidCorner(minX + inset, minY + inset) ||
+        !solidCorner(maxX - inset - probe + 1, minY + inset) ||
+        !solidCorner(minX + inset, maxY - inset - probe + 1) ||
+        !solidCorner(maxX - inset - probe + 1, maxY - inset - probe + 1))
+        return;
+    // Gate 4: No significant artwork outside the solid square bounding box.
+    int padMinX = std::max(0, minX - 2), padMaxX = std::min(int(w) - 1, maxX + 2);
+    int padMinY = std::max(0, minY - 2), padMaxY = std::min(int(h) - 1, maxY + 2);
+    int outside = 0;
+    for (int y = 0; y < int(h); ++y) {
+        for (int x = 0; x < int(w); ++x) {
+            if (x >= padMinX && x <= padMaxX && y >= padMinY && y <= padMaxY)
+                continue;
+            if (alphaAt(x, y) >= 48)
+                ++outside;
+        }
+    }
+    if (outside * 200 > total)
+        return;
+    // Apply G2-continuous Apple Squircle mask (n = 4.5, R = 0.2237 * side) with 1px AA and subtle inner rim.
+    constexpr float kN = 4.5f;
+    float cx = (minX + maxX + 1) * 0.5f, cy = (minY + maxY + 1) * 0.5f;
+    float hx = bw * 0.5f, hy = bh * 0.5f;
+    float r = 0.2237f * float(std::min(bw, bh));
+    float reff = std::min(r * 1.52f, std::min(hx, hy));
+    for (int y = minY; y <= maxY; ++y) {
+        float py = (y + 0.5f) - cy;
+        float qy = std::fabs(py) - hy + reff;
+        for (int x = minX; x <= maxX; ++x) {
+            float px = (x + 0.5f) - cx;
+            float qx = std::fabs(px) - hx + reff;
+            if (qx <= 0.f && qy <= 0.f && std::max(qx, qy) <= reff - 1.5f)
+                continue;
+            float d;
+            if (qx <= 0.f && qy <= 0.f) {
+                d = std::max(qx, qy) - reff;
+            } else {
+                float ax = std::max(qx, 0.f), ay = std::max(qy, 0.f);
+                if (std::min(ax, ay) <= 1e-5f) {
+                    d = std::max(ax, ay) - reff;
+                } else {
+                    float sum = std::pow(ax, kN) + std::pow(ay, kN);
+                    float lp = std::pow(sum, 1.f / kN);
+                    float gx = std::pow(ax, kN - 1.f), gy = std::pow(ay, kN - 1.f);
+                    float gradMag = std::hypot(gx, gy) / std::max(std::pow(sum, (kN - 1.f) / kN), 1e-6f);
+                    d = (lp - reff) / std::max(gradMag, 0.5f);
+                }
+            }
+            float cov = std::clamp(0.5f - d, 0.f, 1.f);
+            BYTE* pxPtr = buf + (size_t(y) * w + x) * 4;
+            if (cov <= 0.f) {
+                pxPtr[0] = pxPtr[1] = pxPtr[2] = pxPtr[3] = 0;
+                continue;
+            }
+            float newA = pxPtr[3] * cov;
+            float rim = std::clamp(1.f - std::fabs(d + 0.6f) / 0.85f, 0.f, 1.f) * cov;
+            float boost = rim * (0.04f + 0.045f * std::clamp(-py / hy, 0.f, 1.f)) * newA;
+            for (int c = 0; c < 3; ++c)
+                pxPtr[c] = BYTE(std::clamp(pxPtr[c] * cov + boost, 0.f, newA) + 0.5f);
+            pxPtr[3] = BYTE(std::clamp(newA, 0.f, 255.f) + 0.5f);
+        }
+    }
+}
 Glass::Bitmap* Glass::bitmap(const Sprite& sprite) {
     HICON icon = sprite.icon;
     for (auto& item : cache)
-        if (item.icon == icon)
+        if (item.icon == icon && item.squircle == sprite.squircle)
             return &item;
     ComPtr<IWICBitmap> b;
     ComPtr<IWICFormatConverter> c;
@@ -357,6 +461,8 @@ Glass::Bitmap* Glass::bitmap(const Sprite& sprite) {
     if(FAILED(c->GetSize(&d.Width,&d.Height)))return nullptr;
     vector<BYTE> buf(size_t(d.Width)*d.Height*4);
     if(FAILED(c->CopyPixels(nullptr,4*d.Width,UINT(buf.size()),buf.data())))return nullptr;
+    if (sprite.squircle)
+        applySolidSquareSquircle(buf.data(), d.Width, d.Height);
     d.ArraySize=d.MipLevels=d.SampleDesc.Count=1;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.Usage=D3D11_USAGE_IMMUTABLE;
     ComPtr<ID3D11Texture2D> tex;ComPtr<ID3D11ShaderResourceView> view;
@@ -374,7 +480,7 @@ Glass::Bitmap* Glass::bitmap(const Sprite& sprite) {
     check(dev->CreateShaderResourceView(tex.Get(), nullptr, &view));
     if (!d.MipLevels)
         ctx->GenerateMips(view.Get());
-    cache.push_back({icon, sprite.owner, view, iconColors(buf.data(), d.Width, d.Height)});
+    cache.push_back({icon, sprite.owner, view, iconColors(buf.data(), d.Width, d.Height), sprite.squircle});
     return &cache.back();
 }
 void Glass::save(ID3D11Texture2D* src, const wchar_t* path) {

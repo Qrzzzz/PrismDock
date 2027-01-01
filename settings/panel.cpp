@@ -79,10 +79,11 @@ void Panel::create(HWND h, int choice) {
              {Appearance, 183, Action, 691, 107, 135, 38, L"高对比实色"},
              {Appearance, 114, Label, 256, 175, 318, 34, L"程序坞主题"},
              {Appearance, 14, Selector, 586, 175, 240, 34, L"程序坞主题"},
-             {Appearance, 169, Toggle, 256, 437, 570, 38, L"图标映色"},
-             {Appearance, 113, Label, 256, 504, 318, 34, L"设置窗口主题"},
-             {Appearance, 15, Selector, 586, 504, 240, 34, L"设置窗口主题"},
-             {Appearance, 16, Toggle, 256, 552, 570, 38, L"亚克力背景"},
+             {Appearance, 169, Toggle, 256, 396, 570, 38, L"图标映色"},
+             {Appearance, 170, Toggle, 256, 442, 570, 38, L"1:1 实色图标自动圆角"},
+             {Appearance, 113, Label, 256, 507, 318, 34, L"设置窗口主题"},
+             {Appearance, 15, Selector, 586, 507, 240, 34, L"设置窗口主题"},
+             {Appearance, 16, Toggle, 256, 555, 570, 38, L"亚克力背景"},
 
              {Apps, 115, Label, 256, 76, 112, 36, L"固定项"},
              {Apps, 45, Action, 376, 76, 142, 36, L"固定网页…"},
@@ -126,9 +127,8 @@ void Panel::create(HWND h, int choice) {
              {Interaction, 155, Toggle, 256, 248, 570, 38, L"数字键快速启动", SubShortcuts},
 
              {Lab, 59, Toggle, 256, 78, 570, 36, L"窗口收放动画（Genie Beta）"},
-             {Lab, 167, Toggle, 256, 218, 570, 38, L"未读消息角标（Beta）"},
-             {Lab, 168, Toggle, 256, 285, 570, 38, L"任务进度（Beta）"},
-             {Lab, 218, Toggle, 256, 434, 570, 38, L"扇形多列网格（Beta）"},
+             {Lab, 168, Toggle, 256, 202, 570, 38, L"任务进度（Beta）"},
+             {Lab, 218, Toggle, 256, 328, 570, 38, L"扇形多列网格（Beta）"},
 
              {Backup, 190, Label, 256, 81, 390, 42, L"备份当前配置"},
              {Backup, 191, Action, 658, 82, 168, 38, L"导出配置…"},
@@ -147,13 +147,13 @@ void Panel::create(HWND h, int choice) {
              {All, 39, Action, 256, 492, 224, 38, L"重置常规设置"},
              {All, IDCANCEL, Action, 618, 492, 98, 38, L"取消"},
              {All, IDOK, Action, 726, 492, 100, 38, L"保存"}};
-    static const wchar_t* names[] = {L"图标大小",     L"图标间距",        L"圆角半径", L"屏幕边距",
-                                     L"不透明度",     L"折射厚度",        L"磨砂半径", L"着色强度",
-                                     L"最近使用上限", L"文件与文件夹上限"};
-    for (int i = 0; i < 10; i++) {
-        static constexpr int rows[] = {200, 254, 218, 308, 262, 306, 350, 394, 318, 368};
+    static const wchar_t* names[] = {L"图标大小",     L"图标间距",        L"屏幕边距", L"不透明度",
+                                     L"折射厚度",     L"磨砂半径",        L"着色强度", L"最近使用上限",
+                                     L"文件与文件夹上限"};
+    for (int i = 0; i < 9; i++) {
+        static constexpr int rows[] = {200, 254, 308, 218, 262, 306, 350, 318, 368};
         int y = rows[i];
-        int pageId = i == 2 ? Appearance : i < 4 ? Layout : i < 8 ? Appearance : Apps;
+        int pageId = i < 3 ? Layout : i < 7 ? Appearance : Apps;
         items.push_back({pageId, 120 + i, Label, 256, y, 160, 38, names[i]});
         items.push_back({pageId, 20 + i, Slider, 422, y, 322, 36, names[i]});
         items.push_back({pageId, 60 + i, Number, 752, y + 8, 74, 21, L""});
