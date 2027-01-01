@@ -108,13 +108,12 @@ float sdSquircle(float2 p, float2 halfExt, float r, float n) {
     float2 q = abs(p) - (halfExt - r);
     float2 outside = max(q, 0.0);
     float res = max(q.x, q.y) - r;
-    if (outside.x > 0.0 || outside.y > 0.0) {
+    if (min(outside.x, outside.y) > 1e-5) {
         float rr = max(r, 1e-4);
         float2 u = outside / rr;
         float L = pow(pow(u.x, n) + pow(u.y, n), 1.0 / n);
         float invL = 1.0 / max(L, 1e-5);
-        float2 grad = float2(u.x > 1e-5 ? pow(u.x * invL, n - 1.0) : 0.0,
-                             u.y > 1e-5 ? pow(u.y * invL, n - 1.0) : 0.0);
+        float2 grad = float2(pow(u.x * invL, n - 1.0), pow(u.y * invL, n - 1.0));
         res = (L - 1.0) * rr / max(length(grad), 0.35);
     }
     return res;

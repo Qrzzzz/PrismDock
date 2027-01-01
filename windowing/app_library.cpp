@@ -72,14 +72,14 @@ static float sdSquircleCpu(float px, float py, float halfW, float halfH, float r
     float qy = std::fabs(py) - (halfH - rr);
     float ox = std::max(qx, 0.f);
     float oy = std::max(qy, 0.f);
-    if (ox > 0.f || oy > 0.f) {
+    if (std::min(ox, oy) > 1e-5f) {
         float invR = 1.f / std::max(rr, 1e-4f);
         float ux = ox * invR;
         float uy = oy * invR;
         float L = std::pow(std::pow(ux, n) + std::pow(uy, n), 1.f / n);
         float invL = 1.f / std::max(L, 1e-5f);
-        float gx = ux > 1e-5f ? std::pow(ux * invL, n - 1.f) : 0.f;
-        float gy = uy > 1e-5f ? std::pow(uy * invL, n - 1.f) : 0.f;
+        float gx = std::pow(ux * invL, n - 1.f);
+        float gy = std::pow(uy * invL, n - 1.f);
         float gLen = std::max(std::hypot(gx, gy), 0.35f);
         return (L - 1.f) * rr / gLen;
     }
@@ -1750,13 +1750,17 @@ struct AppLibrary::Impl {
                 if (!result[idx].icon)
                     pinsToResolve.push_back(result[idx].pin);
 
+            auto notify = [&](UINT msg) {
+                if (targetHwnd && !shared->cancelled.load() && IsWindow(targetHwnd))
+                    PostMessageW(targetHwnd, msg, 0, 0);
+            };
+
             {
                 std::lock_guard lk(shared->lock);
                 shared->discovered = std::move(result);
                 shared->catalogComplete = true;
             }
-            if (targetHwnd)
-                PostMessageW(targetHwnd, MSG_CATALOG_READY, 0, 0);
+            notify(MSG_CATALOG_READY);
 
             // Progressive background icon loading in small batches
             size_t batchCount = 0;
@@ -1772,11 +1776,10 @@ struct AppLibrary::Impl {
                     std::lock_guard lk(shared->lock);
                     shared->iconQueue.emplace_back(pin.path, std::move(icon));
                 }
-                if (++batchCount % 6 == 0 && targetHwnd)
-                    PostMessageW(targetHwnd, MSG_ICONS_READY, 0, 0);
+                if (++batchCount % 6 == 0)
+                    notify(MSG_ICONS_READY);
             }
-            if (targetHwnd && !shared->cancelled.load())
-                PostMessageW(targetHwnd, MSG_ICONS_READY, 0, 0);
+            notify(MSG_ICONS_READY);
 
             if (SUCCEEDED(com))
                 OleUninitialize();
@@ -2930,6 +2933,8 @@ struct AppLibrary::Impl {
         monitorRect = mi.rcMonitor;
         dark = isDark;
         animate = shouldAnimate;
+        if (squircleIcons != squircle)
+            iconCache.clear();
         squircleIcons = squircle;
         hz = std::clamp(refreshHz, 30, 240);
         dpi = std::max(1.f, scaleDpi);
