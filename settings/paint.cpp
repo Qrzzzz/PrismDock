@@ -261,8 +261,6 @@ void Panel::drawPage(Paint& p) {
                c.muted);
         p.text(content(228, 382, 538, 25), L"不访问通知中心，不保存窗口标题。", small, c.muted);
         divider(418);
-        p.text(content(228, 480, 538, 25), L"展开目录时在保留圆弧曲率与渐进倾角的前提下自动分列展示。", small,
-               c.muted);
     } else if (page == About) {
         divider(138);
         DrawIconEx(p.dc, px(228), px(70) + pageOffset(), logo, px(56), px(56), 0, nullptr, DI_NORMAL);
