@@ -1,5 +1,6 @@
 #pragma once
 #include "catalog.h"
+#include "core/hotkey.h"
 #include "dock/layout.h"
 #include "panel.h"
 #include <commdlg.h>
@@ -240,6 +241,69 @@ struct Dialog {
             name = path;
         return {path, std::move(name), std::move(icon)};
     }
+    void refreshSummaries(HWND h) {
+        if (id != 101)
+            return;
+        auto comboText = [&](int k) -> wstring {
+            int cur = int(SendDlgItemMessageW(h, k, CB_GETCURSEL, 0, 0));
+            if (cur < 0)
+                return {};
+            wchar_t buf[128]{};
+            SendDlgItemMessageW(h, k, CB_GETLBTEXT, cur, LPARAM(buf));
+            return buf;
+        };
+        // 220: Edge summon & safe zone
+        int mode = int(SendDlgItemMessageW(h, 10, CB_GETCURSEL, 0, 0));
+        bool edgeOn = IsDlgButtonChecked(h, 11) != 0;
+        if (mode == 0) {
+            panel.setEntrySummary(220, i18n::tr(L"当前为常驻显示，切换隐藏模式后生效"));
+        } else if (!edgeOn) {
+            panel.setEntrySummary(220, i18n::tr(L"已关闭"));
+        } else {
+            int ew = int(SendDlgItemMessageW(h, 17, TBM_GETPOS, 0, 0));
+            wstring zone = i18n::tr(ew <= 40 ? L"窄" : ew <= 80 ? L"标准" : L"宽");
+            panel.setEntrySummary(220, i18n::fmt(L"已开启 · {0} · {1}", {comboText(163), zone}));
+        }
+        // 221: Pinned folders
+        {
+            wstring clickText = comboText(211);
+            if (IsDlgButtonChecked(h, 218) && int(SendDlgItemMessageW(h, 211, CB_GETCURSEL, 0, 0)) == 0)
+                clickText = i18n::tr(L"扇形多列网格（Beta）");
+            panel.setEntrySummary(
+                221, i18n::fmt(L"{0} · {1} · {2}", {clickText, comboText(213), comboText(217)}));
+        }
+        // 222: Hover & window previews
+        {
+            bool namesOn = IsDlgButtonChecked(h, 34) != 0;
+            bool prevOn = IsDlgButtonChecked(h, 200) != 0;
+            bool peekOn = IsDlgButtonChecked(h, 201) != 0;
+            vector<wstring> parts;
+            if (namesOn)
+                parts.push_back(i18n::tr(L"显示名称"));
+            if (prevOn)
+                parts.push_back(i18n::fmt(L"缩略图预览（{0}）", {comboText(161)}));
+            if (prevOn && peekOn)
+                parts.push_back(L"Peek");
+            if (parts.empty())
+                panel.setEntrySummary(222, i18n::tr(L"已关闭"));
+            else {
+                wstring joined = parts[0];
+                for (size_t i = 1; i < parts.size(); ++i)
+                    joined += L" · " + parts[i];
+                panel.setEntrySummary(222, joined);
+            }
+        }
+        // 223: Shortcuts & quick launch
+        {
+            int chord = panel.shortcut();
+            if (!chord)
+                panel.setEntrySummary(223, i18n::tr(L"未设置全局快捷键"));
+            else if (IsDlgButtonChecked(h, 155))
+                panel.setEntrySummary(223, i18n::fmt(L"{0} · 数字键快速启动已开", {hotkey::name(chord)}));
+            else
+                panel.setEntrySummary(223, hotkey::name(chord));
+        }
+    }
     INT_PTR handle(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (id == 101) {
             if (m == WM_INITDIALOG)
@@ -274,8 +338,10 @@ struct Dialog {
                 hideGuides(h);
         }
         if (panel.handle(m, w, l)) {
-            if (id == 101 && m == WM_COMMAND)
+            if (id == 101 && m == WM_COMMAND) {
+                refreshSummaries(h);
                 panel.setDirty(modified(h));
+            }
             return TRUE;
         }
         auto send = [&](int k, UINT msg, WPARAM a = 0, LPARAM b = 0) {
@@ -438,6 +504,7 @@ struct Dialog {
         };
         auto resetPage = [&] {
             auto page = panel.currentPage();
+            int sub = panel.currentSubpage();
             static constexpr const wchar_t* scopes[] = {
                 L"语言、显示模式、显示器、触边唤出、交互动画、节能模式和开机自启动。",
                 L"停靠位置、自动适配图标大小、图标大小、图标间距和屏幕边距。",
@@ -448,14 +515,43 @@ struct Dialog {
                 L"悬停名称、缩略图与延迟、Peek、中键关闭缩略图、单击行为、中键启动、滚轮切换、拖放唤出、全局快捷键和数字键快速启动。",
                 L""};
             static_assert(std::size(scopes) == Panel::All);
-            if (!*Panel::resetLabel(page) ||
-                !confirm(h, panel.appearance(), Panel::resetLabel(page),
-                         i18n::fmt(L"将恢复默认值：{0}\n点击「保存」后保留这些更改。", {i18n::tr(scopes[page])}),
+            const wchar_t* scopeKey =
+                sub == Panel::SubEdge      ? L"触边唤出开关、触边停留时间和唤出安全区宽度。"
+                : sub == Panel::SubFolders ? L"固定文件夹单击行为、打开入口位置、排序方式和最多显示项数。"
+                : sub == Panel::SubHover   ? L"悬停显示项目名称、窗口缩略图预览、预览延迟、Peek 和中键关闭缩略图。"
+                : sub == Panel::SubShortcuts ? L"全局唤出快捷键和数字键快速启动。"
+                                             : scopes[page];
+            auto label = Panel::resetLabel(page, sub);
+            if (!*label ||
+                !confirm(h, panel.appearance(), label,
+                         i18n::fmt(L"将恢复默认值：{0}\n点击「保存」后保留这些更改。", {i18n::tr(scopeKey)}),
                          i18n::tr(L"恢复默认"), i18n::tr(L"取消"), true, true))
                 return;
             Config defaults;
             auto check = [&](int k, bool enabled) { CheckDlgButton(h, k, enabled); };
             auto select = [&](int k, int index) { send(k, CB_SETCURSEL, index); };
+            if (sub == Panel::SubEdge) {
+                check(11, defaults.edge);
+                select(163, 0);
+                send(17, TBM_SETPOS, TRUE, defaults.edgeWidth);
+            } else if (sub == Panel::SubFolders) {
+                select(211, int(defaults.folderClick));
+                select(213, int(defaults.folderAction));
+                select(215, int(defaults.folderSort));
+                select(217, 1);
+                syncFolder();
+            } else if (sub == Panel::SubHover) {
+                check(34, defaults.names);
+                check(200, defaults.hoverPreviews);
+                check(201, defaults.peek);
+                check(203, defaults.middleClose);
+                select(161, int(std::find(std::begin(previews), std::end(previews), defaults.previewDelay) -
+                                std::begin(previews)));
+                syncHover();
+            } else if (sub == Panel::SubShortcuts) {
+                panel.setShortcut(defaults.shortcut);
+                check(155, defaults.digits);
+            } else
             switch (page) {
             case Panel::General:
                 select(19, defaults.language);
@@ -535,6 +631,7 @@ struct Dialog {
                 break;
             }
             syncEdge();
+            refreshSummaries(h);
             RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
         };
         if (id == 101 && m == WM_COMMAND && LOWORD(w) >= 60 && LOWORD(w) <= 69 && HIWORD(w) == EN_KILLFOCUS) {
@@ -558,6 +655,7 @@ struct Dialog {
                 if (display >= 0 && IsWindowEnabled(HWND(l)))
                     previewEdge(h, display == int(monitors.size()) ? cfg.monitor : monitors.at(display),
                                 selected(13), int(send(17, TBM_GETPOS)));
+                refreshSummaries(h);
                 panel.setDirty(modified(h));
                 return TRUE;
             }
@@ -793,6 +891,7 @@ struct Dialog {
                 refreshPreview(true);
             } else {
                 loadControls();
+                refreshSummaries(h);
             }
             return TRUE;
         }
@@ -1020,6 +1119,8 @@ struct Dialog {
             }
         }
         if (k == IDCANCEL) {
+            if (id == 101 && l == 0 && panel.goBack())
+                return TRUE;
             cancel(h);
             return TRUE;
         }
@@ -1080,8 +1181,10 @@ struct Dialog {
             }
             finish(h, IDOK);
         }
-        if (id == 101 && k != IDCANCEL && k != IDOK)
+        if (id == 101 && k != IDCANCEL && k != IDOK) {
+            refreshSummaries(h);
             panel.setDirty(modified(h));
+        }
         return TRUE;
     }
 };

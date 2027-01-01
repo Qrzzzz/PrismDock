@@ -584,17 +584,17 @@ void FolderStack::bakeActionCapsule() {
     float iconCenterX = contentLeft + iconHalf;
     float textCenterX = contentLeft + iconHalf * 2.f + iconGap + textHalfW;
 
-    // Distinct lightweight tinted frosted glass surface synced with dark/light dock palette.
-    float bgR0 = dark ? 44.f : 237.f, bgG0 = dark ? 52.f : 244.f, bgB0 = dark ? 65.f : 253.f;
-    float bgR1 = dark ? 56.f : 223.f, bgG1 = dark ? 72.f : 236.f, bgB1 = dark ? 95.f : 253.f;
-    float rimR0 = dark ? 112.f : 172.f, rimG0 = dark ? 132.f : 194.f, rimB0 = dark ? 160.f : 222.f;
-    float rimR1 = dark ? 148.f : 96.f, rimG1 = dark ? 198.f : 154.f, rimB1 = dark ? 255.f : 226.f;
-    float icR0 = dark ? 148.f : 22.f, icG0 = dark ? 202.f : 102.f, icB0 = dark ? 255.f : 194.f;
-    float icR1 = dark ? 186.f : 14.f, icG1 = dark ? 224.f : 84.f, icB1 = dark ? 255.f : 172.f;
-    float txR0 = dark ? 245.f : 24.f, txG0 = dark ? 249.f : 34.f, txB0 = dark ? 255.f : 48.f;
-    float txR1 = dark ? 255.f : 12.f, txG1 = dark ? 255.f : 22.f, txB1 = dark ? 255.f : 36.f;
-    float alpha0 = dark ? 0.92f : 0.94f, alpha1 = dark ? 0.97f : 0.98f;
-    float sh0 = dark ? 0.26f : 0.16f, sh1 = sh0 * 1.20f;
+    // Cohesive translucent frosted neutral pill matching dock hover labels (dock/label.h).
+    float bgR0 = dark ? 34.f : 249.f, bgG0 = dark ? 34.f : 249.f, bgB0 = dark ? 36.f : 251.f;
+    float bgR1 = dark ? 54.f : 255.f, bgG1 = dark ? 54.f : 255.f, bgB1 = dark ? 58.f : 255.f;
+    float rimR0 = dark ? 78.f : 213.f, rimG0 = dark ? 80.f : 215.f, rimB0 = dark ? 84.f : 219.f;
+    float rimR1 = dark ? 132.f : 182.f, rimG1 = dark ? 136.f : 186.f, rimB1 = dark ? 142.f : 194.f;
+    float icR0 = dark ? 226.f : 56.f, icG0 = dark ? 228.f : 58.f, icB0 = dark ? 232.f : 64.f;
+    float icR1 = dark ? 255.f : 18.f, icG1 = dark ? 255.f : 20.f, icB1 = dark ? 255.f : 26.f;
+    float txR0 = dark ? 246.f : 28.f, txG0 = dark ? 246.f : 28.f, txB0 = dark ? 248.f : 30.f;
+    float txR1 = dark ? 255.f : 12.f, txG1 = dark ? 255.f : 12.f, txB1 = dark ? 255.f : 14.f;
+    float alpha0 = dark ? 0.84f : 0.88f, alpha1 = dark ? 0.94f : 0.96f;
+    float sh0 = dark ? 0.22f : 0.14f, sh1 = sh0 * 1.24f;
 
     for (int y = 0; y < h; ++y) {
         float ly = y + 0.5f - sprite.centerY;
@@ -932,70 +932,76 @@ bool FolderStack::arrange() {
     RECT bounds{};
 
     if (gridActive) {
-        // Beta: multi-column curved fan grid preserving radial arc curvature and progressive tilt.
-        int thumb = px(62);
+        // Beta: compact multi-column parallel-arc grid following the classic curved spine,
+        // with filenames placed directly below each icon for higher item density.
+        int thumb = px(56);
         artworkMaxPx = thumb;
-        int capH = px(24);
-        int maxCapW = px(112);
-        int textPadX = px(10);
-        int colStride = px(124);
-        int rowStride = px(102);
+        int capH = px(22);
+        int maxCapW = px(102);
+        int textPadX = px(8);
+        int colStride = px(112);
+        int rowStride = px(88);
 
         if (!vertical()) {
-            int maxCols = std::clamp((width - 2 * margin - px(24)) / colStride, 1, 3);
-            gridCols = std::min(maxCols, count <= 2 ? count : count <= 4 ? 2 : 3);
+            int room = side == 0 ? anchor.top - work.top : work.bottom - anchor.bottom;
+            float actionFootprint = hasAction && actionBottom ? float(actionH + px(14)) : 0.f;
+            float topActionFootprint = hasAction && !actionBottom ? float(actionH + px(14)) : 0.f;
+            int maxCols = std::clamp((width - 2 * margin - px(24)) / colStride, 1, 4);
+            int maxRowsByRoom =
+                std::max(1, int((room - margin - actionFootprint - topActionFootprint - px(20)) / rowStride));
+            int preferredCols = count <= 4 ? 2 : count <= 9 ? 3 : 4;
+            int neededCols = (count + maxRowsByRoom - 1) / maxRowsByRoom;
+            gridCols = std::clamp(std::max(preferredCols, neededCols), 1, std::min(maxCols, count));
             gridRows = (count + gridCols - 1) / gridCols;
 
             float gridSpanW = float((gridCols - 1) * colStride + maxCapW);
-            int curveDirection = center * 2 > work.left + work.right ? -1 : 1;
-            float baseX = std::clamp(float(center), work.left + margin + gridSpanW * 0.5f + px(8),
-                                     std::max(work.left + margin + gridSpanW * 0.5f + px(8),
-                                              work.right - margin - gridSpanW * 0.5f - px(8)));
-            float maxSweep = float(px(34));
-            float avail = curveDirection > 0 ? (work.right - margin - gridSpanW * 0.5f - px(8) - baseX)
-                                             : (baseX - (work.left + margin + gridSpanW * 0.5f + px(8)));
-            maxSweep = std::min(maxSweep, std::max(0.f, avail));
+            bool expandLeft = center * 2 >= work.left + work.right;
+            int curveDirection = expandLeft ? 1 : -1;
 
-            float actionFootprint = hasAction && actionBottom ? float(actionH + px(18)) : 0.f;
-            float archExtra = float(px(12));
-            float firstRowDist = float(gap) + actionFootprint + thumb * 0.5f + archExtra;
+            // Anchor the near column over the folder icon and expand parallel columns toward open screen space.
+            float desiredLeftCol = expandLeft ? (float(center) - float(gridCols - 1) * colStride) : float(center);
+            float minLeftCol = float(work.left + margin) + maxCapW * 0.5f + px(6);
+            float maxLeftCol =
+                std::max(minLeftCol, float(work.right - margin) - gridSpanW + maxCapW * 0.5f - px(6));
+            float leftColX = std::clamp(desiredLeftCol, minLeftCol, maxLeftCol);
+
+            float maxSweep = float(px(40));
+            float availSweep = curveDirection > 0 ? (maxLeftCol - leftColX) : (leftColX - minLeftCol);
+            maxSweep = std::min(maxSweep, std::max(0.f, availSweep));
+
+            float firstRowDist = float(gap) + actionFootprint + thumb * 0.5f + px(6);
             if (side == 0)
-                firstRowDist += float(capH + px(12));
-            else
-                firstRowDist += float(px(6));
+                firstRowDist += float(capH + px(8));
             float tiltSign = side == 0 ? 1.f : -1.f;
 
             for (int i = 0; i < count; ++i) {
                 int r = i / gridCols;
                 int c = i % gridCols;
-                int rowCols = std::min(gridCols, count - r * gridCols);
-                float colOffset = c - (rowCols - 1) * 0.5f;
                 float rowT = gridRows > 1 ? float(r) / (gridRows - 1) : 0.f;
 
                 Cell cell;
                 prepareText(cell, entries[i].name, maxCapW - 2 * textPadX);
                 int textVisualW = (cell.caption.width + 1) / 2;
-                int capW = std::clamp(textVisualW + 2 * textPadX, px(46), maxCapW);
+                int capW = std::clamp(textVisualW + 2 * textPadX, px(44), maxCapW);
 
-                float sweepX = curveDirection * maxSweep * std::pow(rowT, 1.45f);
-                float colStep = colStride * (1.f + 0.045f * rowT);
-                float archDist = -colOffset * colOffset * float(px(10.f + 4.f * rowT));
-                float colTilt = colOffset * (2.6f + 1.4f * rowT) * degToRad * tiltSign;
-                float sweepTilt = curveDirection * (0.4f + 2.4f * rowT) * degToRad * tiltSign;
-                cell.angle = std::clamp(colTilt + sweepTilt, -7.2f * degToRad, 7.2f * degToRad);
+                // Every column in row r shares the same parallel arc sweep and gentle tilt.
+                float sweepX = curveDirection * maxSweep * std::pow(rowT, 1.50f);
+                float tiltDeg = 0.5f + 4.4f * std::pow(rowT, 1.05f);
+                cell.angle = curveDirection * tiltDeg * degToRad * tiltSign;
 
-                float along = start + inward() * (firstRowDist + r * rowStride + archDist);
-                cell.picX = baseX + sweepX + colOffset * colStep;
+                float along = start + inward() * (firstRowDist + r * rowStride);
+                cell.picX = leftColX + c * colStride + sweepX;
                 cell.picY = along;
                 cell.picW = float(thumb);
                 cell.picH = float(thumb);
-                float capOffset = thumb * 0.5f + px(7) + capH * 0.5f;
+                float capOffset = thumb * 0.5f + px(5) + capH * 0.5f;
                 cell.capX = cell.picX - std::sin(cell.angle) * capOffset;
                 cell.capY = cell.picY + std::cos(cell.angle) * capOffset;
                 cell.capW = float(capW);
                 cell.capH = float(capH);
-                cell.delay = (actionBottom && hasAction ? 0.018 : 0.0) + r * 0.022 +
-                             std::fabs(colOffset) * 0.012;
+                int anchorCol = expandLeft ? (gridCols - 1) : 0;
+                cell.delay = (actionBottom && hasAction ? 0.015 : 0.0) + r * 0.018 +
+                             std::abs(c - anchorCol) * 0.010;
 
                 include(bounds, rotatedBounds(cell.picX, cell.picY, cell.picW, cell.picH, cell.angle));
                 include(bounds, rotatedBounds(cell.capX, cell.capY, cell.capW, cell.capH, cell.angle));
@@ -1003,37 +1009,44 @@ bool FolderStack::arrange() {
             }
             if (hasAction) {
                 float actRowT = actionBottom ? 0.f : 1.f;
-                float sweepX = curveDirection * maxSweep * std::pow(actRowT, 1.45f);
+                float sweepX = curveDirection * maxSweep * std::pow(actRowT, 1.50f);
                 float actDist = actionBottom
                                     ? float(gap + actionH * 0.5f)
                                     : (firstRowDist + (gridRows - 1) * rowStride + thumb * 0.5f +
-                                       (side == 1 ? capH + px(24) : px(22)) + actionH * 0.5f);
-                explorer.angle = curveDirection * (actionBottom ? 0.4f : 2.8f) * degToRad * tiltSign;
-                explorer.capX = std::clamp(baseX + sweepX, work.left + margin + actionW * 0.5f,
-                                           std::max(work.left + margin + actionW * 0.5f,
-                                                    work.right - margin - actionW * 0.5f));
+                                       (side == 1 ? capH + px(18) : px(16)) + actionH * 0.5f);
+                explorer.angle = curveDirection * (actionBottom ? 0.4f : 4.2f) * degToRad * tiltSign;
+                float anchorColX = leftColX + (expandLeft ? (gridCols - 1) * colStride : 0.f);
+                float sideSign = expandLeft ? -1.f : 1.f;
+                float cx = anchorColX + sideSign * std::max(0.f, actionW * 0.5f - thumb * 0.5f) + sweepX;
+                explorer.capX = std::clamp(cx, float(work.left + margin + actionW * 0.5f),
+                                           std::max(float(work.left + margin + actionW * 0.5f),
+                                                    float(work.right - margin - actionW * 0.5f)));
                 explorer.capY = start + inward() * actDist;
-                explorer.delay = actionBottom ? 0.0 : (gridRows * 0.022 + 0.018);
+                explorer.delay = actionBottom ? 0.0 : (gridRows * 0.018 + 0.015);
                 include(bounds, rotatedBounds(explorer.capX, explorer.capY, explorer.capW, explorer.capH,
                                               explorer.angle));
             }
         } else {
-            // Vertical dock (left/right): multi-lane curved fan grid fanning horizontally outward.
-            int laneStride = px(106);
+            // Vertical dock (left/right): parallel curved lanes expanding outward without firework scatter.
+            int laneStride = px(92);
             int actionReserveY = hasAction ? (actionH + px(14)) : 0;
             float topReserve = hasAction && !actionBottom ? float(actionReserveY) : 0.f;
             float bottomReserve = hasAction && actionBottom ? float(actionReserveY) : 0.f;
-            int maxLanes = std::clamp((height - 2 * margin - actionReserveY - px(20)) / laneStride, 1, 3);
-            gridRows = std::min(maxLanes, count <= 2 ? count : count <= 4 ? 2 : 3);
+            int maxLanes = std::clamp((height - 2 * margin - actionReserveY - px(20)) / laneStride, 1, 4);
+            int preferredLanes = count <= 4 ? 2 : count <= 9 ? 3 : 4;
+            gridRows = std::clamp(preferredLanes, 1, std::min(maxLanes, count));
             gridCols = (count + gridRows - 1) / gridRows;
 
-            float gridSpanH = float((gridRows - 1) * laneStride + thumb + capH + px(14));
-            int curveDirection = center * 2 > work.top + work.bottom ? -1 : 1;
-            float minBaseY = work.top + margin + topReserve + gridSpanH * 0.5f;
-            float maxBaseY = std::max(minBaseY, work.bottom - margin - bottomReserve - gridSpanH * 0.5f);
-            float baseY = std::clamp(float(center), minBaseY, maxBaseY);
-            float maxSweep = float(px(28));
-            float avail = curveDirection > 0 ? (maxBaseY - baseY) : (baseY - minBaseY);
+            float gridSpanH = float((gridRows - 1) * laneStride + thumb + capH + px(12));
+            bool expandUp = center * 2 >= work.top + work.bottom;
+            int curveDirection = expandUp ? 1 : -1;
+            float minTopLane = float(work.top + margin) + topReserve + thumb * 0.5f + px(4);
+            float maxTopLane = std::max(minTopLane, float(work.bottom - margin) - bottomReserve - gridSpanH +
+                                                        thumb * 0.5f + px(4));
+            float desiredTopLane = expandUp ? (float(center) - float(gridRows - 1) * laneStride) : float(center);
+            float topLaneY = std::clamp(desiredTopLane, minTopLane, maxTopLane);
+            float maxSweep = float(px(30));
+            float avail = curveDirection > 0 ? (maxTopLane - topLaneY) : (topLaneY - minTopLane);
             maxSweep = std::min(maxSweep, std::max(0.f, avail));
 
             float firstColDist = float(gap) + maxCapW * 0.5f + px(4);
@@ -1042,33 +1055,30 @@ bool FolderStack::arrange() {
             for (int i = 0; i < count; ++i) {
                 int c = i / gridRows;
                 int r = i % gridRows;
-                int colItems = std::min(gridRows, count - c * gridRows);
-                float laneOffset = r - (colItems - 1) * 0.5f;
                 float colT = gridCols > 1 ? float(c) / (gridCols - 1) : 0.f;
 
                 Cell cell;
                 prepareText(cell, entries[i].name, maxCapW - 2 * textPadX);
                 int textVisualW = (cell.caption.width + 1) / 2;
-                int capW = std::clamp(textVisualW + 2 * textPadX, px(46), maxCapW);
+                int capW = std::clamp(textVisualW + 2 * textPadX, px(44), maxCapW);
 
-                float sweepY = curveDirection * maxSweep * std::pow(colT, 1.45f);
-                float archDist = -laneOffset * laneOffset * float(px(8.f + 3.f * colT));
-                float laneTilt = -laneOffset * (2.2f + 1.2f * colT) * degToRad * tiltSign;
-                float sweepTilt = curveDirection * (0.4f + 2.2f * colT) * degToRad * tiltSign;
-                cell.angle = std::clamp(laneTilt + sweepTilt, -6.5f * degToRad, 6.5f * degToRad);
+                float sweepY = curveDirection * maxSweep * std::pow(colT, 1.50f);
+                float tiltDeg = 0.4f + 3.6f * std::pow(colT, 1.05f);
+                cell.angle = curveDirection * tiltDeg * degToRad * tiltSign;
 
-                float along = start + inward() * (firstColDist + c * colStride + archDist);
+                float along = start + inward() * (firstColDist + c * colStride);
                 cell.picX = along;
-                cell.picY = baseY + sweepY + laneOffset * laneStride;
+                cell.picY = topLaneY + r * laneStride + sweepY;
                 cell.picW = float(thumb);
                 cell.picH = float(thumb);
-                float capOffset = thumb * 0.5f + px(7) + capH * 0.5f;
+                float capOffset = thumb * 0.5f + px(5) + capH * 0.5f;
                 cell.capX = cell.picX - std::sin(cell.angle) * capOffset;
                 cell.capY = cell.picY + std::cos(cell.angle) * capOffset;
                 cell.capW = float(capW);
                 cell.capH = float(capH);
-                cell.delay = (actionBottom && hasAction ? 0.018 : 0.0) + c * 0.022 +
-                             std::fabs(laneOffset) * 0.012;
+                int anchorLane = expandUp ? (gridRows - 1) : 0;
+                cell.delay = (actionBottom && hasAction ? 0.015 : 0.0) + c * 0.018 +
+                             std::abs(r - anchorLane) * 0.010;
 
                 include(bounds, rotatedBounds(cell.picX, cell.picY, cell.picW, cell.picH, cell.angle));
                 include(bounds, rotatedBounds(cell.capX, cell.capY, cell.capW, cell.capH, cell.angle));
@@ -1077,14 +1087,14 @@ bool FolderStack::arrange() {
             if (hasAction) {
                 float actX = actionBottom ? (start + inward() * float(gap + actionW * 0.5f))
                                           : (start + inward() * (firstColDist + (gridCols - 1) * colStride));
-                float actY = actionBottom ? (bounds.bottom + px(14) + actionH * 0.5f)
-                                          : (bounds.top - px(14) - actionH * 0.5f);
+                float actY = actionBottom ? (bounds.bottom + px(12) + actionH * 0.5f)
+                                          : (bounds.top - px(12) - actionH * 0.5f);
                 actY = std::clamp(actY, float(work.top + margin + actionH * 0.5f),
                                   float(work.bottom - margin - actionH * 0.5f));
-                explorer.angle = curveDirection * (actionBottom ? 0.4f : 2.0f) * degToRad * tiltSign;
+                explorer.angle = curveDirection * (actionBottom ? 0.4f : 2.6f) * degToRad * tiltSign;
                 explorer.capX = actX;
                 explorer.capY = actY;
-                explorer.delay = actionBottom ? 0.0 : (gridCols * 0.022 + 0.018);
+                explorer.delay = actionBottom ? 0.0 : (gridCols * 0.018 + 0.015);
                 include(bounds, rotatedBounds(explorer.capX, explorer.capY, explorer.capW, explorer.capH,
                                               explorer.angle));
             }
@@ -1560,9 +1570,10 @@ void FolderStack::render() {
         if (alpha <= 0.002f)
             return;
         float angle = cell.angle * std::clamp(p, 0.f, 1.15f);
-        float capSc = std::max(0.1f, std::lerp(0.55f, 1.f, p) * (1.f + 0.028f * h));
-        float capX = std::lerp(anchorX, cell.capX, p);
-        float capY = std::lerp(anchorY, cell.capY, p);
+        float capSc = std::max(0.1f, std::lerp(0.55f, 1.f, p) * (1.f + (includePic ? 0.028f : 0.042f) * h));
+        float lift = includePic ? 0.f : (2.0f * dpi * h);
+        float capX = std::lerp(anchorX, cell.capX, p) + (vertical() ? inward() * lift : 0.f);
+        float capY = std::lerp(anchorY, cell.capY, p) + (vertical() ? 0.f : inward() * lift);
         blitSprite(cell.capSprite, capX, capY, capSc, angle, alpha, h);
         if (includePic) {
             float picSc = std::max(0.1f, std::lerp(0.55f, 1.f, p) * (1.f + 0.06f * h));

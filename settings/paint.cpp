@@ -186,10 +186,51 @@ void Panel::draw(Paint& p) {
     p.text(area(77, 30, 134, 23), L"PrismDock", strong, c.text);
     p.text(area(77, 52, 134, 20), version, small, c.muted);
     p.fill(area(8, navY + 12, 3, 18), c.accent, px(2));
-    auto title = area(contentLeft, 17, 250, 42);
-    p.text(title, i18n::tr(headings[page]), heading, c.text);
-    if (page == Layout || page == Appearance || page == Apps)
-        p.text(area(480, 17, 346, 42), i18n::tr(L"点击数值输入，双击滑块恢复参考值"), small, c.muted, DT_RIGHT);
+    if (subpage == Root) {
+        backRect = {};
+        parentCrumbRect = {};
+        auto title = area(contentLeft, 17, 280, 42);
+        p.text(title, i18n::tr(headings[page]), heading, c.text);
+        if (page == Layout || page == Appearance || page == Apps)
+            p.text(area(480, 17, 346, 42), i18n::tr(L"点击数值输入，双击滑块恢复参考值"), small, c.muted, DT_RIGHT);
+    } else {
+        backRect = area(contentLeft - 2, 23, 30, 30);
+        if (backHover)
+            p.fill(backRect, mix(c.paper, c.text, c.dark ? .12f : .08f), px(6));
+        p.text(backRect, L"←", strong, backHover ? c.text : c.muted, DT_CENTER);
+
+        const wchar_t* parentText = i18n::tr(headings[page]);
+        const wchar_t* subText = i18n::tr(subpageTitle(subpage));
+        const wchar_t* sepText = L"›";
+
+        SIZE parentSz{}, subSz{}, sepSz{};
+        auto prevFont = SelectObject(dc, heading);
+        GetTextExtentPoint32W(dc, parentText, int(wcslen(parentText)), &parentSz);
+        GetTextExtentPoint32W(dc, subText, int(wcslen(subText)), &subSz);
+        SelectObject(dc, body);
+        GetTextExtentPoint32W(dc, sepText, int(wcslen(sepText)), &sepSz);
+        SelectObject(dc, prevFont);
+
+        int startX = backRect.right + px(6);
+        int maxRight = px(contentLeft + contentWidth);
+        int sepPad = px(10);
+        int availTotal = std::max(px(120), maxRight - startX);
+        int subW = std::min<int>(subSz.cx + px(4), availTotal - px(64));
+        int parentMaxW = std::max<int>(px(40), availTotal - subW - int(sepSz.cx) - 2 * sepPad);
+        int parentW = std::min<int>(parentSz.cx + px(4), parentMaxW);
+
+        RECT parentBox{startX, px(17), startX + parentW, px(59)};
+        parentCrumbRect = {parentBox.left - px(4), px(22), parentBox.right + px(4), px(54)};
+        if (parentCrumbHover)
+            p.fill(parentCrumbRect, mix(c.paper, c.text, c.dark ? .10f : .06f), px(6));
+        p.text(parentBox, parentText, heading, parentCrumbHover ? c.text : c.muted, DT_LEFT | DT_END_ELLIPSIS);
+
+        RECT sepBox{parentBox.right, px(17), parentBox.right + sepSz.cx + 2 * sepPad, px(59)};
+        p.text(sepBox, sepText, body, c.muted, DT_CENTER);
+
+        RECT subBox{sepBox.right, px(17), maxRight, px(59)};
+        p.text(subBox, subText, heading, c.text, DT_LEFT | DT_END_ELLIPSIS);
+    }
     auto view = viewport();
     Paint bodyPaint = p;
     if (IntersectRect(&bodyPaint.clip, &p.clip, &view)) {
@@ -224,10 +265,18 @@ void Panel::drawPage(Paint& p) {
     };
     auto divider = [&](int y) { p.fill(content(contentLeft, y, contentWidth, 1), mix(c.paper, c.border, .7f)); };
     if (page == General) {
-        divider(220);
-        p.text(content(contentLeft, 232, contentWidth, 24), i18n::tr(L"触边唤出"), strong, c.text);
-        divider(418);
-        divider(528);
+        if (subpage == Root) {
+            divider(220);
+            divider(304);
+            divider(412);
+        } else if (subpage == SubEdge) {
+            if (SendDlgItemMessageW(window, 10, CB_GETCURSEL, 0, 0) == 0) {
+                auto noteBox = content(contentLeft, 242, contentWidth, 34);
+                p.fill(noteBox, mix(c.paper, c.accent, c.dark ? .14f : .08f), px(7));
+                InflateRect(&noteBox, -px(12), 0);
+                p.text(noteBox, i18n::tr(L"当前为常驻显示模式，切换为自动隐藏或智能避让后生效"), small, c.muted);
+            }
+        }
     } else if (page == Layout) {
         divider(186);
     } else if (page == Appearance) {
@@ -239,26 +288,28 @@ void Panel::drawPage(Paint& p) {
         divider(134);
         divider(202);
     } else if (page == Apps) {
-        divider(220);
-        p.text(content(contentLeft, 232, contentWidth, 24), i18n::tr(L"固定文件夹"), strong, c.text);
-        divider(460);
-        divider(628);
-        divider(690);
+        if (subpage == Root) {
+            divider(220);
+            divider(304);
+            divider(472);
+            divider(534);
+        }
     } else if (page == Interaction) {
-        p.text(content(contentLeft, 70, contentWidth, 24), i18n::tr(L"悬停与预览"), strong, c.text);
-        divider(338);
-        p.text(content(contentLeft, 350, contentWidth, 24), i18n::tr(L"鼠标操作"), strong, c.text);
-        divider(574);
-        p.text(content(contentLeft, 586, contentWidth, 24), i18n::tr(L"全局快捷键"), strong, c.text);
-        p.text(content(contentLeft, 714, 92, 34), i18n::tr(L"常用预设"), body, c.muted);
-        divider(812);
-        p.text(content(contentLeft, 824, 430, 24), i18n::tr(L"键盘操作速查"), strong, c.text);
-        const wchar_t* labels[] = {L"再次按下  /  长按", L"程序坞方向键", L"展开文件夹后", L"Enter  /  Esc"};
-        const wchar_t* actions[] = {L"选择下一项  /  加速连选，松开后停留", L"前后选择，支持循环切换",
-                                    L"方向键 / Home / End 选择项目", L"打开选中项  /  收起程序坞或文件夹预览"};
-        for (int i = 0; i < 4; i++) {
-            p.text(content(contentLeft, 856 + i * 30, 200, 26), i18n::tr(labels[i]), body, c.muted);
-            p.text(content(466, 856 + i * 30, 360, 26), i18n::tr(actions[i]), body, c.text);
+        if (subpage == Root) {
+            divider(214);
+            p.text(content(contentLeft, 226, contentWidth, 24), i18n::tr(L"鼠标操作"), strong, c.text);
+        } else if (subpage == SubShortcuts) {
+            p.text(content(contentLeft, 74, contentWidth, 24), i18n::tr(L"全局快捷键"), strong, c.text);
+            p.text(content(contentLeft, 200, 92, 34), i18n::tr(L"常用预设"), body, c.muted);
+            divider(298);
+            p.text(content(contentLeft, 310, 430, 24), i18n::tr(L"键盘操作速查"), strong, c.text);
+            const wchar_t* labels[] = {L"再次按下  /  长按", L"程序坞方向键", L"展开文件夹后", L"Enter  /  Esc"};
+            const wchar_t* actions[] = {L"选择下一项  /  加速连选，松开后停留", L"前后选择，支持循环切换",
+                                        L"方向键 / Home / End 选择项目", L"打开选中项  /  收起程序坞或文件夹预览"};
+            for (int i = 0; i < 4; i++) {
+                p.text(content(contentLeft, 342 + i * 30, 200, 26), i18n::tr(labels[i]), body, c.muted);
+                p.text(content(466, 342 + i * 30, 360, 26), i18n::tr(actions[i]), body, c.text);
+            }
         }
     } else if (page == Lab) {
         p.text(content(contentLeft, 118, contentWidth, 26), i18n::tr(L"此功能处于实验阶段，运行很不稳定，不建议开启。"), body,
@@ -435,7 +486,7 @@ void Panel::drawItem(Paint& p, Item& it) {
     auto rect = r;
     int id = it.id;
     bool active = IsWindowEnabled(h), focus = GetFocus() == h;
-    bool isButton = it.kind == Action || it.kind == Toggle || it.kind == Nav;
+    bool isButton = it.kind == Action || it.kind == Toggle || it.kind == Nav || it.kind == Entry;
     bool down = isButton && (SendMessageW(h, BM_GETSTATE, 0, 0) & BST_PUSHED);
     auto bg = it.kind == Nav ? c.rail : c.paper;
     auto ink = active ? c.text : mix(c.muted, c.paper, .28f);
@@ -525,6 +576,25 @@ void Panel::drawItem(Paint& p, Item& it) {
         p.fill(r, face, px(8), c.acrylic ? alpha + int((255 - alpha) * (.36f * mark + wash)) : 255);
         p.text(area(10, 0, 34, 42), glyphs[id - 80], symbols, mix(c.muted, c.accent, mark), DT_CENTER);
         p.text(area(46, 0, 144, 42), caption, body, mix(ink, c.accent, mark));
+        break;
+    }
+    case Entry: {
+        auto baseFace = mix(c.paper, c.control, c.dark ? .72f : .88f);
+        auto hoverFace = mix(c.control, c.highlight, down ? .92f : .55f);
+        auto face = mix(baseFace, hoverFace, down ? 1.f : hover);
+        auto line = focus ? c.accent : mix(c.border, c.muted, hover * .45f);
+        RECT card = r;
+        InflateRect(&card, 0, -px(1));
+        box(card, px(8), face, line, focus ? 2 : 1);
+        RECT titleBox{px(16), px(7), std::max<LONG>(px(16), r.right - px(42)), px(29)};
+        p.text(titleBox, caption, strong, ink, DT_LEFT | DT_END_ELLIPSIS);
+        auto sumIt = entrySummaries.find(id);
+        if (sumIt != entrySummaries.end() && !sumIt->second.empty()) {
+            RECT subBox{px(16), px(29), std::max<LONG>(px(16), r.right - px(42)), r.bottom - px(6)};
+            p.text(subBox, sumIt->second.c_str(), small, c.muted, DT_LEFT | DT_END_ELLIPSIS);
+        }
+        RECT chev{r.right - px(34), 0, r.right - px(10), r.bottom};
+        p.text(chev, L"›", heading, mix(c.muted, c.text, hover), DT_CENTER);
         break;
     }
     case Toggle: {
@@ -742,7 +812,7 @@ void Panel::animate() {
     bool more = false;
     bool instant = !motionEnabled();
     if (!sheet && scrollLimit) {
-        double goal = scrollTargets[page];
+        double goal = scrollTargets[scrollSlot(page, subpage)];
         if (scrollOffset != goal) {
             scrollOffset += (goal - scrollOffset) * step;
             if (instant || std::abs(goal - scrollOffset) < .35)
@@ -843,6 +913,10 @@ LRESULT CALLBACK Panel::controlProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR
     auto& it = *std::find_if(panel.items.begin(), panel.items.end(), [&](auto& i) { return i.handle == h; });
     if (m == WM_MOUSEWHEEL && (it.kind != Selector || !SendMessageW(h, CB_GETDROPPEDSTATE, 0, 0)) &&
         panel.scrollWheel(w, l))
+        return 0;
+    if (m == WM_XBUTTONUP && GET_XBUTTON_WPARAM(w) == XBUTTON1 && panel.goBack())
+        return 0;
+    if (m == WM_SYSKEYDOWN && w == VK_LEFT && panel.goBack())
         return 0;
     if (m == WM_SETFOCUS && !panel.sheet)
         panel.revealItem(it);
