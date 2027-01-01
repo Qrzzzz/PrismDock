@@ -1,5 +1,6 @@
 #pragma once
 #include "base.h"
+#include "i18n.h"
 #include "windowing/policy.h"
 #include <unordered_map>
 
@@ -27,7 +28,7 @@ struct Config : DockVisual {
     static constexpr int defaultPreviewDelay = 360;
     Mode mode = Mode::Desktop;
     // Appearance bits: dark, acrylic, follow system (overrides dark). Values 0–3 preserve legacy choices.
-    int appearance = 6, edgeWidth = 1;
+    int appearance = 6, edgeWidth = 1, language = 0;
     bool edge = true, motion = true, eco = false, names = true;
     bool trashHint = true, genie = false, compactMenu = true, overflow = false;
     bool middleLaunch = true, middleClose = true, hoverPreviews = true, peek = true;
@@ -89,6 +90,7 @@ struct Config : DockVisual {
             return int(std::clamp(number, static_cast<long long>(a), static_cast<long long>(b)));
         };
         mode = Mode(n(L"mode", 0, 0, 2));
+        language = n(L"language", 0, 0, i18n::languageCount - 1);
         side = n(L"side", 0, 0, 3);
         size = n(L"size", 50, 24, 100);
         gap = n(L"gap", 9, 0, 32);
@@ -163,8 +165,8 @@ struct Config : DockVisual {
     void resetPins() {
         wchar_t dir[MAX_PATH];
         GetWindowsDirectoryW(dir, MAX_PATH);
-        pins = {{wstring(dir) + L"\\explorer.exe", L"文件资源管理器"},
-                {wstring(dir) + L"\\System32\\notepad.exe", L"记事本"}};
+        pins = {{wstring(dir) + L"\\explorer.exe", i18n::tr(L"文件资源管理器")},
+                {wstring(dir) + L"\\System32\\notepad.exe", i18n::tr(L"记事本")}};
         for (auto path : {L"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
                           L"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"})
             if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) {
@@ -172,8 +174,8 @@ struct Config : DockVisual {
                 break;
             }
         pins.push_back(
-            {L"ms-settings:", L"设置", wstring(dir) + L"\\ImmersiveControlPanel\\SystemSettings.exe"});
-        pins.push_back({bin, L"回收站"});
+            {L"ms-settings:", i18n::tr(L"设置"), wstring(dir) + L"\\ImmersiveControlPanel\\SystemSettings.exe"});
+        pins.push_back({bin, i18n::tr(L"回收站")});
     }
     bool exportTo(const fs::path& destination) const {
         std::error_code error;
@@ -200,6 +202,7 @@ struct Config : DockVisual {
         };
         auto num = [&](const wstring& k, int v) { write(k, std::to_wstring(v)); };
         num(L"mode", int(mode));
+        num(L"language", language);
         num(L"side", side);
         num(L"size", size);
         num(L"gap", gap);

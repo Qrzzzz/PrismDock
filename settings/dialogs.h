@@ -5,9 +5,10 @@
 #include <commdlg.h>
 #include <knownfolders.h>
 namespace settings {
-inline constexpr COMDLG_FILTERSPEC iconFilter{
-    L"图标、图片和程序", L"*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.exe;*.dll"};
-inline constexpr COMDLG_FILTERSPEC configFilter{L"PrismDock 配置文件", L"*.ini"};
+inline COMDLG_FILTERSPEC iconFilter() {
+    return {i18n::tr(L"图标、图片和程序"), L"*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.exe;*.dll"};
+}
+inline COMDLG_FILTERSPEC configFilter() { return {i18n::tr(L"PrismDock 配置文件"), L"*.ini"}; }
 inline wstring fileDialogResult(HWND h, IFileDialog& dialog) {
     ComPtr<IShellItem> item;
     PWSTR path = nullptr;
@@ -34,7 +35,8 @@ inline wstring chooseBackup(HWND h) {
     if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d))))
         return {};
     d->SetOptions(FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_OVERWRITEPROMPT);
-    d->SetFileTypes(1, &configFilter);
+    auto cf = configFilter();
+    d->SetFileTypes(1, &cf);
     d->SetDefaultExtension(L"ini");
     d->SetFileName(L"PrismDock.ini");
     return fileDialogResult(h, *d.Get());
@@ -170,7 +172,7 @@ struct Dialog {
     vector<int> controls(HWND h) const {
         vector<int> values{panel.appearance(), fileLimit, int(SendDlgItemMessageW(h, 17, TBM_GETPOS, 0, 0))};
         values.push_back(panel.shortcut());
-        for (int k : {10, 12, 13, 14, 161, 163, 205, 211, 213, 215, 217})
+        for (int k : {10, 12, 13, 14, 19, 161, 163, 205, 211, 213, 215, 217})
             values.push_back(int(SendDlgItemMessageW(h, k, CB_GETCURSEL, 0, 0)));
         for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 57, 58, 59, 155, 164, 165, 166, 167, 168, 169,
                       200, 201, 202, 203, 218})
@@ -199,10 +201,13 @@ struct Dialog {
     }
     void cancel(HWND h) {
         if (id != 101 || !modified(h) ||
-            confirm(h, panel.appearance(), L"放弃未保存的更改？",
-                    L"关闭设置将放弃本次更改，程序坞会恢复到上次保存的状态。", L"放弃并关闭",
-                    L"继续编辑", true, true))
+            confirm(h, panel.appearance(), i18n::tr(L"放弃未保存的更改？"),
+                    i18n::tr(L"关闭设置将放弃本次更改，程序坞会恢复到上次保存的状态。"), i18n::tr(L"放弃并关闭"),
+                    i18n::tr(L"继续编辑"), true, true)) {
+            if (id == 101)
+                i18n::set(cfg.language);
             finish(h, IDCANCEL);
+        }
     }
     bool show(HWND owner) {
         id = 101;
@@ -303,9 +308,9 @@ struct Dialog {
             if (id == 105) {
                 auto host = integration::webHost(draftPin.path);
                 if (title.empty())
-                    title = host.empty() ? L"新网页快捷方式" : host;
-                detail = draftPin.path.empty() ? L"输入网址后自动识别域名，留空名称将使用域名"
-                         : host.empty()        ? L"请输入有效的 http:// 或 https:// 网址"
+                    title = host.empty() ? wstring(i18n::tr(L"新网页快捷方式")) : host;
+                detail = draftPin.path.empty() ? wstring(i18n::tr(L"输入网址后自动识别域名，留空名称将使用域名"))
+                         : host.empty()        ? wstring(i18n::tr(L"请输入有效的 http:// 或 https:// 网址"))
                                                : draftPin.path;
             } else {
                 if (title.empty())
@@ -330,7 +335,7 @@ struct Dialog {
             else if (i < 4)
                 text += L" px";
             if (i == 0 && IsDlgButtonChecked(h, 35))
-                text = L"自动";
+                text = i18n::tr(L"自动");
             SetDlgItemTextW(h, 60 + i, text.c_str());
         };
         auto syncLimit = [&] {
@@ -376,10 +381,65 @@ struct Dialog {
             }
             syncLimit();
         };
+        auto populateCombos = [&](bool fromConfig) {
+            auto combo = [&](int k, int i, const vector<wstring>& options) {
+                int keep = fromConfig ? i : std::max(0, selected(k));
+                send(k, CB_RESETCONTENT);
+                for (auto& v : options)
+                    send(k, CB_ADDSTRING, 0, LPARAM(v.c_str()));
+                send(k, CB_SETCURSEL, std::clamp(keep, 0, int(options.size()) - 1));
+            };
+            combo(19, cfg.language,
+                  {i18n::tr(L"跟随系统"), L"简体中文", L"繁體中文", L"English", L"日本語", L"한국어"});
+            combo(10, int(cfg.mode),
+                  {i18n::tr(L"仅在桌面显示"), i18n::tr(L"智能隐藏"), i18n::tr(L"始终显示")});
+            auto delays = [&](int k, int value, const auto& options) {
+                vector<wstring> labels;
+                int index = 0;
+                for (int ms : options) {
+                    if (ms == value)
+                        index = int(labels.size());
+                    labels.push_back(ms ? i18n::fmt(L"{0} 毫秒", {std::to_wstring(ms)})
+                                        : wstring(i18n::tr(L"立即")));
+                }
+                combo(k, index, labels);
+            };
+            delays(161, cfg.previewDelay, previews);
+            delays(163, cfg.edgeDelay, edges);
+            combo(205, int(cfg.singleWindowClick),
+                  {i18n::tr(L"在前台时最小化"), i18n::tr(L"仅激活窗口"), i18n::tr(L"启动新窗口")});
+            combo(211, int(cfg.folderClick), {i18n::tr(L"展开预览"), i18n::tr(L"直接打开")});
+            combo(213, int(cfg.folderAction), {i18n::tr(L"底部"), i18n::tr(L"顶部"), i18n::tr(L"隐藏")});
+            combo(215, int(cfg.folderSort),
+                  {i18n::tr(L"修改时间"), i18n::tr(L"名称"), i18n::tr(L"文件夹优先")});
+            int limitIdx = 1;
+            for (int i = 0; i < 4; ++i)
+                if (folderLimits[i] == cfg.folderLimit)
+                    limitIdx = i;
+            combo(217, limitIdx,
+                  {i18n::fmt(L"{0} 项", {L"5"}), i18n::fmt(L"{0} 项", {L"7"}),
+                   i18n::fmt(L"{0} 项", {L"10"}), i18n::fmt(L"{0} 项", {L"12"})});
+            combo(13, cfg.side, {i18n::tr(L"底部"), i18n::tr(L"顶部"), i18n::tr(L"左侧"), i18n::tr(L"右侧")});
+            combo(14, cfg.theme, {i18n::tr(L"跟随系统"), i18n::tr(L"浅色"), i18n::tr(L"深色")});
+            combo(15, cfg.appearance >= 4 ? 0 : 1 + (cfg.appearance & 1),
+                  {i18n::tr(L"跟随系统"), i18n::tr(L"浅色"), i18n::tr(L"深色")});
+            auto list = monitors;
+            list[0] = i18n::tr(L"主显示器");
+            list[1] = i18n::tr(L"全部显示器");
+            int monitor = 0;
+            for (int i = 1; i < int(monitors.size()); i++)
+                if (monitors[i] == cfg.monitor)
+                    monitor = i;
+            if (!monitor && !cfg.monitor.empty()) {
+                monitor = int(monitors.size());
+                list.push_back(i18n::fmt(L"{0}（未连接）", {cfg.monitor.substr(0, CCHDEVICENAME)}));
+            }
+            combo(12, monitor, list);
+        };
         auto resetPage = [&] {
             auto page = panel.currentPage();
             static constexpr const wchar_t* scopes[] = {
-                L"显示模式、显示器、触边唤出、交互动画、节能模式和开机自启动。",
+                L"语言、显示模式、显示器、触边唤出、交互动画、节能模式和开机自启动。",
                 L"停靠位置、自动适配图标大小、图标大小、图标间距和屏幕边距。",
                 L"设置窗口主题、亚克力背景、程序坞主题、圆角半径、不透明度、折射厚度、磨砂半径、着色强度和图标映色。",
                 L"固定项列表、锁定与溢出、固定文件夹设置、最近使用与文件数量上限、黑名单、右键菜单、回收站提示和桌面图标。",
@@ -390,14 +450,17 @@ struct Dialog {
             static_assert(std::size(scopes) == Panel::All);
             if (!*Panel::resetLabel(page) ||
                 !confirm(h, panel.appearance(), Panel::resetLabel(page),
-                         wstring(L"将恢复默认值：") + scopes[page] + L"\n点击「保存」后保留这些更改。",
-                         L"恢复默认", L"取消", true, true))
+                         i18n::fmt(L"将恢复默认值：{0}\n点击「保存」后保留这些更改。", {i18n::tr(scopes[page])}),
+                         i18n::tr(L"恢复默认"), i18n::tr(L"取消"), true, true))
                 return;
             Config defaults;
             auto check = [&](int k, bool enabled) { CheckDlgButton(h, k, enabled); };
             auto select = [&](int k, int index) { send(k, CB_SETCURSEL, index); };
             switch (page) {
             case Panel::General:
+                select(19, defaults.language);
+                i18n::set(defaults.language);
+                populateCombos(false);
                 select(10, int(defaults.mode));
                 select(12, 0);
                 check(11, defaults.edge);
@@ -406,6 +469,9 @@ struct Dialog {
                 check(30, defaults.motion);
                 check(31, defaults.eco);
                 check(32, false);
+                readout(0);
+                panel.setPins(draft.size());
+                panel.retranslate();
                 break;
             case Panel::Layout:
                 select(13, defaults.side);
@@ -566,35 +632,8 @@ struct Dialog {
             return TRUE;
         }
         auto loadControls = [&] {
-            auto combo = [&](int k, int i, const vector<wstring>& options) {
-                send(k, CB_RESETCONTENT);
-                for (auto& v : options)
-                    send(k, CB_ADDSTRING, 0, LPARAM(v.c_str()));
-                send(k, CB_SETCURSEL, i);
-            };
-            combo(10, int(cfg.mode), {L"仅在桌面显示", L"智能隐藏", L"始终显示"});
+            populateCombos(true);
             panel.setShortcut(cfg.shortcut);
-            auto delays = [&](int k, int value, const auto& options) {
-                vector<wstring> labels;
-                int index = 0;
-                for (int ms : options) {
-                    if (ms == value)
-                        index = int(labels.size());
-                    labels.push_back(ms ? std::to_wstring(ms) + L" 毫秒" : L"立即");
-                }
-                combo(k, index, labels);
-            };
-            delays(161, cfg.previewDelay, previews);
-            delays(163, cfg.edgeDelay, edges);
-            combo(205, int(cfg.singleWindowClick), {L"在前台时最小化", L"仅激活窗口", L"启动新窗口"});
-            combo(211, int(cfg.folderClick), {L"展开预览", L"直接打开"});
-            combo(213, int(cfg.folderAction), {L"底部", L"顶部", L"隐藏"});
-            combo(215, int(cfg.folderSort), {L"修改时间", L"名称", L"文件夹优先"});
-            int limitIdx = 1;
-            for (int i = 0; i < 4; ++i)
-                if (folderLimits[i] == cfg.folderLimit)
-                    limitIdx = i;
-            combo(217, limitIdx, {L"5 项", L"7 项", L"10 项", L"12 项"});
             syncFolder();
             CheckDlgButton(h, 200, cfg.hoverPreviews);
             CheckDlgButton(h, 201, cfg.peek);
@@ -609,23 +648,7 @@ struct Dialog {
             CheckDlgButton(h, 168, cfg.progress);
             CheckDlgButton(h, 169, cfg.reflections);
             CheckDlgButton(h, 218, cfg.folderGrid);
-
-            combo(13, cfg.side, {L"底部", L"顶部", L"左侧", L"右侧"});
-            combo(14, cfg.theme, {L"跟随系统", L"浅色", L"深色"});
-            combo(15, cfg.appearance >= 4 ? 0 : 1 + (cfg.appearance & 1), {L"跟随系统", L"浅色", L"深色"});
             CheckDlgButton(h, 16, (cfg.appearance & 2) != 0);
-            auto list = monitors;
-            list[0] = L"主显示器";
-            list[1] = L"全部显示器";
-            int monitor = 0;
-            for (int i = 1; i < int(monitors.size()); i++)
-                if (monitors[i] == cfg.monitor)
-                    monitor = i;
-            if (!monitor && !cfg.monitor.empty()) {
-                monitor = int(monitors.size());
-                list.push_back(cfg.monitor.substr(0, CCHDEVICENAME) + L"（未连接）");
-            }
-            combo(12, monitor, list);
             draft = cfg.pins;
             excluded = cfg.excluded;
             panel.setPins(draft.size());
@@ -650,8 +673,8 @@ struct Dialog {
         auto saveControls = [&] {
             bool hide = IsDlgButtonChecked(h, 36), oldHide = integration::desktopBinHidden();
             if (hide && !integration::ensureBin(draft)) {
-                confirm(h, panel.appearance(), L"设置未保存",
-                        L"固定项已满。请先取消固定一个项目，再隐藏桌面回收站。", L"知道了", L"", true,
+                confirm(h, panel.appearance(), i18n::tr(L"设置未保存"),
+                        i18n::tr(L"固定项已满。请先取消固定一个项目，再隐藏桌面回收站。"), i18n::tr(L"知道了"), L"", true,
                         false);
                 return false;
             }
@@ -699,6 +722,8 @@ struct Dialog {
             next.pins = draft;
             next.excluded = excluded;
             next.mode = Mode(selected(10));
+            next.language = std::clamp(selected(19), 0, i18n::languageCount - 1);
+            layoutChanged |= next.language != cfg.language;
             next.monitor = monitor;
             next.appearance = panel.appearance();
             next.edge = IsDlgButtonChecked(h, 11);
@@ -711,25 +736,26 @@ struct Dialog {
                 !Layout::confirm(h, next))
                 return false;
             if (!next.save()) {
-                confirm(h, panel.appearance(), L"设置未保存",
-                        L"无法写入 PrismDock.ini。请检查文件夹的写入权限，再次点击保存。", L"知道了", L"",
+                confirm(h, panel.appearance(), i18n::tr(L"设置未保存"),
+                        i18n::tr(L"无法写入 PrismDock.ini。请检查文件夹的写入权限，再次点击保存。"), i18n::tr(L"知道了"), L"",
                         true, false);
                 return false;
             }
             bool enable = IsDlgButtonChecked(h, 32);
             if (hide != oldHide && !integration::setDesktopBinHidden(hide)) {
                 cfg.save();
-                panel.note(L"无法更改桌面回收站");
+                panel.note(i18n::tr(L"无法更改桌面回收站"));
                 return false;
             }
             if (enable != startup() && !startup(true, enable)) {
                 if (hide != oldHide)
                     integration::setDesktopBinHidden(oldHide);
                 cfg.save();
-                panel.note(L"无法更改开机启动设置");
+                panel.note(i18n::tr(L"无法更改开机启动设置"));
                 return false;
             }
             cfg = std::move(next);
+            i18n::set(cfg.language);
             savedControls = controls(h);
             panel.setDirty(false);
             return true;
@@ -748,15 +774,15 @@ struct Dialog {
                 initializing = true;
                 if (id == 105) {
                     send(44, EM_SETLIMITTEXT, 8190);
-                    send(44, EM_SETCUEBANNER, FALSE, LPARAM(L"https://example.com（可直接输入域名）"));
-                    send(40, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用网站域名"));
-                    send(41, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用默认网页图标"));
+                    send(44, EM_SETCUEBANNER, FALSE, LPARAM(i18n::tr(L"https://example.com（可直接输入域名）")));
+                    send(40, EM_SETCUEBANNER, FALSE, LPARAM(i18n::tr(L"留空使用网站域名")));
+                    send(41, EM_SETCUEBANNER, FALSE, LPARAM(i18n::tr(L"留空使用默认网页图标")));
                     SetDlgItemTextW(h, 44, pin.path.c_str());
                 } else {
-                    send(40, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用默认名称"));
-                    send(41, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用默认图标"));
-                    send(176, EM_SETCUEBANNER, FALSE, LPARAM(L"以应用支持的命令行格式输入"));
-                    send(177, EM_SETCUEBANNER, FALSE, LPARAM(L"留空使用系统默认目录"));
+                    send(40, EM_SETCUEBANNER, FALSE, LPARAM(i18n::tr(L"留空使用默认名称")));
+                    send(41, EM_SETCUEBANNER, FALSE, LPARAM(i18n::tr(L"留空使用默认图标")));
+                    send(176, EM_SETCUEBANNER, FALSE, LPARAM(i18n::tr(L"以应用支持的命令行格式输入")));
+                    send(177, EM_SETCUEBANNER, FALSE, LPARAM(i18n::tr(L"留空使用系统默认目录")));
                     SetDlgItemTextW(h, 175, pin.path.c_str());
                     SetDlgItemTextW(h, 176, pin.arguments.c_str());
                     SetDlgItemTextW(h, 177, pin.directory.c_str());
@@ -856,55 +882,58 @@ struct Dialog {
                 auto path = chooseBackup(h);
                 if (!path.empty()) {
                     if (cfg.exportTo(path))
-                        panel.note(L"已导出配置");
+                        panel.note(i18n::tr(L"已导出配置"));
                     else
-                        confirm(h, panel.appearance(), L"无法导出配置",
-                                L"请确认 PrismDock.ini 已保存，并选择另一个可写入的路径。", L"知道了", L"",
+                        confirm(h, panel.appearance(), i18n::tr(L"无法导出配置"),
+                                i18n::tr(L"请确认 PrismDock.ini 已保存，并选择另一个可写入的路径。"), i18n::tr(L"知道了"), L"",
                                 true, false);
                 }
             }
             if (k == 193) {
-                auto path = choose(h, false, &configFilter);
+                auto cf = configFilter();
+                auto path = choose(h, false, &cf);
                 if (path.empty())
                     return TRUE;
                 Config next;
                 next.file = std::move(path);
                 if (!next.load(true)) {
-                    confirm(h, panel.appearance(), L"配置文件无效",
-                            L"无法读取有效的 [Prism] 配置。请选择 PrismDock 导出的 INI 文件。", L"知道了",
+                    confirm(h, panel.appearance(), i18n::tr(L"配置文件无效"),
+                            i18n::tr(L"无法读取有效的 [Prism] 配置。请选择 PrismDock 导出的 INI 文件。"), i18n::tr(L"知道了"),
                             L"", true, false);
                     return TRUE;
                 }
                 if (integration::desktopBinHidden() && !integration::ensureBin(next.pins)) {
-                    confirm(h, panel.appearance(), L"无法导入配置",
-                            L"固定项已满，无法为已隐藏的桌面回收站保留位置。", L"知道了", L"", true, false);
+                    confirm(h, panel.appearance(), i18n::tr(L"无法导入配置"),
+                            i18n::tr(L"固定项已满，无法为已隐藏的桌面回收站保留位置。"), i18n::tr(L"知道了"), L"", true, false);
                     return TRUE;
                 }
-                wstring message = L"导入将覆盖当前 PrismDock.ini，并立即刷新程序坞。";
+                wstring message = i18n::tr(L"导入将覆盖当前 PrismDock.ini，并立即刷新程序坞。");
                 if (modified(h))
-                    message += L"\n设置窗口中未保存的更改也将被替换。";
-                if (!confirm(h, panel.appearance(), L"导入并覆盖配置？", message, L"导入并覆盖", L"取消",
+                    message += wstring(L"\n") + i18n::tr(L"设置窗口中未保存的更改也将被替换。");
+                if (!confirm(h, panel.appearance(), i18n::tr(L"导入并覆盖配置？"), message, i18n::tr(L"导入并覆盖"), i18n::tr(L"取消"),
                              true, true))
                     return TRUE;
                 next.file = cfg.file;
                 if (!next.save()) {
-                    confirm(h, panel.appearance(), L"无法导入配置",
-                            L"无法写入 PrismDock.ini。请检查配置目录的写入权限。", L"知道了", L"", true,
+                    confirm(h, panel.appearance(), i18n::tr(L"无法导入配置"),
+                            i18n::tr(L"无法写入 PrismDock.ini。请检查配置目录的写入权限。"), i18n::tr(L"知道了"), L"", true,
                             false);
                     return TRUE;
                 }
                 cfg = std::move(next);
+                i18n::set(cfg.language);
                 KillTimer(h, previewTimer);
                 previewQueued = false;
                 loadControls();
-                panel.note(L"已导入并应用配置");
+                panel.retranslate();
+                panel.note(i18n::tr(L"已导入并应用配置"));
                 SendMessageW(GetWindow(h, GW_OWNER), imported, 0, LPARAM(h));
             }
             if (k == 195) {
                 if (!integration::openFileLocation(cfg.file) &&
                     INT_PTR(ShellExecuteW(h, L"open", cfg.file.parent_path().c_str(), nullptr, nullptr,
                                           SW_SHOWNORMAL)) <= 32)
-                    panel.note(L"无法打开配置目录");
+                    panel.note(i18n::tr(L"无法打开配置目录"));
             }
             if (k == 35)
                 readout(0);
@@ -929,7 +958,7 @@ struct Dialog {
                 if (editor.open(h, 105)) {
                     draft.push_back(std::move(editor.pin));
                     panel.setPins(draft.size());
-                    panel.note(L"已添加到草稿，点击保存后生效");
+                    panel.note(i18n::tr(L"已添加到草稿，点击保存后生效"));
                 }
             }
             if (k == 37) {
@@ -939,20 +968,20 @@ struct Dialog {
                 picker.parentStyle = panel.appearance();
                 if (picker.open(h, 103)) {
                     draft = std::move(picker.selectedPins);
-                    auto count = L"保存后固定 " + std::to_wstring(draft.size()) + L" 项";
+                    auto count = i18n::fmt(L"保存后固定 {0} 项", {std::to_wstring(draft.size())});
                     panel.setPins(draft.size());
                     panel.note(count);
                 }
             }
             if (k == 38) {
-                if (confirm(h, panel.appearance(), L"重置固定项",
-                            L"将固定项恢复为默认列表？\n当前自定义的固定应用和网页将被替换，点击保存后生效。",
-                            L"重置", L"取消", true, true)) {
+                if (confirm(h, panel.appearance(), i18n::tr(L"重置固定项"),
+                            i18n::tr(L"将固定项恢复为默认列表？\n当前自定义的固定应用和网页将被替换，点击保存后生效。"),
+                            i18n::tr(L"重置"), i18n::tr(L"取消"), true, true)) {
                     Config defaults;
                     defaults.resetPins();
                     draft = defaults.pins;
                     panel.setPins(draft.size());
-                    panel.note(L"保存后恢复默认固定项");
+                    panel.note(i18n::tr(L"保存后恢复默认固定项"));
                 }
             }
             if (k == 10 || k == 11) {
@@ -963,10 +992,18 @@ struct Dialog {
                 syncHover();
             if (k == 211 && HIWORD(w) == CBN_SELCHANGE)
                 syncFolder();
+            if (k == 19 && HIWORD(w) == CBN_SELCHANGE) {
+                i18n::set(selected(19));
+                populateCombos(false);
+                readout(0);
+                panel.setPins(draft.size());
+                panel.retranslate();
+            }
         }
         if (id == 102 || id == 105) {
             if (k == 42) {
-                auto s = choose(h, false, &iconFilter);
+                auto icf = iconFilter();
+                auto s = choose(h, false, &icf);
                 if (!s.empty())
                     SetDlgItemTextW(h, 41, s.c_str());
             }
@@ -1004,19 +1041,19 @@ struct Dialog {
                 auto next = readEditor();
                 if (id == 105) {
                     if (integration::webHost(next.path).empty()) {
-                        panel.setError(44, L"请输入有效的网址，例如 https://example.com");
+                        panel.setError(44, i18n::tr(L"请输入有效的网址，例如 https://example.com"));
                         SetFocus(GetDlgItem(h, 44));
                         return TRUE;
                     }
                     auto key = integration::pinKey(Pin{next.path});
                     for (auto& other : cfg.pins)
                         if (other.path != pin.path && integration::pinKey(other) == key) {
-                            panel.setError(44, L"该网页已经固定在程序坞中");
+                            panel.setError(44, i18n::tr(L"该网页已经固定在程序坞中"));
                             SetFocus(GetDlgItem(h, 44));
                             return TRUE;
                         }
                     if (pin.path.empty() && cfg.pins.size() >= 256) {
-                        panel.setError(44, L"最多可固定 256 项，请先移除部分项目");
+                        panel.setError(44, i18n::tr(L"最多可固定 256 项，请先移除部分项目"));
                         SetFocus(GetDlgItem(h, 44));
                         return TRUE;
                     }
@@ -1030,8 +1067,8 @@ struct Dialog {
                          std::any_of(cfg.pins.begin(), cfg.pins.end(),
                                      [&](auto& other) { return integration::pinKey(other) == key; }))) {
                         panel.showAdvanced(true);
-                        panel.setError(175, next.path.empty() ? L"请输入目标路径"
-                                                             : L"相同目标和启动参数的项目已固定");
+                        panel.setError(175, i18n::tr(next.path.empty() ? L"请输入目标路径"
+                                                                      : L"相同目标和启动参数的项目已固定"));
                         SetFocus(GetDlgItem(h, 175));
                         return TRUE;
                     }

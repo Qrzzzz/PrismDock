@@ -1,5 +1,6 @@
 #pragma once
 #include "base.h"
+#include "i18n.h"
 
 namespace hotkey {
 constexpr int copilot = ((MOD_WIN | MOD_SHIFT) << 8) | VK_F23;
@@ -18,9 +19,9 @@ inline bool modifier(UINT k) {
 }
 inline wstring name(int binding) {
     if (!binding)
-        return L"点击录入快捷键";
+        return i18n::tr(L"点击录入快捷键");
     if (binding == copilot)
-        return L"Copilot 键";
+        return i18n::tr(L"Copilot 键");
     int mods = binding >> 8, key = binding & 255;
     wstring result;
     if (mods & MOD_CONTROL)
@@ -36,7 +37,7 @@ inline wstring name(int binding) {
     if (key >= VK_F1 && key <= VK_F24)
         return result + L"F" + std::to_wstring(key - VK_F1 + 1);
     if (key == VK_SPACE)
-        return result + L"空格";
+        return result + i18n::tr(L"空格");
     auto scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC_EX);
     wchar_t label[64]{};
     GetKeyNameTextW(((scan & 255) << 16) | ((scan >> 8) ? (1 << 24) : 0), label, 64);

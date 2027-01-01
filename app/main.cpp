@@ -65,15 +65,15 @@ class App {
             FillRect(dc, &r, HBRUSH(GetStockObject(DC_BRUSH)));
             int dpi = GetDpiForWindow(wnd);
             auto font = CreateFontW(-MulDiv(14, dpi, 96), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
-                                    CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
+                                    CLEARTYPE_QUALITY, 0, i18n::fontFace());
             auto previous = SelectObject(dc, font);
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, RGB(243, 246, 250));
             r.left = MulDiv(16, dpi, 96);
             r.right -= r.left;
-            DrawTextW(dc, L"已取消固定", -1, &r, DT_SINGLELINE | DT_VCENTER);
+            DrawTextW(dc, i18n::tr(L"已取消固定"), -1, &r, DT_SINGLELINE | DT_VCENTER);
             SetTextColor(dc, RGB(116, 195, 255));
-            DrawTextW(dc, L"撤销", -1, &r, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+            DrawTextW(dc, i18n::tr(L"撤销"), -1, &r, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
             SelectObject(dc, previous);
             DeleteObject(font);
             EndPaint(wnd, &ps);
@@ -100,14 +100,28 @@ class App {
                 target = d.get();
         auto& l = target->layout();
         auto r = l.rest, work = l.mi.rcWork;
-        int width = int(180 * l.dpi), height = int(42 * l.dpi), gap = int(14 * l.dpi);
+        int height = int(42 * l.dpi), gap = int(14 * l.dpi);
+        int width = int(180 * l.dpi);
+        if (HDC dc = CreateCompatibleDC(nullptr)) {
+            auto font = CreateFontW(-int(std::round(14 * l.dpi)), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET,
+                                    0, 0, CLEARTYPE_QUALITY, 0, i18n::fontFace());
+            auto prev = SelectObject(dc, font);
+            SIZE s1{}, s2{};
+            auto msgText = i18n::tr(L"已取消固定"), undoText = i18n::tr(L"撤销");
+            GetTextExtentPoint32W(dc, msgText, int(wcslen(msgText)), &s1);
+            GetTextExtentPoint32W(dc, undoText, int(wcslen(undoText)), &s2);
+            width = std::clamp(int(s1.cx + s2.cx) + int(56 * l.dpi), int(180 * l.dpi), int(320 * l.dpi));
+            SelectObject(dc, prev);
+            DeleteObject(font);
+            DeleteDC(dc);
+        }
         int x = (r.left + r.right - width) / 2, y = (r.top + r.bottom - height) / 2;
         if (l.vertical)
             x = l.inward > 0 ? r.right + gap : r.left - gap - width;
         else
             y = l.inward > 0 ? r.bottom + gap : r.top - gap - height;
         undoNotice = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, L"STATIC",
-                                     L"已取消固定，点击撤销", WS_POPUP | SS_NOTIFY,
+                                     i18n::tr(L"已取消固定，点击撤销"), WS_POPUP | SS_NOTIFY,
                                      std::clamp(x, int(work.left), int(work.right) - width),
                                      std::clamp(y, int(work.top), int(work.bottom) - height), width, height,
                                      h, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -316,8 +330,8 @@ class App {
     bool commit(Config next) {
         if (!next.save()) {
             bool modal = std::exchange(model.modal, true);
-            MessageBoxW(h, L"无法写入 PrismDock.ini，已保留原设置。请检查文件夹的写入权限后重试。",
-                        L"设置未保存", MB_ICONERROR);
+            MessageBoxW(h, i18n::tr(L"无法写入 PrismDock.ini，已保留原设置。请检查文件夹的写入权限后重试。"),
+                        i18n::tr(L"设置未保存"), MB_ICONERROR);
             model.modal = modal;
             return false;
         }
@@ -474,7 +488,7 @@ class App {
         if (pins == c.pins)
             return;
         if (integration::desktopBinHidden() && !integration::ensureBin(pins)) {
-            MessageBoxW(h, L"请为已隐藏的桌面回收站保留一个固定位置。", L"无法保存固定项", MB_ICONWARNING);
+            MessageBoxW(h, i18n::tr(L"请为已隐藏的桌面回收站保留一个固定位置。"), i18n::tr(L"无法保存固定项"), MB_ICONWARNING);
             return;
         }
         Config next = c;
@@ -495,14 +509,14 @@ class App {
             if (pin.path.empty())
                 continue;
             if (!resolveShortcut(pin)) {
-                MessageBoxW(h, L"无法读取快捷方式的原始目标。请直接拖入目标文件或应用。", L"未添加固定项",
+                MessageBoxW(h, i18n::tr(L"无法读取快捷方式的原始目标。请直接拖入目标文件或应用。"), i18n::tr(L"未添加固定项"),
                             MB_ICONWARNING);
                 return;
             }
             if (!seen.insert(pinKey(pin)).second)
                 continue;
             if (next.size() >= 256) {
-                MessageBoxW(h, L"最多可固定 256 项。请先取消固定部分项目。", L"未添加固定项", MB_ICONWARNING);
+                MessageBoxW(h, i18n::tr(L"最多可固定 256 项。请先取消固定部分项目。"), i18n::tr(L"未添加固定项"), MB_ICONWARNING);
                 return;
             }
             next.insert(next.begin() + position++, std::move(pin));
@@ -623,7 +637,7 @@ class App {
         if (id == Apps && dialog.open(h, 103))
             replacePins(std::move(dialog.selectedPins));
         if (id == Bin)
-            add({Pin{bin, L"回收站"}});
+            add({Pin{bin, i18n::tr(L"回收站")}});
         if (index >= 0 && index < int(model.items.size()) && id == Open) {
             auto targets = model.targets(index);
             if (targets.empty())
@@ -640,9 +654,9 @@ class App {
             if (id == RunAsAdministrator) {
                 auto result = actions.administrator ? launchAsAdministrator(h, p) : E_FAIL;
                 if (FAILED(result) && result != HRESULT_FROM_WIN32(ERROR_CANCELLED))
-                    MessageBoxW(h, L"无法以管理员身份启动该程序。", L"PrismDock", MB_ICONWARNING);
+                    MessageBoxW(h, i18n::tr(L"无法以管理员身份启动该程序。"), L"PrismDock", MB_ICONWARNING);
             } else if (actions.location.empty() || !openFileLocation(actions.location))
-                MessageBoxW(h, L"无法在资源管理器中定位该项目。", L"PrismDock", MB_ICONWARNING);
+                MessageBoxW(h, i18n::tr(L"无法在资源管理器中定位该项目。"), L"PrismDock", MB_ICONWARNING);
             return;
         }
         if (id == Edit) {
@@ -732,20 +746,20 @@ class App {
         if (pinned) {
             auto& pin = c.pins[index];
             if (pin.path == bin)
-                row(Empty, L"清空回收站…", loader.binState == 1 ? 0 : MF_GRAYED);
+                row(Empty, i18n::tr(L"清空回收站…"), loader.binState == 1 ? 0 : MF_GRAYED);
             else if (!choices.empty()) {
                 auto windows = CreatePopupMenu();
-                row(NewInstance, L"新建窗口", 0, windows);
-                row(Minimize, L"最小化所有窗口", 0, windows);
-                row(Restore, L"还原所有窗口", 0, windows);
-                row(Close, L"关闭所有窗口", 0, windows);
-                row(UINT_PTR(windows), L"窗口操作", MF_POPUP);
+                row(NewInstance, i18n::tr(L"新建窗口"), 0, windows);
+                row(Minimize, i18n::tr(L"最小化所有窗口"), 0, windows);
+                row(Restore, i18n::tr(L"还原所有窗口"), 0, windows);
+                row(Close, i18n::tr(L"关闭所有窗口"), 0, windows);
+                row(UINT_PTR(windows), i18n::tr(L"窗口操作"), MF_POPUP);
             }
             auto actions = fileActions(pin);
             if (actions.administrator)
-                row(RunAsAdministrator, L"以管理员身份运行");
+                row(RunAsAdministrator, i18n::tr(L"以管理员身份运行"));
             if (!actions.location.empty())
-                row(OpenFileLocation, L"打开文件所在位置");
+                row(OpenFileLocation, i18n::tr(L"打开文件所在位置"));
         }
         if (icon && c.compactMenu) {
             sep();
@@ -760,32 +774,32 @@ class App {
         }
         if (pinned) {
             auto& pin = c.pins[index];
-            row(Edit, isWeb(pin.path) ? L"编辑网页…" : L"编辑名称和图标…");
+            row(Edit, isWeb(pin.path) ? i18n::tr(L"编辑网页…") : i18n::tr(L"编辑名称和图标…"));
             bool lockedBin = pin.path == bin && integration::desktopBinHidden();
-            row(Unpin, lockedBin ? L"显示桌面回收站后可取消固定" : L"取消固定",
+            row(Unpin, lockedBin ? i18n::tr(L"显示桌面回收站后可取消固定") : i18n::tr(L"取消固定"),
                 c.pins.size() > 1 && !lockedBin ? 0 : MF_GRAYED);
             sep();
         }
         if (icon && !pinned) {
-            row(PinRecent, L"固定到程序坞");
-            row(ExcludeRecent, L"不在最近使用中显示");
+            row(PinRecent, i18n::tr(L"固定到程序坞"));
+            row(ExcludeRecent, i18n::tr(L"不在最近使用中显示"));
             sep();
         }
-        row(Apps, L"管理固定项…");
-        row(Add, L"固定文件或快捷方式…");
-        row(AddFolder, L"固定文件夹…");
-        row(AddWeb, L"固定网页…");
+        row(Apps, i18n::tr(L"管理固定项…"));
+        row(Add, i18n::tr(L"固定文件或快捷方式…"));
+        row(AddFolder, i18n::tr(L"固定文件夹…"));
+        row(AddWeb, i18n::tr(L"固定网页…"));
         if (std::none_of(c.pins.begin(), c.pins.end(), [](auto& a) { return a.path == bin; }))
-            row(Bin, L"固定回收站");
+            row(Bin, i18n::tr(L"固定回收站"));
         sep();
         for (int i = 0; i < 3; i++)
-            row(Desktop + i, std::array{L"仅在桌面显示", L"智能隐藏", L"始终显示"}[i],
+            row(Desktop + i, std::array{i18n::tr(L"仅在桌面显示"), i18n::tr(L"智能隐藏"), i18n::tr(L"始终显示")}[i],
                 int(c.mode) == i ? MF_CHECKED : 0);
         sep();
-        row(Snapshot, model.shareView ? L"结束截图模式" : L"截图模式（30 秒）");
-        row(Settings, L"设置…");
-        row(Restart, L"重启");
-        row(Quit, L"退出");
+        row(Snapshot, model.shareView ? i18n::tr(L"结束截图模式") : i18n::tr(L"截图模式（30 秒）"));
+        row(Settings, i18n::tr(L"设置…"));
+        row(Restart, i18n::tr(L"重启"));
+        row(Quit, i18n::tr(L"退出"));
         SetForegroundWindow(h);
         logEvent(L"menu open");
         int id = native.track(h, root, p);
@@ -872,11 +886,13 @@ class App {
             return 0;
         case settings::Dialog::imported:
             if (preferences && preferences->window == HWND(l)) {
+                i18n::set(c.language);
                 model.settingsVisual.reset();
                 rebuild(true);
             }
             return 0;
         case settings::Dialog::closed:
+            i18n::set(c.language);
             if (w == IDOK)
                 pendingReset |= preferences->layoutChanged;
             if (auto preview = std::exchange(model.settingsVisual, {}); !pendingReset) {
@@ -1088,7 +1104,9 @@ class App {
     int run(HINSTANCE instance, bool settings) {
         bool firstRun = GetFileAttributesW(c.file.c_str()) == INVALID_FILE_ATTRIBUTES &&
                         GetLastError() == ERROR_FILE_NOT_FOUND;
+        i18n::set(Language::Auto);
         c.load();
+        i18n::set(c.language);
         if (integration::desktopBinHidden())
             integration::ensureBin(c.pins);
         WNDCLASSW wc{};
@@ -1103,14 +1121,13 @@ class App {
         if (firstRun && c.save() && !startup()) {
             if (startup(true, true)) {
                 if (MessageBoxW(h,
-                                L"已开启登录时自动启动 PrismDock。以后可在「设置 → "
-                                L"常规」中更改。\n\n保留开机自启动吗？",
-                                L"欢迎使用 PrismDock", MB_YESNO | MB_ICONINFORMATION) == IDNO &&
+                                i18n::tr(L"已开启登录时自动启动 PrismDock。以后可在「设置 → 常规」中更改。\n\n保留开机自启动吗？"),
+                                i18n::tr(L"欢迎使用 PrismDock"), MB_YESNO | MB_ICONINFORMATION) == IDNO &&
                     !startup(true, false))
-                    MessageBoxW(h, L"无法关闭自启动，请在「设置 → 常规」中重试。", L"PrismDock",
+                    MessageBoxW(h, i18n::tr(L"无法关闭自启动，请在「设置 → 常规」中重试。"), L"PrismDock",
                                 MB_ICONWARNING);
             } else
-                MessageBoxW(h, L"无法开启自启动，可在「设置 → 常规」中重试。", L"PrismDock", MB_ICONWARNING);
+                MessageBoxW(h, i18n::tr(L"无法开启自启动，可在「设置 → 常规」中重试。"), L"PrismDock", MB_ICONWARNING);
         }
         model.move = [this](int i, int j) {
             if (!model.modal)
@@ -1249,7 +1266,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR args, int) {
         relaunch = app.relaunchRequested();
     } catch (HRESULT e) {
         logEvent(L"startup error " + std::to_wstring(e));
-        MessageBoxW(nullptr, L"无法初始化程序坞窗口。", L"Prism Dock", MB_ICONERROR);
+        MessageBoxW(nullptr, i18n::tr(L"无法初始化程序坞窗口。"), L"PrismDock", MB_ICONERROR);
     }
     OleUninitialize();
     ReleaseMutex(guard);

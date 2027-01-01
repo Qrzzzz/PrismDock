@@ -57,7 +57,7 @@ struct Catalog {
     }
     void init(HWND h, const vector<Pin>& pins, int rowHeight) {
         list = GetDlgItem(h, 50);
-        SendDlgItemMessageW(h, 51, EM_SETCUEBANNER, FALSE, LPARAM(L"搜索应用、网页或 Steam…"));
+        SendDlgItemMessageW(h, 51, EM_SETCUEBANNER, FALSE, LPARAM(i18n::tr(L"搜索应用、网页或 Steam…")));
         SendMessageW(list, LB_SETITEMHEIGHT, 0, rowHeight);
         // Allow immediate selection while the Shell resolves the full list and display names.
         for (auto& pin : pins)
@@ -224,11 +224,11 @@ struct Catalog {
         for (int i = 0; i < n; i++)
             row(i).checked = SendMessageW(list, LB_GETSEL, i, 0) > 0;
         auto count = std::count_if(entries.begin(), entries.end(), [](auto& e) { return e.checked; });
-        wstring label = task && task->indices.empty() ? L"正在读取应用…"
-                        : n == 0 && !count            ? L"没有匹配的应用"
-                                                      : L"已选 " + std::to_wstring(count) + L" 项";
+        wstring label = task && task->indices.empty() ? wstring(i18n::tr(L"正在读取应用…"))
+                        : n == 0 && !count            ? wstring(i18n::tr(L"没有匹配的应用"))
+                                                      : i18n::fmt(L"已选 {0} 项", {std::to_wstring(count)});
         if (count > 256)
-            label = L"最多可固定 256 项";
+            label = i18n::tr(L"最多可固定 256 项");
         SetDlgItemTextW(h, 53, label.c_str());
         bool loading = task && task->indices.empty();
         EnableWindow(GetDlgItem(h, IDOK), count > 0 && count <= 256 && !loading);
@@ -248,7 +248,7 @@ struct Catalog {
             if (*q) {
                 auto text = e.pin.path.starts_with(L"steam://") ? e.label + L" Steam" : e.label;
                 if (integration::isWeb(e.pin.path))
-                    text += L" 网页 " + e.pin.path;
+                    text += L" " + wstring(i18n::tr(L"网页")) + L" " + e.pin.path;
                 if (FindNLSStringEx(LOCALE_NAME_USER_DEFAULT, FIND_FROMSTART | NORM_IGNORECASE, text.c_str(),
                                     -1, q, -1, nullptr, nullptr, nullptr, 0) < 0)
                     continue;
@@ -271,15 +271,15 @@ struct Catalog {
         bool on = (d.itemState & ODS_SELECTED) != 0;
         bool steam = e.pin.path.starts_with(L"steam://");
         bool web = integration::isWeb(e.pin.path);
-        wstring badge = web     ? (e.pinned ? L"网页 · 已固定" : L"网页")
-                        : steam ? (e.pinned ? L"Steam · 已固定" : L"Steam")
-                        : e.pinned ? L"已固定"
-                                   : L"";
+        wstring badge = web     ? wstring(e.pinned ? i18n::tr(L"网页 · 已固定") : i18n::tr(L"网页"))
+                        : steam ? wstring(e.pinned ? i18n::tr(L"Steam · 已固定") : L"Steam")
+                        : e.pinned ? wstring(i18n::tr(L"已固定"))
+                                   : wstring();
         wstring subtitle;
         if (web)
             subtitle = e.pin.path.substr(0, e.pin.path.find_first_of(L"?#"));
         else if (steam)
-            subtitle = L"Steam 游戏";
+            subtitle = i18n::tr(L"Steam 游戏");
         else if (!e.pin.path.starts_with(apps) && e.pin.path != bin)
             subtitle = e.pin.path;
         panel.drawListRow(d, e.icon ? e.icon->image : nullptr, e.label, subtitle, badge, on, true, on);

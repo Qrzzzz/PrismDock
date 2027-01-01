@@ -28,7 +28,8 @@ class Panel {
     HWND window{};
     Page page = General;
     int style{}, dpi{}, grabOffset{}, pageShift{};
-    int baseWidth = 800, baseHeight = 552;
+    int baseWidth = 860, baseHeight = 552;
+    static constexpr int railWidth = 224, contentLeft = 256, contentWidth = 570;
     static constexpr int contentTop = 70, contentBottom = 472;
     double scrollOffset{}, scrollTargets[All]{};
     int scrollLimit{}, thumbGrab{};
@@ -66,8 +67,8 @@ class Panel {
     void animate();
     void shiftPage(int offset);
     int pageOffset() const { return pageShift - px(int(std::round(scrollOffset))); }
-    RECT viewport() const { return area(198, contentTop, 575, contentBottom - contentTop); }
-    RECT scrollTrack() const { return area(774, contentTop + 4, 22, contentBottom - contentTop - 8); }
+    RECT viewport() const { return area(railWidth + 2, contentTop, baseWidth - railWidth - 28, contentBottom - contentTop); }
+    RECT scrollTrack() const { return area(baseWidth - 26, contentTop + 4, 22, contentBottom - contentTop - 8); }
     RECT scrollThumb() const;
     void scrollTo(double offset, bool immediate = false);
     bool scrollWheel(WPARAM w, LPARAM l);
@@ -112,6 +113,7 @@ class Panel {
                      const wstring& badge, bool checked, bool hasCheckbox, bool hasEdit) const;
     bool changingPage(int id) const { return !sheet && id >= 80 && id < 80 + All && id != 80 + page; }
     void applyStyle(int next);
+    void retranslate();
     void setPins(size_t count);
     void setDirty(bool value);
     void setPreview(HICON icon, const wstring& title, const wstring& detail);
@@ -121,6 +123,6 @@ class Panel {
     void note(const wstring& text);
 };
 bool confirm(HWND owner, int style, const wstring& title, const wstring& message,
-             const wstring& okLabel = L"确定", const wstring& cancelLabel = L"取消",
+             const wstring& okLabel = i18n::tr(L"确定"), const wstring& cancelLabel = i18n::tr(L"取消"),
              bool warning = false, bool defaultCancel = true);
 } // namespace settings

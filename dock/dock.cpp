@@ -193,7 +193,7 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
                 labelAxis = l.vertical ? p.y : p.x;
                 labelDigit = 0;
                 labelPop = {1.f, 0.f};
-                floating.drawLabel(label, h, l, target, L"松开以移入回收站", model.dark, labelAxis, true);
+                floating.drawLabel(label, h, l, target, i18n::tr(L"松开以移入回收站"), model.dark, labelAxis, true);
             }
         }
         schedule();
@@ -705,7 +705,7 @@ void Dock::tick(double now) {
         moving |= popMoving;
         if (labelAxis != int(a)) {
             labelAxis = int(a);
-            floating.drawLabel(label, h, l, sprites[over], trashHover ? L"松开以移入回收站" : labelText,
+            floating.drawLabel(label, h, l, sprites[over], trashHover ? i18n::tr(L"松开以移入回收站") : labelText,
                                model.dark, labelAxis, trashHover, labelDigit, labelPop.value);
         } else if (popMoving || (anim && std::abs(tiles[over].zoom.velocity) > .01f))
             floating.present(label, l, sprites[over], labelPop.value);
@@ -930,7 +930,7 @@ void Dock::showLabel() {
     model.preview.fade();
     if (!c.names && model.keyboard != h)
         return;
-    auto text = over == l.more ? L"更多固定项（" + std::to_wstring(c.pins.size() - over) + L"）"
+    auto text = over == l.more ? i18n::fmt(L"更多固定项（{0}）", {std::to_wstring(c.pins.size() - over)})
                                : integration::title(model.items[over]);
     if (text.empty())
         return;

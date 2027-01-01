@@ -9,114 +9,117 @@ const wchar_t* Panel::resetLabel(Page page) {
                                                 L"重置应用与文件设置", L"",             L"重置实验室设置",
                                                 L"重置交互与快捷键设置", L""};
     static_assert(std::size(labels) == All);
-    return labels[page];
+    return *labels[page] ? i18n::tr(labels[page]) : L"";
 }
 
 void Panel::create(HWND h, int choice) {
     window = h;
-    baseWidth = 800;
+    baseWidth = 860;
     baseHeight = 552;
     sheet = false;
     sheetId = 101;
     BufferedPaintInit();
     textTheme = OpenThemeData(h, L"Window");
-    items = {{All, 80, Nav, 14, 91, 168, 42, L"常规"},
-             {All, 81, Nav, 14, 134, 168, 42, L"布局与尺寸"},
-             {All, 82, Nav, 14, 177, 168, 42, L"外观与材质"},
-             {All, 83, Nav, 14, 220, 168, 42, L"应用与文件"},
-             {All, 86, Nav, 14, 263, 168, 42, L"交互与快捷键"},
-             {All, 85, Nav, 14, 306, 168, 42, L"实验室"},
-             {All, 87, Nav, 14, 349, 168, 42, L"配置与备份"},
-             {All, 84, Nav, 14, 488, 168, 42, L"关于与更新"},
+    SetWindowTextW(h, i18n::tr(L"PrismDock 设置"));
+    items = {{All, 80, Nav, 14, 91, 196, 42, L"常规"},
+             {All, 81, Nav, 14, 134, 196, 42, L"布局与尺寸"},
+             {All, 82, Nav, 14, 177, 196, 42, L"外观与材质"},
+             {All, 83, Nav, 14, 220, 196, 42, L"应用与文件"},
+             {All, 86, Nav, 14, 263, 196, 42, L"交互与快捷键"},
+             {All, 85, Nav, 14, 306, 196, 42, L"实验室"},
+             {All, 87, Nav, 14, 349, 196, 42, L"配置与备份"},
+             {All, 84, Nav, 14, 488, 196, 42, L"关于与更新"},
 
-             {General, 110, Label, 228, 78, 290, 38, L"显示模式"},
-             {General, 10, Selector, 540, 79, 226, 34, L"显示模式"},
-             {General, 111, Label, 228, 126, 290, 36, L"显示器"},
-             {General, 12, Selector, 540, 127, 226, 34, L"显示器"},
-             {General, 11, Toggle, 228, 220, 538, 38, L"触边唤出程序坞"},
-             {General, 162, Label, 228, 268, 300, 38, L"触边停留时间"},
-             {General, 163, Selector, 540, 269, 226, 34, L"触边停留时间"},
-             {General, 130, Label, 228, 316, 290, 38, L"唤出安全区"},
-             {General, 17, Slider, 540, 310, 226, 52, L"唤出安全区宽度"},
-             {General, 30, Toggle, 228, 388, 538, 36, L"交互动画"},
-             {General, 31, Toggle, 228, 434, 538, 38, L"节能模式"},
-             {General, 32, Toggle, 228, 500, 538, 38, L"开机自启动"},
+             {General, 118, Label, 256, 78, 318, 36, L"语言"},
+             {General, 19, Selector, 586, 79, 240, 34, L"语言"},
+             {General, 110, Label, 256, 124, 318, 38, L"显示模式"},
+             {General, 10, Selector, 586, 125, 240, 34, L"显示模式"},
+             {General, 111, Label, 256, 172, 318, 36, L"显示器"},
+             {General, 12, Selector, 586, 173, 240, 34, L"显示器"},
+             {General, 11, Toggle, 256, 264, 570, 38, L"触边唤出程序坞"},
+             {General, 162, Label, 256, 312, 318, 38, L"触边停留时间"},
+             {General, 163, Selector, 586, 313, 240, 34, L"触边停留时间"},
+             {General, 130, Label, 256, 360, 318, 38, L"唤出安全区"},
+             {General, 17, Slider, 586, 354, 240, 52, L"唤出安全区宽度"},
+             {General, 30, Toggle, 256, 432, 570, 36, L"交互动画"},
+             {General, 31, Toggle, 256, 478, 570, 38, L"节能模式"},
+             {General, 32, Toggle, 256, 542, 570, 38, L"开机自启动"},
 
-             {Layout, 112, Label, 228, 81, 190, 34, L"停靠位置"},
-             {Layout, 13, Selector, 540, 81, 226, 34, L"停靠位置"},
-             {Layout, 35, Toggle, 228, 137, 538, 38, L"自动适配图标大小"},
+             {Layout, 112, Label, 256, 81, 318, 34, L"停靠位置"},
+             {Layout, 13, Selector, 586, 81, 240, 34, L"停靠位置"},
+             {Layout, 35, Toggle, 256, 137, 570, 38, L"自动适配图标大小"},
 
-             {Appearance, 180, Action, 228, 107, 127, 38, L"液态玻璃"},
-             {Appearance, 181, Action, 365, 107, 127, 38, L"柔和磨砂"},
-             {Appearance, 182, Action, 502, 107, 127, 38, L"极简半透"},
-             {Appearance, 183, Action, 639, 107, 127, 38, L"高对比实色"},
-             {Appearance, 114, Label, 228, 175, 186, 34, L"程序坞主题"},
-             {Appearance, 14, Selector, 540, 175, 226, 34, L"程序坞主题"},
-             {Appearance, 169, Toggle, 228, 437, 538, 38, L"图标映色"},
-             {Appearance, 113, Label, 228, 504, 180, 34, L"设置窗口主题"},
-             {Appearance, 15, Selector, 540, 504, 226, 34, L"设置窗口主题"},
-             {Appearance, 16, Toggle, 228, 552, 538, 38, L"亚克力背景"},
+             {Appearance, 180, Action, 256, 107, 135, 38, L"液态玻璃"},
+             {Appearance, 181, Action, 401, 107, 135, 38, L"柔和磨砂"},
+             {Appearance, 182, Action, 546, 107, 135, 38, L"极简半透"},
+             {Appearance, 183, Action, 691, 107, 135, 38, L"高对比实色"},
+             {Appearance, 114, Label, 256, 175, 318, 34, L"程序坞主题"},
+             {Appearance, 14, Selector, 586, 175, 240, 34, L"程序坞主题"},
+             {Appearance, 169, Toggle, 256, 437, 570, 38, L"图标映色"},
+             {Appearance, 113, Label, 256, 504, 318, 34, L"设置窗口主题"},
+             {Appearance, 15, Selector, 586, 504, 240, 34, L"设置窗口主题"},
+             {Appearance, 16, Toggle, 256, 552, 570, 38, L"亚克力背景"},
 
-             {Apps, 115, Label, 228, 76, 154, 36, L"固定项"},
-             {Apps, 45, Action, 402, 76, 112, 36, L"固定网页…"},
-             {Apps, 38, Action, 524, 76, 112, 36, L"重置固定项"},
-             {Apps, 37, Action, 646, 76, 120, 36, L"管理固定项…"},
-             {Apps, 57, Toggle, 228, 122, 538, 38, L"放不下的固定项收进「更多」"},
-             {Apps, 166, Toggle, 228, 170, 538, 38, L"锁定固定项位置"},
-             {Apps, 210, Label, 228, 264, 300, 38, L"固定文件夹单击行为"},
-             {Apps, 211, Selector, 541, 265, 225, 34, L"固定文件夹单击行为"},
-             {Apps, 212, Label, 228, 312, 300, 38, L"打开入口位置"},
-             {Apps, 213, Selector, 541, 313, 225, 34, L"打开入口位置"},
-             {Apps, 214, Label, 228, 360, 300, 38, L"排序方式"},
-             {Apps, 215, Selector, 541, 361, 225, 34, L"排序方式"},
-             {Apps, 216, Label, 228, 408, 300, 38, L"最多显示项数"},
-             {Apps, 217, Selector, 541, 409, 225, 34, L"最多显示项数"},
-             {Apps, 116, Label, 228, 578, 290, 38, L"最近使用黑名单"},
-             {Apps, 54, Action, 646, 579, 120, 36, L"管理黑名单…"},
-             {Apps, 18, Toggle, 228, 640, 538, 38, L"精简图标右键菜单"},
-             {Apps, 58, Toggle, 228, 702, 538, 36, L"拖入回收站前显示提示"},
-             {Apps, 36, Toggle, 228, 748, 538, 38, L"隐藏桌面上的回收站"},
+             {Apps, 115, Label, 256, 76, 112, 36, L"固定项"},
+             {Apps, 45, Action, 376, 76, 142, 36, L"固定网页…"},
+             {Apps, 38, Action, 526, 76, 146, 36, L"重置固定项"},
+             {Apps, 37, Action, 680, 76, 146, 36, L"管理固定项…"},
+             {Apps, 57, Toggle, 256, 122, 570, 38, L"放不下的固定项收进「更多」"},
+             {Apps, 166, Toggle, 256, 170, 570, 38, L"锁定固定项位置"},
+             {Apps, 210, Label, 256, 264, 318, 38, L"固定文件夹单击行为"},
+             {Apps, 211, Selector, 586, 265, 240, 34, L"固定文件夹单击行为"},
+             {Apps, 212, Label, 256, 312, 318, 38, L"打开入口位置"},
+             {Apps, 213, Selector, 586, 313, 240, 34, L"打开入口位置"},
+             {Apps, 214, Label, 256, 360, 318, 38, L"排序方式"},
+             {Apps, 215, Selector, 586, 361, 240, 34, L"排序方式"},
+             {Apps, 216, Label, 256, 408, 318, 38, L"最多显示项数"},
+             {Apps, 217, Selector, 586, 409, 240, 34, L"最多显示项数"},
+             {Apps, 116, Label, 256, 578, 390, 38, L"最近使用黑名单"},
+             {Apps, 54, Action, 666, 579, 160, 36, L"管理黑名单…"},
+             {Apps, 18, Toggle, 256, 640, 570, 38, L"精简图标右键菜单"},
+             {Apps, 58, Toggle, 256, 702, 570, 36, L"拖入回收站前显示提示"},
+             {Apps, 36, Toggle, 256, 748, 570, 38, L"隐藏桌面上的回收站"},
 
-             {Interaction, 34, Toggle, 228, 102, 538, 36, L"悬停显示项目名称"},
-             {Interaction, 200, Toggle, 228, 148, 538, 38, L"悬停显示窗口缩略图预览"},
-             {Interaction, 160, Label, 228, 196, 300, 38, L"悬停预览延迟"},
-             {Interaction, 161, Selector, 541, 197, 225, 34, L"悬停预览延迟"},
-             {Interaction, 201, Toggle, 228, 244, 538, 36, L"悬停缩略图时临时透视窗口（Peek）"},
-             {Interaction, 203, Toggle, 228, 290, 538, 36, L"中键点击预览缩略图关闭窗口"},
-             {Interaction, 204, Label, 228, 382, 300, 36, L"单击已运行的单窗口应用"},
-             {Interaction, 205, Selector, 541, 383, 225, 34, L"单击已运行的单窗口应用"},
-             {Interaction, 202, Toggle, 228, 428, 538, 38, L"中键点击图标新开窗口"},
-             {Interaction, 164, Toggle, 228, 476, 538, 38, L"滚轮切换窗口"},
-             {Interaction, 165, Toggle, 228, 524, 538, 38, L"拖着文件悬停唤出应用"},
-             {Interaction, 150, Action, 228, 620, 438, 54, L"点击录入快捷键"},
-             {Interaction, 153, Action, 680, 629, 86, 36, L"清除"},
-             {Interaction, 154, Label, 228, 678, 538, 26, L""},
-             {Interaction, 151, Action, 314, 714, 135, 34, L"Copilot 键"},
-             {Interaction, 152, Action, 460, 714, 183, 34, L"Ctrl + Alt + 空格"},
-             {Interaction, 155, Toggle, 228, 762, 538, 38, L"数字键快速启动"},
+             {Interaction, 34, Toggle, 256, 102, 570, 36, L"悬停显示项目名称"},
+             {Interaction, 200, Toggle, 256, 148, 570, 38, L"悬停显示窗口缩略图预览"},
+             {Interaction, 160, Label, 256, 196, 318, 38, L"悬停预览延迟"},
+             {Interaction, 161, Selector, 586, 197, 240, 34, L"悬停预览延迟"},
+             {Interaction, 201, Toggle, 256, 244, 570, 36, L"悬停缩略图时临时透视窗口（Peek）"},
+             {Interaction, 203, Toggle, 256, 290, 570, 36, L"中键点击预览缩略图关闭窗口"},
+             {Interaction, 204, Label, 256, 382, 318, 36, L"单击已运行的单窗口应用"},
+             {Interaction, 205, Selector, 586, 383, 240, 34, L"单击已运行的单窗口应用"},
+             {Interaction, 202, Toggle, 256, 428, 570, 38, L"中键点击图标新开窗口"},
+             {Interaction, 164, Toggle, 256, 476, 570, 38, L"滚轮切换窗口"},
+             {Interaction, 165, Toggle, 256, 524, 570, 38, L"拖着文件悬停唤出应用"},
+             {Interaction, 150, Action, 256, 620, 466, 54, L"点击录入快捷键"},
+             {Interaction, 153, Action, 734, 629, 92, 36, L"清除"},
+             {Interaction, 154, Label, 256, 678, 570, 26, L""},
+             {Interaction, 151, Action, 356, 714, 148, 34, L"Copilot 键"},
+             {Interaction, 152, Action, 514, 714, 196, 34, L"Ctrl + Alt + 空格"},
+             {Interaction, 155, Toggle, 256, 762, 570, 38, L"数字键快速启动"},
 
-             {Lab, 59, Toggle, 228, 78, 538, 36, L"窗口收放动画（Genie Beta）"},
-             {Lab, 167, Toggle, 228, 218, 538, 38, L"未读消息角标（Beta）"},
-             {Lab, 168, Toggle, 228, 285, 538, 38, L"任务进度（Beta）"},
-             {Lab, 218, Toggle, 228, 434, 538, 38, L"扇形多列网格（Beta）"},
+             {Lab, 59, Toggle, 256, 78, 570, 36, L"窗口收放动画（Genie Beta）"},
+             {Lab, 167, Toggle, 256, 218, 570, 38, L"未读消息角标（Beta）"},
+             {Lab, 168, Toggle, 256, 285, 570, 38, L"任务进度（Beta）"},
+             {Lab, 218, Toggle, 256, 434, 570, 38, L"扇形多列网格（Beta）"},
 
-             {Backup, 190, Label, 228, 81, 370, 42, L"备份当前配置"},
-             {Backup, 191, Action, 618, 82, 148, 38, L"导出配置…"},
-             {Backup, 192, Label, 228, 149, 370, 42, L"从备份恢复"},
-             {Backup, 193, Action, 618, 150, 148, 38, L"导入配置…"},
-             {Backup, 194, Label, 228, 217, 370, 42, L"配置文件位置"},
-             {Backup, 195, Action, 618, 218, 148, 38, L"打开配置目录"},
-             {Backup, 196, Label, 228, 272, 538, 28, L""},
+             {Backup, 190, Label, 256, 81, 390, 42, L"备份当前配置"},
+             {Backup, 191, Action, 658, 82, 168, 38, L"导出配置…"},
+             {Backup, 192, Label, 256, 149, 390, 42, L"从备份恢复"},
+             {Backup, 193, Action, 658, 150, 168, 38, L"导入配置…"},
+             {Backup, 194, Label, 256, 217, 390, 42, L"配置文件位置"},
+             {Backup, 195, Action, 658, 218, 168, 38, L"打开配置目录"},
+             {Backup, 196, Label, 256, 272, 570, 28, L""},
 
-             {About, 117, Label, 228, 150, 390, 36, L"当前版本"},
-             {About, 94, Action, 630, 150, 136, 36, L"检查更新"},
-             {About, 95, Action, 228, 426, 150, 36, L"查看发布说明"},
-             {About, 96, Action, 390, 426, 128, 36, L"反馈问题"},
-             {About, 97, Action, 530, 426, 120, 36, L"项目主页"},
+             {About, 117, Label, 256, 150, 400, 36, L"当前版本"},
+             {About, 94, Action, 666, 150, 160, 36, L"检查更新"},
+             {About, 95, Action, 256, 426, 174, 36, L"查看发布说明"},
+             {About, 96, Action, 442, 426, 156, 36, L"反馈问题"},
+             {About, 97, Action, 610, 426, 148, 36, L"项目主页"},
 
-             {All, 39, Action, 228, 492, 184, 38, L"重置常规设置"},
-             {All, IDCANCEL, Action, 562, 492, 96, 38, L"取消"},
-             {All, IDOK, Action, 670, 492, 96, 38, L"保存"}};
+             {All, 39, Action, 256, 492, 224, 38, L"重置常规设置"},
+             {All, IDCANCEL, Action, 618, 492, 98, 38, L"取消"},
+             {All, IDOK, Action, 726, 492, 100, 38, L"保存"}};
     static const wchar_t* names[] = {L"图标大小",     L"图标间距",        L"圆角半径", L"屏幕边距",
                                      L"不透明度",     L"折射厚度",        L"磨砂半径", L"着色强度",
                                      L"最近使用上限", L"文件与文件夹上限"};
@@ -124,9 +127,9 @@ void Panel::create(HWND h, int choice) {
         static constexpr int rows[] = {200, 254, 218, 308, 262, 306, 350, 394, 474, 524};
         int y = rows[i];
         int pageId = i == 2 ? Appearance : i < 4 ? Layout : i < 8 ? Appearance : Apps;
-        items.push_back({pageId, 120 + i, Label, 228, y, 122, 38, names[i]});
-        items.push_back({pageId, 20 + i, Slider, 355, y, 340, 36, names[i]});
-        items.push_back({pageId, 60 + i, Number, 700, y + 8, 66, 21, L""});
+        items.push_back({pageId, 120 + i, Label, 256, y, 160, 38, names[i]});
+        items.push_back({pageId, 20 + i, Slider, 422, y, 322, 36, names[i]});
+        items.push_back({pageId, 60 + i, Number, 752, y + 8, 74, 21, L""});
     }
     std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
         auto order = [](const Item& i) { return i.kind == Nav ? -1 : i.page; };
@@ -167,7 +170,7 @@ void Panel::create(HWND h, int choice) {
             flags |= it.id == IDOK ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON;
             break;
         }
-        it.handle = CreateWindowExW(0, cls, it.text, flags, 0, 0, 1, 1, h, HMENU(INT_PTR(it.id)),
+        it.handle = CreateWindowExW(0, cls, *it.text ? i18n::tr(it.text) : L"", flags, 0, 0, 1, 1, h, HMENU(INT_PTR(it.id)),
                                     GetModuleHandleW(nullptr), nullptr);
         SetWindowSubclass(it.handle, controlProc, it.id, DWORD_PTR(this));
     }
@@ -175,11 +178,11 @@ void Panel::create(HWND h, int choice) {
     layout();
     applyStyle(choice);
     switchPage(General);
-    SetDlgItemTextW(h, 117, (wstring(L"当前版本  ") + version).c_str());
+    SetDlgItemTextW(h, 117, i18n::fmt(L"当前版本  {0}", {version}).c_str());
     updateProgress = {};
     updateProgress.phase = UpdateProgress::Idle;
-    updateProgress.headline = L"手动检查更新";
-    updateProgress.detail = L"仅点击检查时连接 GitHub 正式版，确认后将按以下 5 个步骤完成安装。";
+    updateProgress.headline = i18n::tr(L"手动检查更新");
+    updateProgress.detail = i18n::tr(L"仅点击检查时连接 GitHub 正式版，确认后将按以下 5 个步骤完成安装。");
 }
 void Panel::createSheet(HWND h, int choice, int dialogId, bool editing, bool deferredSave) {
     window = h;
@@ -190,69 +193,69 @@ void Panel::createSheet(HWND h, int choice, int dialogId, bool editing, bool def
     if (dialogId == 105) {
         baseWidth = 480;
         baseHeight = 428;
-        sheetTitle = editing ? L"编辑网页" : L"固定网页";
-        sheetSubtitle = deferredSave ? L"添加后将在主设置点击「保存」时写入配置"
-                                     : L"在程序坞中固定常用网站，点击后用默认浏览器打开";
+        sheetTitle = i18n::tr(editing ? L"编辑网页" : L"固定网页");
+        sheetSubtitle = i18n::tr(deferredSave ? L"添加后将在主设置点击「保存」时写入配置"
+                                              : L"在程序坞中固定常用网站，点击后用默认浏览器打开");
         SetWindowTextW(h, sheetTitle.c_str());
         items = {{All, 140, Label, 24, 148, 432, 20, L"网址"},
                  {All, 44, Field, 24, 172, 432, 34, L""},
                  {All, 141, Label, 24, 228, 432, 20, L"名称"},
                  {All, 40, Field, 24, 252, 432, 34, L""},
                  {All, 142, Label, 24, 296, 432, 20, L"图标（可选）"},
-                 {All, 41, Field, 24, 320, 342, 34, L""},
-                 {All, 42, Action, 374, 320, 82, 34, L"浏览…"},
-                 {All, 43, Action, 24, 376, 96, 36, L"恢复默认"},
-                 {All, IDCANCEL, Action, 264, 376, 90, 36, L"取消"},
+                 {All, 41, Field, 24, 320, 330, 34, L""},
+                 {All, 42, Action, 362, 320, 94, 34, L"浏览…"},
+                 {All, 43, Action, 24, 376, 134, 36, L"恢复默认"},
+                 {All, IDCANCEL, Action, 262, 376, 92, 36, L"取消"},
                  {All, IDOK, Action, 364, 376, 92, 36, deferredSave ? L"添加" : L"保存"}};
     } else if (dialogId == 103) {
-        baseWidth = 640;
+        baseWidth = 660;
         baseHeight = 560;
-        sheetTitle = L"管理固定项";
-        sheetSubtitle = L"勾选要固定的应用与网页。点击已勾选项右侧的「编辑」可修改项目。";
-        emptyText = L"没有匹配的固定项或应用";
+        sheetTitle = i18n::tr(L"管理固定项");
+        sheetSubtitle = i18n::tr(L"勾选要固定的应用与网页。点击已勾选项右侧的「编辑」可修改项目。");
+        emptyText = i18n::tr(L"没有匹配的固定项或应用");
         SetWindowTextW(h, sheetTitle.c_str());
-        items = {{All, 51, Field, 24, 78, 344, 34, L""},
-                 {All, 52, Toggle, 380, 78, 122, 34, L"显示全部"},
-                 {All, 58, Action, 512, 78, 104, 34, L"固定网页…"},
-                 {All, 50, List, 24, 124, 592, 360, L""},
-                 {All, 53, Label, 24, 508, 300, 36, L""},
-                 {All, IDCANCEL, Action, 424, 508, 90, 36, L"取消"},
-                 {All, IDOK, Action, 524, 508, 92, 36, L"确定"}};
+        items = {{All, 51, Field, 24, 78, 312, 34, L""},
+                 {All, 52, Toggle, 348, 78, 136, 34, L"显示全部"},
+                 {All, 58, Action, 494, 78, 142, 34, L"固定网页…"},
+                 {All, 50, List, 24, 124, 612, 360, L""},
+                 {All, 53, Label, 24, 508, 340, 36, L""},
+                 {All, IDCANCEL, Action, 444, 508, 92, 36, L"取消"},
+                 {All, IDOK, Action, 544, 508, 92, 36, L"确定"}};
     } else if (dialogId == 104) {
         baseWidth = 580;
         baseHeight = 460;
-        sheetTitle = L"最近使用黑名单";
-        sheetSubtitle = L"以下程序不会出现在程序坞的「最近使用」区域，不影响已固定项";
-        emptyText = L"暂无黑名单项目，点击下方「添加程序…」排除不需要记录的应用";
+        sheetTitle = i18n::tr(L"最近使用黑名单");
+        sheetSubtitle = i18n::tr(L"以下程序不会出现在程序坞的「最近使用」区域，不影响已固定项");
+        emptyText = i18n::tr(L"暂无黑名单项目，点击下方「添加程序…」排除不需要记录的应用");
         SetWindowTextW(h, sheetTitle.c_str());
         items = {{All, 55, List, 24, 78, 532, 306, L""},
-                 {All, 56, Action, 24, 408, 104, 36, L"添加程序…"},
-                 {All, 57, Action, 138, 408, 76, 36, L"移除"},
-                 {All, IDCANCEL, Action, 364, 408, 90, 36, L"取消"},
+                 {All, 56, Action, 24, 408, 134, 36, L"添加程序…"},
+                 {All, 57, Action, 168, 408, 94, 36, L"移除"},
+                 {All, IDCANCEL, Action, 362, 408, 92, 36, L"取消"},
                  {All, IDOK, Action, 464, 408, 92, 36, L"确定"}};
     } else {
-        baseWidth = 480;
+        baseWidth = 500;
         baseHeight = 404;
-        sheetTitle = L"编辑项目";
-        sheetSubtitle = L"自定义该固定项在程序坞中显示的名称与图标";
+        sheetTitle = i18n::tr(L"编辑项目");
+        sheetSubtitle = i18n::tr(L"自定义该固定项在程序坞中显示的名称与图标");
         SetWindowTextW(h, sheetTitle.c_str());
-        items = {{All, 141, Label, 24, 148, 432, 20, L"名称"},
-                 {All, 40, Field, 24, 172, 432, 34, L""},
-                 {All, 142, Label, 24, 220, 432, 20, L"图标（可选）"},
-                 {All, 41, Field, 24, 244, 342, 34, L""},
-                 {All, 42, Action, 374, 244, 82, 34, L"浏览…"},
-                 {All, 171, Action, 24, 294, 148, 34, L"展开高级设置"},
-                 {All, 172, Label, 24, 340, 432, 20, L"目标路径"},
-                 {All, 175, Field, 24, 364, 342, 34, L""},
-                 {All, 178, Action, 374, 364, 82, 34, L"浏览…"},
-                 {All, 173, Label, 24, 420, 432, 20, L"启动参数（可选）"},
-                 {All, 176, Field, 24, 444, 432, 34, L""},
-                 {All, 174, Label, 24, 500, 432, 20, L"工作目录（可选）"},
-                 {All, 177, Field, 24, 524, 342, 34, L""},
-                 {All, 179, Action, 374, 524, 82, 34, L"浏览…"},
-                 {All, 43, Action, 24, 352, 148, 36, L"清除名称与图标"},
-                 {All, IDCANCEL, Action, 264, 352, 90, 36, L"取消"},
-                 {All, IDOK, Action, 364, 352, 92, 36, L"保存"}};
+        items = {{All, 141, Label, 24, 148, 452, 20, L"名称"},
+                 {All, 40, Field, 24, 172, 452, 34, L""},
+                 {All, 142, Label, 24, 220, 452, 20, L"图标（可选）"},
+                 {All, 41, Field, 24, 244, 350, 34, L""},
+                 {All, 42, Action, 382, 244, 94, 34, L"浏览…"},
+                 {All, 171, Action, 24, 294, 184, 34, L"展开高级设置"},
+                 {All, 172, Label, 24, 340, 452, 20, L"目标路径"},
+                 {All, 175, Field, 24, 364, 350, 34, L""},
+                 {All, 178, Action, 382, 364, 94, 34, L"浏览…"},
+                 {All, 173, Label, 24, 420, 452, 20, L"启动参数（可选）"},
+                 {All, 176, Field, 24, 444, 452, 34, L""},
+                 {All, 174, Label, 24, 500, 452, 20, L"工作目录（可选）"},
+                 {All, 177, Field, 24, 524, 350, 34, L""},
+                 {All, 179, Action, 382, 524, 94, 34, L"浏览…"},
+                 {All, 43, Action, 24, 352, 184, 36, L"清除名称与图标"},
+                 {All, IDCANCEL, Action, 282, 352, 92, 36, L"取消"},
+                 {All, IDOK, Action, 384, 352, 92, 36, L"保存"}};
     }
     for (auto& it : items) {
         DWORD flags = WS_CHILD | WS_VISIBLE | WS_TABSTOP;
@@ -275,7 +278,7 @@ void Panel::createSheet(HWND h, int choice, int dialogId, bool editing, bool def
         }
         if (!showsSheetItem(it.id))
             flags &= ~WS_VISIBLE;
-        it.handle = CreateWindowExW(0, cls, it.text, flags, 0, 0, 1, 1, h, HMENU(INT_PTR(it.id)),
+        it.handle = CreateWindowExW(0, cls, *it.text ? i18n::tr(it.text) : L"", flags, 0, 0, 1, 1, h, HMENU(INT_PTR(it.id)),
                                     GetModuleHandleW(nullptr), nullptr);
         SetWindowSubclass(it.handle, controlProc, it.id, DWORD_PTR(this));
     }
@@ -290,20 +293,26 @@ void Panel::createConfirm(HWND h, int choice, const wstring& title, const wstrin
     sheet = true;
     sheetId = 106;
     warningSheet = warning;
-    baseWidth = 440;
-    baseHeight = 216;
+    baseWidth = 480;
+    baseHeight = 224;
     sheetTitle = title;
     sheetBody = message;
     BufferedPaintInit();
     textTheme = OpenThemeData(h, L"Window");
     SetWindowTextW(h, title.c_str());
-    int okW = okLabel.size() > 3 ? 108 : 92;
+    auto btnWidth = [](const wstring& label) {
+        int units = 0;
+        for (wchar_t ch : label)
+            units += ch > 0x7f ? 14 : 8;
+        return std::clamp(units + 36, 92, 170);
+    };
+    int okW = btnWidth(okLabel);
     int okX = baseWidth - 24 - okW;
     if (!cancelLabel.empty()) {
-        int cancelW = cancelLabel.size() > 3 ? 104 : 90;
-        items.push_back({All, IDCANCEL, Action, okX - 10 - cancelW, 164, cancelW, 36, cancelLabel.c_str()});
+        int cancelW = btnWidth(cancelLabel);
+        items.push_back({All, IDCANCEL, Action, okX - 10 - cancelW, 172, cancelW, 36, cancelLabel.c_str()});
     }
-    items.push_back({All, IDOK, Action, okX, 164, okW, 36, okLabel.c_str()});
+    items.push_back({All, IDOK, Action, okX, 172, okW, 36, okLabel.c_str()});
     int defId = (!cancelLabel.empty() && defaultCancel) ? IDCANCEL : IDOK;
     for (auto& it : items) {
         DWORD flags = WS_CHILD | WS_VISIBLE | WS_TABSTOP |
@@ -399,7 +408,7 @@ void Panel::layout() {
     SetWindowPos(window, nullptr, std::clamp(x, int(r.left), int(r.right) - w),
                  std::clamp(y, int(r.top), int(r.bottom) - h), w, h, SWP_NOZORDER | SWP_NOACTIVATE);
     freeFonts();
-    auto font = [&](int size, int weight, const wchar_t* face = L"Microsoft YaHei UI") {
+    auto font = [&](int size, int weight, const wchar_t* face = i18n::fontFace()) {
         return CreateFontW(-px(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY,
                            DEFAULT_PITCH, face);
     };
@@ -491,7 +500,7 @@ void Panel::scrollTo(double offset, bool immediate) {
     }
     scrollOffset = scrollTargets[page];
     shiftPage(pageShift);
-    auto r = area(198, contentTop, 602, contentBottom - contentTop);
+    auto r = area(railWidth + 2, contentTop, baseWidth - railWidth - 2, contentBottom - contentTop);
     InvalidateRect(window, &r, FALSE);
 }
 bool Panel::scrollWheel(WPARAM w, LPARAM l) {
@@ -578,15 +587,38 @@ void Panel::applyStyle(int next) {
     }
     RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
 }
+void Panel::retranslate() {
+    if (!window || sheet)
+        return;
+    SetWindowTextW(window, i18n::tr(L"PrismDock 设置"));
+    for (auto& it : items) {
+        if (it.kind == Number || it.kind == Field || it.kind == List || it.kind == Selector || !*it.text)
+            continue;
+        if (it.id == 39 || it.id == 115 || it.id == 117 || it.id == 150 || it.id == 154 || it.id == 196)
+            continue;
+        SetWindowTextW(it.handle, i18n::tr(it.text));
+    }
+    SetDlgItemTextW(window, 39, resetLabel(page));
+    SetDlgItemTextW(window, 117, i18n::fmt(L"当前版本  {0}", {version}).c_str());
+    setShortcut(binding);
+    if (updateProgress.phase == UpdateProgress::Idle) {
+        updateProgress.headline = i18n::tr(L"手动检查更新");
+        updateProgress.detail = i18n::tr(L"仅点击检查时连接 GitHub 正式版，确认后将按以下 5 个步骤完成安装。");
+        SetDlgItemTextW(window, 94, i18n::tr(L"检查更新"));
+    }
+    layout();
+    shiftPage(pageShift);
+    RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
 void Panel::setPins(size_t count) {
-    SetDlgItemTextW(window, 115, (L"固定项   " + std::to_wstring(count)).c_str());
+    SetDlgItemTextW(window, 115, i18n::fmt(L"固定项   {0}", {std::to_wstring(count)}).c_str());
 }
 void Panel::setDirty(bool value) {
     if (dirty == value)
         return;
     dirty = value;
     if (window && !sheet) {
-        auto r = area(372, 492, 184, 38);
+        auto r = area(484, 492, 128, 38);
         InvalidateRect(window, &r, FALSE);
     }
 }
@@ -610,7 +642,7 @@ void Panel::showAdvanced(bool expanded) {
     for (auto& item : items)
         if (item.id == 43 || item.id == IDOK || item.id == IDCANCEL)
             item.y += advanced ? height : -height;
-    SetDlgItemTextW(window, 171, advanced ? L"收起高级设置" : L"展开高级设置");
+    SetDlgItemTextW(window, 171, i18n::tr(advanced ? L"收起高级设置" : L"展开高级设置"));
     layout();
     for (const auto& item : items)
         ShowWindow(item.handle, showsSheetItem(item.id) ? SW_SHOWNA : SW_HIDE);
@@ -634,7 +666,7 @@ void Panel::setEmptyText(const wstring& text) {
 }
 void Panel::note(const wstring& text) {
     status = text;
-    auto r = area(10, 431, 180, 54);
+    auto r = area(12, 429, railWidth - 20, 54);
     InvalidateRect(window, &r, FALSE);
 }
 bool Panel::updateAnimating() const {
@@ -643,7 +675,7 @@ bool Panel::updateAnimating() const {
 }
 void Panel::invalidateUpdateCard() {
     if (window && !sheet && page == About) {
-        auto r = area(224, 192, 546, 224);
+        auto r = area(contentLeft - 4, 192, contentWidth + 8, 224);
         InvalidateRect(window, &r, FALSE);
     }
 }
@@ -656,9 +688,9 @@ void Panel::pollUpdate() {
     if (updateProgress.phase == UpdateProgress::Failed) {
         KillTimer(window, updatePollTimer);
         EnableWindow(GetDlgItem(window, 94), TRUE);
-        SetDlgItemTextW(window, 94, L"重试更新");
+        SetDlgItemTextW(window, 94, i18n::tr(L"重试更新"));
         if (page != About)
-            note(L"更新失败，请查看「关于与更新」");
+            note(i18n::tr(L"更新失败，请查看「关于与更新」"));
         DeleteFileW(install->statusFile.c_str());
         install.reset();
         invalidateUpdateCard();
@@ -671,14 +703,14 @@ void Panel::pollUpdate() {
             updateProgress.phase = UpdateProgress::Failed;
             int step = std::clamp(updateProgress.currentStep, 0, UpdateProgress::stepCount - 1);
             updateProgress.steps[step] = UpdateProgress::Error;
-            updateProgress.headline = L"更新未完成";
-            updateProgress.detail = L"更新程序已提前退出，请重试或前往发布页手动下载。";
+            updateProgress.headline = i18n::tr(L"更新未完成");
+            updateProgress.detail = i18n::tr(L"更新程序已提前退出，请重试或前往发布页手动下载。");
             updateProgress.stepDetails[step] = updateProgress.detail;
         }
         EnableWindow(GetDlgItem(window, 94), TRUE);
-        SetDlgItemTextW(window, 94, L"重试更新");
+        SetDlgItemTextW(window, 94, i18n::tr(L"重试更新"));
         if (page != About)
-            note(L"更新失败，请查看「关于与更新」");
+            note(i18n::tr(L"更新失败，请查看「关于与更新」"));
         DeleteFileW(install->statusFile.c_str());
         install.reset();
         invalidateUpdateCard();
@@ -697,15 +729,16 @@ void Panel::change(int id) {
             return;
         if (update && update->latest && *update->latest > parseVersion(version).value()) {
             if (dirty) {
-                confirm(window, style, L"请先保存设置",
-                        L"当前有未保存的设置更改。请先点击右下角「保存」，再安装更新，以免丢失修改。",
-                        L"知道了", L"", true, false);
+                confirm(window, style, i18n::tr(L"请先保存设置"),
+                        i18n::tr(L"当前有未保存的设置更改。请先点击右下角「保存」，再安装更新，以免丢失修改。"),
+                        i18n::tr(L"知道了"), L"", true, false);
                 return;
             }
             auto verTag = L"v" + formatVersion(*update->latest);
-            auto prompt = L"准备下载并安装 PrismDock " + verTag +
-                          L"。\n将依次执行：获取校验清单、下载更新包、校验 SHA-256、解压核验，并安全重启替换程序。";
-            if (confirm(window, style, L"确认安装更新", prompt, L"开始更新", L"取消", false, true)) {
+            auto prompt = i18n::fmt(
+                L"准备下载并安装 PrismDock {0}。\n将依次执行：获取校验清单、下载更新包、校验 SHA-256、解压核验，并安全重启替换程序。",
+                {verTag});
+            if (confirm(window, style, i18n::tr(L"确认安装更新"), prompt, i18n::tr(L"开始更新"), i18n::tr(L"取消"), false, true)) {
                 if (install && !install->statusFile.empty())
                     DeleteFileW(install->statusFile.c_str());
                 install = UpdateInstall::start(GetWindow(window, GW_OWNER), window, *update->latest);
@@ -716,20 +749,21 @@ void Panel::change(int id) {
                     updateProgress.currentStep = 0;
                     updateProgress.steps[0] = UpdateProgress::Active;
                     updateProgress.percent = -1;
-                    updateProgress.headline = L"正在更新至 PrismDock " + verTag + L"（第 1 / 5 步）";
-                    updateProgress.detail = L"正在启动更新程序并准备获取校验清单…";
-                    updateProgress.stepDetails[0] = L"正在启动更新程序…";
+                    updateProgress.headline = i18n::fmt(L"正在更新至 PrismDock{0}（第 {1} / {2} 步）",
+                                                        {L" " + verTag, L"1", std::to_wstring(UpdateProgress::stepCount)});
+                    updateProgress.detail = i18n::tr(L"正在启动更新程序并准备获取校验清单…");
+                    updateProgress.stepDetails[0] = i18n::tr(L"正在启动更新程序…");
                     updateBarValue = 0.f;
-                    SetDlgItemTextW(window, 94, L"正在更新…");
+                    SetDlgItemTextW(window, 94, i18n::tr(L"正在更新…"));
                     EnableWindow(GetDlgItem(window, 94), FALSE);
                     SetTimer(window, updatePollTimer, 120, nullptr);
                     startMotion();
                     invalidateUpdateCard();
                 } else {
                     updateProgress.phase = UpdateProgress::Failed;
-                    updateProgress.headline = L"无法启动更新程序";
-                    updateProgress.detail = L"无法启动更新程序，请重试或打开发布说明手动下载。";
-                    SetDlgItemTextW(window, 94, L"重试更新");
+                    updateProgress.headline = i18n::tr(L"无法启动更新程序");
+                    updateProgress.detail = i18n::tr(L"无法启动更新程序，请重试或打开发布说明手动下载。");
+                    SetDlgItemTextW(window, 94, i18n::tr(L"重试更新"));
                     invalidateUpdateCard();
                 }
             }
@@ -737,10 +771,10 @@ void Panel::change(int id) {
         }
         updateProgress = {};
         updateProgress.phase = UpdateProgress::Checking;
-        updateProgress.headline = L"正在检查更新…";
-        updateProgress.detail = L"正在连接 GitHub 获取最新正式版信息…";
+        updateProgress.headline = i18n::tr(L"正在检查更新…");
+        updateProgress.detail = i18n::tr(L"正在连接 GitHub 获取最新正式版信息…");
         updateBarValue = 0.f;
-        SetDlgItemTextW(window, 94, L"正在检查…");
+        SetDlgItemTextW(window, 94, i18n::tr(L"正在检查…"));
         EnableWindow(GetDlgItem(window, 94), FALSE);
         update = UpdateCheck::start(window);
         startMotion();
@@ -750,36 +784,36 @@ void Panel::change(int id) {
                              : id == 96 ? L"https://github.com/Qrzzzz/PrismDock/issues"
                                         : L"https://github.com/Qrzzzz/PrismDock";
         if (INT_PTR(ShellExecuteW(window, L"open", url, nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
-            updateProgress.detail = L"无法打开浏览器，请检查默认浏览器设置。";
+            updateProgress.detail = i18n::tr(L"无法打开浏览器，请检查默认浏览器设置。");
             invalidateUpdateCard();
         }
     }
 }
 void Panel::checkResult() {
     EnableWindow(GetDlgItem(window, 94), TRUE);
-    SetDlgItemTextW(window, 94, L"再次检查");
+    SetDlgItemTextW(window, 94, i18n::tr(L"再次检查"));
     updateProgress = {};
     if (!update->latest) {
         updateProgress.phase = UpdateProgress::CheckFailed;
-        updateProgress.headline = L"检查更新失败";
-        updateProgress.detail = L"无法连接 GitHub，请检查网络后重试，或点击下方查看发布说明。";
+        updateProgress.headline = i18n::tr(L"检查更新失败");
+        updateProgress.detail = i18n::tr(L"无法连接 GitHub，请检查网络后重试，或点击下方查看发布说明。");
     } else {
         auto local = parseVersion(version).value();
         auto tag = L"v" + formatVersion(*update->latest);
         updateProgress.target = *update->latest;
         if (*update->latest > local) {
             updateProgress.phase = UpdateProgress::Available;
-            updateProgress.headline = L"发现新版本 PrismDock " + tag;
-            updateProgress.detail = L"点击上方「安装更新…」后，将按以下步骤下载、校验并重启。";
-            SetDlgItemTextW(window, 94, L"安装更新…");
+            updateProgress.headline = i18n::fmt(L"发现新版本 PrismDock {0}", {tag});
+            updateProgress.detail = i18n::tr(L"点击上方「安装更新…」后，将按以下步骤下载、校验并重启。");
+            SetDlgItemTextW(window, 94, i18n::tr(L"安装更新…"));
         } else if (*update->latest == local) {
             updateProgress.phase = UpdateProgress::UpToDate;
-            updateProgress.headline = L"已是最新正式版 " + tag;
-            updateProgress.detail = L"当前版本与 GitHub 最新正式版一致，无需更新。";
+            updateProgress.headline = i18n::fmt(L"已是最新正式版 {0}", {tag});
+            updateProgress.detail = i18n::tr(L"当前版本与 GitHub 最新正式版一致，无需更新。");
         } else {
             updateProgress.phase = UpdateProgress::Ahead;
-            updateProgress.headline = L"当前构建领先于正式版 " + tag;
-            updateProgress.detail = L"你正在使用较新的开发或预览构建版本。";
+            updateProgress.headline = i18n::fmt(L"当前构建领先于正式版 {0}", {tag});
+            updateProgress.detail = i18n::tr(L"你正在使用较新的开发或预览构建版本。");
         }
     }
     invalidateUpdateCard();
@@ -795,9 +829,9 @@ void Panel::setShortcut(int value) {
     EnableWindow(GetDlgItem(window, 155), binding != 0);
     for (int id : {150, 151, 152})
         InvalidateRect(GetDlgItem(window, id), nullptr, FALSE);
-    bindingHint(binding == hotkey::copilot ? L"启用后接管 Win + Shift + F23，清除后恢复系统操作。"
-                : binding                  ? L"点击上方按键重新录入，保存后生效。"
-                                           : L"当前未启用。按下自定义组合键，或选择下方预设。");
+    bindingHint(i18n::tr(binding == hotkey::copilot ? L"启用后接管 Win + Shift + F23，清除后恢复系统操作。"
+                         : binding                  ? L"点击上方按键重新录入，保存后生效。"
+                                                    : L"当前未启用。按下自定义组合键，或选择下方预设。"));
 }
 void Panel::acceptBinding(int value) {
     UINT key = value & 255, mods = value >> 8;
@@ -811,14 +845,14 @@ void Panel::acceptBinding(int value) {
     }
     if ((!(mods & (MOD_CONTROL | MOD_ALT | MOD_WIN)) && (key < VK_F1 || key > VK_F24)) || key == VK_PACKET ||
         key == VK_PROCESSKEY || ((key < VK_F1 || key > VK_F24) && !MapVirtualKeyW(key, MAPVK_VK_TO_VSC_EX))) {
-        bindingHint(L"请配合 Ctrl、Alt 或 Win 使用，也可以单独按功能键。");
+        bindingHint(i18n::tr(L"请配合 Ctrl、Alt 或 Win 使用，也可以单独按功能键。"));
         return;
     }
     if (value != hotkey::copilot) {
         if (key == VK_F12 || key == VK_SNAPSHOT || (key == 'S' && mods == (MOD_WIN | MOD_SHIFT)) ||
             (key == VK_TAB && (mods & MOD_ALT)) || (key == 'L' && (mods & MOD_WIN)) ||
             !RegisterHotKey(window, 150, mods, key)) {
-            bindingHint(L"组合键已占用或由系统保留，请换一组。");
+            bindingHint(i18n::tr(L"组合键已占用或由系统保留，请换一组。"));
             return;
         }
         UnregisterHotKey(window, 150);
@@ -958,8 +992,8 @@ bool Panel::handle(UINT message, WPARAM w, LPARAM l) {
                 else {
                     recording = true;
                     SetFocus(GetDlgItem(window, 150));
-                    SetDlgItemTextW(window, 150, L"请按下组合键…");
-                    bindingHint(L"按 Esc 取消录入，按退格键或 Delete 清除。");
+                    SetDlgItemTextW(window, 150, i18n::tr(L"请按下组合键…"));
+                    bindingHint(i18n::tr(L"按 Esc 取消录入，按退格键或 Delete 清除。"));
                 }
             } else if (LOWORD(w) == 153)
                 setShortcut(0);

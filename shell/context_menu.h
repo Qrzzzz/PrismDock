@@ -26,7 +26,7 @@ class ShellMenu {
         menu.Reset();
         for (int i = GetMenuItemCount(popup) - 1; i >= 0; --i)
             DeleteMenu(popup, i, MF_BYPOSITION);
-        AppendMenuW(popup, MF_GRAYED, 0, L"此项目暂无系统命令");
+        AppendMenuW(popup, MF_GRAYED, 0, i18n::tr(L"此项目暂无系统命令"));
     }
     static LRESULT CALLBACK forward(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
         auto& self = *reinterpret_cast<ShellMenu*>(data);
@@ -51,8 +51,8 @@ class ShellMenu {
         if (!path.starts_with(L"shell:") && !fs::path(path).is_absolute())
             return;
         popup = CreatePopupMenu();
-        AppendMenuW(popup, MF_GRAYED, 0, L"正在读取…");
-        AppendMenuW(parent, MF_POPUP, UINT_PTR(popup), L"系统右键菜单");
+        AppendMenuW(popup, MF_GRAYED, 0, i18n::tr(L"正在读取…"));
+        AppendMenuW(parent, MF_POPUP, UINT_PTR(popup), i18n::tr(L"系统右键菜单"));
     }
     int track(HWND owner, HMENU root, POINT point) {
         if (popup)
@@ -74,7 +74,7 @@ class ShellMenu {
         info.nShow = SW_SHOWNORMAL;
         HRESULT result = menu->InvokeCommand(reinterpret_cast<CMINVOKECOMMANDINFO*>(&info));
         if (FAILED(result) && result != HRESULT_FROM_WIN32(ERROR_CANCELLED))
-            MessageBoxW(owner, L"无法执行所选的系统命令。", L"PrismDock", MB_ICONWARNING);
+            MessageBoxW(owner, i18n::tr(L"无法执行所选的系统命令。"), L"PrismDock", MB_ICONWARNING);
         return 0;
     }
 };
