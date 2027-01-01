@@ -122,8 +122,9 @@ void Panel::drawListRow(DRAWITEMSTRUCT& d, HICON icon, const wstring& title, con
 }
 void Panel::draw(Paint& p) {
     auto dc = p.dc;
-    static const wchar_t* headings[] = {L"常规",       L"布局与尺寸", L"外观与材质", L"应用与文件",
-                                        L"关于与更新", L"实验室",     L"交互与操作", L"快捷键", L"配置与备份"};
+    static const wchar_t* headings[] = {L"常规",       L"布局与尺寸",   L"外观与材质", L"应用与文件",
+                                        L"关于与更新", L"实验室",       L"交互与快捷键", L"配置与备份"};
+    static_assert(std::size(headings) == All);
     auto& c = colors;
     if (sheet) {
         p.fill(p.clip, c.paper);
@@ -212,8 +213,10 @@ void Panel::drawPage(Paint& p) {
     };
     auto divider = [&](int y) { p.fill(content(228, y, 538, 1), mix(c.paper, c.border, .7f)); };
     if (page == General) {
-        divider(178);
-        divider(290);
+        divider(176);
+        p.text(content(228, 188, 538, 24), L"触边唤出", strong, c.text);
+        divider(374);
+        divider(486);
     } else if (page == Layout) {
         divider(186);
     } else if (page == Appearance) {
@@ -225,31 +228,26 @@ void Panel::drawPage(Paint& p) {
         divider(134);
         divider(202);
     } else if (page == Apps) {
-        divider(211);
-        divider(378);
-        divider(434);
+        divider(220);
+        p.text(content(228, 232, 538, 24), L"固定文件夹", strong, c.text);
+        divider(460);
+        divider(628);
+        divider(690);
     } else if (page == Interaction) {
         p.text(content(228, 70, 538, 24), L"悬停与预览", strong, c.text);
-        divider(282);
-        p.text(content(228, 292, 538, 24), L"鼠标操作", strong, c.text);
-        divider(552);
-        p.text(content(228, 563, 190, 30), L"固定文件夹", strong, c.text);
-        p.text(content(420, 563, 346, 30), L"中键点击固定文件夹可直接打开目录", small, c.muted, DT_RIGHT);
-        divider(796);
-        p.text(content(228, 807, 190, 30), L"触边唤出", strong, c.text);
-        p.text(content(438, 807, 328, 30), L"在「常规」中选择智能隐藏后可用", small, c.muted, DT_RIGHT);
-    } else if (page == Keys) {
-        p.text(content(228, 64, 450, 28), L"全局唤出程序坞", strong, c.text);
-        p.text(content(228, 197, 85, 34), L"常用预设", body, c.muted);
-        divider(248);
-        divider(322);
-        p.text(content(228, 338, 430, 24), L"唤出后", strong, c.text);
-        const wchar_t* labels[] = {L"再次按下  /  长按", L"方向键", L"Enter  /  Esc"};
+        divider(338);
+        p.text(content(228, 350, 538, 24), L"鼠标操作", strong, c.text);
+        divider(574);
+        p.text(content(228, 586, 538, 24), L"全局快捷键", strong, c.text);
+        p.text(content(228, 714, 85, 34), L"常用预设", body, c.muted);
+        divider(812);
+        p.text(content(228, 824, 430, 24), L"键盘操作速查", strong, c.text);
+        const wchar_t* labels[] = {L"再次按下  /  长按", L"程序坞方向键", L"展开文件夹后", L"Enter  /  Esc"};
         const wchar_t* actions[] = {L"选择下一项  /  加速连选，松开后停留", L"前后选择，支持循环切换",
-                                    L"打开选中项  /  收起程序坞"};
-        for (int i = 0; i < 3; i++) {
-            p.text(content(228, 370 + i * 32, 182, 26), labels[i], body, c.muted);
-            p.text(content(412, 370 + i * 32, 354, 26), actions[i], body, c.text);
+                                    L"方向键 / Home / End 选择项目", L"打开选中项  /  收起程序坞或文件夹预览"};
+        for (int i = 0; i < 4; i++) {
+            p.text(content(228, 856 + i * 30, 182, 26), labels[i], body, c.muted);
+            p.text(content(412, 856 + i * 30, 354, 26), actions[i], body, c.text);
         }
     } else if (page == Lab) {
         p.text(content(228, 118, 538, 26), L"此功能处于实验阶段，运行很不稳定，不建议开启。", body,
@@ -506,7 +504,8 @@ void Panel::drawItem(Paint& p, Item& it) {
         break;
     case Nav: {
         static constexpr const wchar_t* glyphs[] = {L"\uE154", L"\uE12C", L"\uE1DD", L"\uE0CF",
-                                                    L"\uE0F9", L"\uE0D5", L"\uE28E", L"\uE284", L"\uE0CF"};
+                                                    L"\uE0F9", L"\uE0D5", L"\uE28E", L"\uE0CF"};
+        static_assert(std::size(glyphs) == All);
         float mark = it.mark;
         float wash = (down ? .13f : .075f) * hover;
         auto face = mix(mix(c.rail, c.text, wash), c.accent, mark * (c.dark ? .21f : .11f));
@@ -536,7 +535,7 @@ void Panel::drawItem(Paint& p, Item& it) {
                    : id == 169 ? L"图标放大时，附近的玻璃边缘会映出淡淡的图标色"
                    : id == 168 ? L"识别下载、复制等任务标题中的百分比，在图标下沿显示进度"
                    : id == 200 ? L"点击多窗口应用时可手动打开缩略图"
-                   : id == 202 ? L"直接启动应用或打开固定文件夹，能否新开窗口取决于应用本身"
+                   : id == 202 ? L"直接启动应用，能否新开窗口取决于应用本身"
                    : id == 218 ? L"以多列弧形网格展开固定文件夹，保留圆弧曲率与渐进倾角"
                    : id == 57  ? L"优先减少最近项，仍放不下时在末尾显示更多菜单"
                    : id == 36  ? L"隐藏后会自动固定到程序坞，恢复桌面图标后可取消固定"
