@@ -1,5 +1,6 @@
 #pragma once
 #include "catalog.h"
+#include "core/hotkey.h"
 #include "dock/layout.h"
 #include "panel.h"
 #include <commdlg.h>
