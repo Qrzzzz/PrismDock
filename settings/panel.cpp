@@ -5,9 +5,10 @@
 
 namespace settings {
 const wchar_t* Panel::resetLabel(Page page) {
-    static constexpr const wchar_t* labels[] = {L"重置常规设置", L"重置布局参数", L"重置外观参数",
-                                                L"重置应用与文件设置", L"", L"重置实验室设置",
-                                                L"重置交互设置", L"重置快捷键设置", L""};
+    static constexpr const wchar_t* labels[] = {L"重置常规设置",       L"重置布局参数", L"重置外观参数",
+                                                L"重置应用与文件设置", L"",             L"重置实验室设置",
+                                                L"重置交互与快捷键设置", L""};
+    static_assert(std::size(labels) == All);
     return labels[page];
 }
 
@@ -23,56 +24,27 @@ void Panel::create(HWND h, int choice) {
              {All, 81, Nav, 14, 134, 168, 42, L"布局与尺寸"},
              {All, 82, Nav, 14, 177, 168, 42, L"外观与材质"},
              {All, 83, Nav, 14, 220, 168, 42, L"应用与文件"},
-             {All, 86, Nav, 14, 263, 168, 42, L"交互与操作"},
-             {All, 87, Nav, 14, 306, 168, 42, L"快捷键"},
-             {All, 85, Nav, 14, 349, 168, 42, L"实验室"},
-             {All, 88, Nav, 14, 392, 168, 42, L"配置与备份"},
-             {Keys, 150, Action, 228, 100, 438, 54, L"点击录入快捷键"},
-             {Keys, 153, Action, 680, 109, 86, 36, L"清除"},
-             {Keys, 154, Label, 228, 158, 538, 26, L""},
-             {Keys, 151, Action, 314, 197, 135, 34, L"Copilot 键"},
-             {Keys, 152, Action, 460, 197, 183, 34, L"Ctrl + Alt + 空格"},
-             {Keys, 155, Toggle, 228, 264, 538, 38, L"数字键快速启动"},
-             {Interaction, 34, Toggle, 228, 98, 538, 36, L"悬停显示项目名称"},
-             {Interaction, 200, Toggle, 228, 143, 538, 36, L"悬停显示窗口缩略图预览"},
-             {Interaction, 160, Label, 228, 188, 307, 36, L"悬停预览延迟"},
-             {Interaction, 161, Selector, 541, 189, 225, 34, L"悬停预览延迟"},
-             {Interaction, 201, Toggle, 228, 233, 538, 36, L"悬停缩略图时临时透视窗口（Peek）"},
-             {Interaction, 204, Label, 228, 325, 245, 36, L"单击已运行的单窗口应用"},
-             {Interaction, 205, Selector, 480, 326, 286, 34, L"单击已运行的单窗口应用"},
-             {Interaction, 202, Toggle, 228, 370, 538, 38, L"中键点击图标新开窗口"},
-             {Interaction, 203, Toggle, 228, 414, 538, 38, L"中键点击预览缩略图关闭窗口"},
-             {Interaction, 164, Toggle, 228, 458, 538, 38, L"滚轮切换窗口"},
-             {Interaction, 165, Toggle, 228, 502, 538, 38, L"拖着文件悬停唤出应用"},
-             {Interaction, 210, Label, 228, 598, 290, 36, L"固定文件夹单击行为"},
-             {Interaction, 211, Selector, 541, 599, 225, 34, L"固定文件夹单击行为"},
-             {Interaction, 212, Label, 228, 646, 290, 36, L"打开入口位置"},
-             {Interaction, 213, Selector, 541, 647, 225, 34, L"打开入口位置"},
-             {Interaction, 214, Label, 228, 694, 290, 36, L"排序方式"},
-             {Interaction, 215, Selector, 541, 695, 225, 34, L"排序方式"},
-             {Interaction, 216, Label, 228, 742, 290, 36, L"最多显示项数"},
-             {Interaction, 217, Selector, 541, 743, 225, 34, L"最多显示项数"},
-             {Interaction, 11, Toggle, 228, 846, 538, 36, L"触边唤出程序坞"},
-             {Interaction, 162, Label, 228, 890, 307, 36, L"触边停留时间"},
-             {Interaction, 163, Selector, 541, 891, 225, 34, L"触边停留时间"},
-             {Interaction, 130, Label, 228, 935, 250, 36, L"唤出安全区"},
-             {Interaction, 17, Slider, 540, 927, 226, 52, L"唤出安全区宽度"},
-             {Lab, 167, Toggle, 228, 218, 538, 38, L"未读消息角标（Beta）"},
-             {Lab, 168, Toggle, 228, 285, 538, 38, L"任务进度（Beta）"},
-             {Lab, 218, Toggle, 228, 434, 538, 38, L"扇形多列网格（Beta）"},
-             {Lab, 59, Toggle, 228, 78, 538, 36, L"窗口收放动画（Genie Beta）"},
+             {All, 86, Nav, 14, 263, 168, 42, L"交互与快捷键"},
+             {All, 85, Nav, 14, 306, 168, 42, L"实验室"},
+             {All, 87, Nav, 14, 349, 168, 42, L"配置与备份"},
              {All, 84, Nav, 14, 488, 168, 42, L"关于与更新"},
-             {General, 110, Label, 228, 78, 190, 34, L"显示模式"},
-             {General, 10, Selector, 540, 78, 226, 34, L"显示模式"},
-             {General, 111, Label, 228, 126, 190, 34, L"显示器"},
-             {General, 12, Selector, 540, 126, 226, 34, L"显示器"},
-             {General, 30, Toggle, 228, 192, 538, 36, L"交互动画"},
-             {General, 31, Toggle, 228, 239, 538, 36, L"节能模式"},
-             {General, 32, Toggle, 228, 305, 538, 36, L"开机自启动"},
+
+             {General, 110, Label, 228, 78, 290, 38, L"显示模式"},
+             {General, 10, Selector, 540, 79, 226, 34, L"显示模式"},
+             {General, 111, Label, 228, 126, 290, 36, L"显示器"},
+             {General, 12, Selector, 540, 127, 226, 34, L"显示器"},
+             {General, 11, Toggle, 228, 220, 538, 38, L"触边唤出程序坞"},
+             {General, 162, Label, 228, 268, 300, 38, L"触边停留时间"},
+             {General, 163, Selector, 540, 269, 226, 34, L"触边停留时间"},
+             {General, 130, Label, 228, 316, 290, 38, L"唤出安全区"},
+             {General, 17, Slider, 540, 310, 226, 52, L"唤出安全区宽度"},
+             {General, 30, Toggle, 228, 388, 538, 36, L"交互动画"},
+             {General, 31, Toggle, 228, 434, 538, 38, L"节能模式"},
+             {General, 32, Toggle, 228, 500, 538, 38, L"开机自启动"},
 
              {Layout, 112, Label, 228, 81, 190, 34, L"停靠位置"},
              {Layout, 13, Selector, 540, 81, 226, 34, L"停靠位置"},
-             {Layout, 35, Toggle, 228, 137, 538, 36, L"自动适配图标大小"},
+             {Layout, 35, Toggle, 228, 137, 538, 38, L"自动适配图标大小"},
 
              {Appearance, 180, Action, 228, 107, 127, 38, L"液态玻璃"},
              {Appearance, 181, Action, 365, 107, 127, 38, L"柔和磨砂"},
@@ -83,19 +55,50 @@ void Panel::create(HWND h, int choice) {
              {Appearance, 169, Toggle, 228, 437, 538, 38, L"图标映色"},
              {Appearance, 113, Label, 228, 504, 180, 34, L"设置窗口主题"},
              {Appearance, 15, Selector, 540, 504, 226, 34, L"设置窗口主题"},
-             {Appearance, 16, Toggle, 228, 552, 538, 36, L"亚克力背景"},
+             {Appearance, 16, Toggle, 228, 552, 538, 38, L"亚克力背景"},
 
              {Apps, 115, Label, 228, 76, 154, 36, L"固定项"},
              {Apps, 45, Action, 402, 76, 112, 36, L"固定网页…"},
              {Apps, 38, Action, 524, 76, 112, 36, L"重置固定项"},
              {Apps, 37, Action, 646, 76, 120, 36, L"管理固定项…"},
-             {Apps, 57, Toggle, 228, 122, 538, 36, L"放不下的固定项收进「更多」"},
-             {Apps, 166, Toggle, 228, 166, 538, 36, L"锁定固定项位置"},
-             {Apps, 116, Label, 228, 330, 230, 36, L"最近使用黑名单"},
-             {Apps, 54, Action, 646, 330, 120, 36, L"管理黑名单…"},
-             {Apps, 18, Toggle, 228, 391, 538, 36, L"精简图标右键菜单"},
-             {Apps, 58, Toggle, 228, 444, 538, 36, L"拖入回收站前显示提示"},
-             {Apps, 36, Toggle, 228, 488, 538, 36, L"隐藏桌面上的回收站"},
+             {Apps, 57, Toggle, 228, 122, 538, 38, L"放不下的固定项收进「更多」"},
+             {Apps, 166, Toggle, 228, 170, 538, 38, L"锁定固定项位置"},
+             {Apps, 210, Label, 228, 264, 300, 38, L"固定文件夹单击行为"},
+             {Apps, 211, Selector, 541, 265, 225, 34, L"固定文件夹单击行为"},
+             {Apps, 212, Label, 228, 312, 300, 38, L"打开入口位置"},
+             {Apps, 213, Selector, 541, 313, 225, 34, L"打开入口位置"},
+             {Apps, 214, Label, 228, 360, 300, 38, L"排序方式"},
+             {Apps, 215, Selector, 541, 361, 225, 34, L"排序方式"},
+             {Apps, 216, Label, 228, 408, 300, 38, L"最多显示项数"},
+             {Apps, 217, Selector, 541, 409, 225, 34, L"最多显示项数"},
+             {Apps, 116, Label, 228, 578, 290, 38, L"最近使用黑名单"},
+             {Apps, 54, Action, 646, 579, 120, 36, L"管理黑名单…"},
+             {Apps, 18, Toggle, 228, 640, 538, 38, L"精简图标右键菜单"},
+             {Apps, 58, Toggle, 228, 702, 538, 36, L"拖入回收站前显示提示"},
+             {Apps, 36, Toggle, 228, 748, 538, 38, L"隐藏桌面上的回收站"},
+
+             {Interaction, 34, Toggle, 228, 102, 538, 36, L"悬停显示项目名称"},
+             {Interaction, 200, Toggle, 228, 148, 538, 38, L"悬停显示窗口缩略图预览"},
+             {Interaction, 160, Label, 228, 196, 300, 38, L"悬停预览延迟"},
+             {Interaction, 161, Selector, 541, 197, 225, 34, L"悬停预览延迟"},
+             {Interaction, 201, Toggle, 228, 244, 538, 36, L"悬停缩略图时临时透视窗口（Peek）"},
+             {Interaction, 203, Toggle, 228, 290, 538, 36, L"中键点击预览缩略图关闭窗口"},
+             {Interaction, 204, Label, 228, 382, 300, 36, L"单击已运行的单窗口应用"},
+             {Interaction, 205, Selector, 541, 383, 225, 34, L"单击已运行的单窗口应用"},
+             {Interaction, 202, Toggle, 228, 428, 538, 38, L"中键点击图标新开窗口"},
+             {Interaction, 164, Toggle, 228, 476, 538, 38, L"滚轮切换窗口"},
+             {Interaction, 165, Toggle, 228, 524, 538, 38, L"拖着文件悬停唤出应用"},
+             {Interaction, 150, Action, 228, 620, 438, 54, L"点击录入快捷键"},
+             {Interaction, 153, Action, 680, 629, 86, 36, L"清除"},
+             {Interaction, 154, Label, 228, 678, 538, 26, L""},
+             {Interaction, 151, Action, 314, 714, 135, 34, L"Copilot 键"},
+             {Interaction, 152, Action, 460, 714, 183, 34, L"Ctrl + Alt + 空格"},
+             {Interaction, 155, Toggle, 228, 762, 538, 38, L"数字键快速启动"},
+
+             {Lab, 59, Toggle, 228, 78, 538, 36, L"窗口收放动画（Genie Beta）"},
+             {Lab, 167, Toggle, 228, 218, 538, 38, L"未读消息角标（Beta）"},
+             {Lab, 168, Toggle, 228, 285, 538, 38, L"任务进度（Beta）"},
+             {Lab, 218, Toggle, 228, 434, 538, 38, L"扇形多列网格（Beta）"},
 
              {Backup, 190, Label, 228, 81, 370, 42, L"备份当前配置"},
              {Backup, 191, Action, 618, 82, 148, 38, L"导出配置…"},
@@ -111,17 +114,17 @@ void Panel::create(HWND h, int choice) {
              {About, 96, Action, 390, 426, 128, 36, L"反馈问题"},
              {About, 97, Action, 530, 426, 120, 36, L"项目主页"},
 
-             {All, 39, Action, 228, 492, 170, 38, L"重置常规设置"},
+             {All, 39, Action, 228, 492, 184, 38, L"重置常规设置"},
              {All, IDCANCEL, Action, 562, 492, 96, 38, L"取消"},
              {All, IDOK, Action, 670, 492, 96, 38, L"保存"}};
     static const wchar_t* names[] = {L"图标大小",     L"图标间距",        L"圆角半径", L"屏幕边距",
                                      L"不透明度",     L"折射厚度",        L"磨砂半径", L"着色强度",
                                      L"最近使用上限", L"文件与文件夹上限"};
     for (int i = 0; i < 10; i++) {
-        static constexpr int rows[] = {200, 254, 218, 308, 262, 306, 350, 394, 224, 272};
+        static constexpr int rows[] = {200, 254, 218, 308, 262, 306, 350, 394, 474, 524};
         int y = rows[i];
         int pageId = i == 2 ? Appearance : i < 4 ? Layout : i < 8 ? Appearance : Apps;
-        items.push_back({pageId, 120 + i, Label, 228, y, 122, 36, names[i]});
+        items.push_back({pageId, 120 + i, Label, 228, y, 122, 38, names[i]});
         items.push_back({pageId, 20 + i, Slider, 355, y, 340, 36, names[i]});
         items.push_back({pageId, 60 + i, Number, 700, y + 8, 66, 21, L""});
     }
@@ -529,10 +532,14 @@ void Panel::switchPage(Page next) {
     thumbHover = false;
     thumbMotion = 0;
     page = next;
-    scrollLimit = 0;
+    int contentEnd = 0;
     for (const auto& item : items)
         if (item.page == page)
-            scrollLimit = std::max(scrollLimit, item.y + item.h - contentBottom);
+            contentEnd = std::max(contentEnd, item.y + item.h);
+    // Include static bottom text painted by drawPage() (e.g. keyboard quick-reference rows).
+    if (page == Interaction)
+        contentEnd = std::max(contentEnd, 976);
+    scrollLimit = std::max(0, contentEnd - contentBottom);
     if (scrollLimit)
         scrollLimit += 12;
     scrollOffset = scrollTargets[page] = std::min(scrollTargets[page], double(scrollLimit));

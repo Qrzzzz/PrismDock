@@ -1331,6 +1331,15 @@ void FolderStack::moveFocus(UINT key) {
     bool actionBottom = hasAction && opts.action == FolderAction::Bottom;
     bool actionTop = hasAction && opts.action == FolderAction::Top;
 
+    if (key == VK_HOME || key == VK_END) {
+        if (!n && !hasAction)
+            return;
+        if (key == VK_HOME)
+            setHot(actionBottom ? explore : (n > 0 ? 0 : explore));
+        else
+            setHot(actionTop ? explore : (n > 0 ? n - 1 : explore));
+        return;
+    }
     if (gridActive && n > 0) {
         int next = hot;
         if (!vertical()) {
@@ -1768,7 +1777,7 @@ LRESULT CALLBACK FolderStack::proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
             self->dismiss();
             return 0;
         }
-        if (w == VK_UP || w == VK_DOWN || w == VK_LEFT || w == VK_RIGHT) {
+        if (w == VK_UP || w == VK_DOWN || w == VK_LEFT || w == VK_RIGHT || w == VK_HOME || w == VK_END) {
             self->moveFocus(UINT(w));
             return 0;
         }

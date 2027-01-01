@@ -379,14 +379,15 @@ struct Dialog {
         auto resetPage = [&] {
             auto page = panel.currentPage();
             static constexpr const wchar_t* scopes[] = {
-                L"显示模式、显示器、交互动画、节能模式和开机自启动。",
+                L"显示模式、显示器、触边唤出、交互动画、节能模式和开机自启动。",
                 L"停靠位置、自动适配图标大小、图标大小、图标间距和屏幕边距。",
                 L"设置窗口主题、亚克力背景、程序坞主题、圆角半径、不透明度、折射厚度、磨砂半径、着色强度和图标映色。",
-                L"固定项列表、锁定与溢出、最近使用与文件数量上限、黑名单、右键菜单、回收站提示和桌面图标。",
+                L"固定项列表、锁定与溢出、固定文件夹设置、最近使用与文件数量上限、黑名单、右键菜单、回收站提示和桌面图标。",
                 L"",
                 L"窗口收放动画、未读消息角标、任务进度和扇形多列网格。",
-                L"悬停名称、缩略图与延迟、Peek、单击行为、中键启动与关闭、滚轮切换、拖放唤出、固定文件夹与触边设置。",
-                L"全局唤出快捷键和数字键快速启动。", L""};
+                L"悬停名称、缩略图与延迟、Peek、中键关闭缩略图、单击行为、中键启动、滚轮切换、拖放唤出、全局快捷键和数字键快速启动。",
+                L""};
+            static_assert(std::size(scopes) == Panel::All);
             if (!*Panel::resetLabel(page) ||
                 !confirm(h, panel.appearance(), Panel::resetLabel(page),
                          wstring(L"将恢复默认值：") + scopes[page] + L"\n点击「保存」后保留这些更改。",
@@ -399,6 +400,9 @@ struct Dialog {
             case Panel::General:
                 select(10, int(defaults.mode));
                 select(12, 0);
+                check(11, defaults.edge);
+                select(163, 0);
+                send(17, TBM_SETPOS, TRUE, defaults.edgeWidth);
                 check(30, defaults.motion);
                 check(31, defaults.eco);
                 check(32, false);
@@ -428,6 +432,11 @@ struct Dialog {
                 panel.setPins(draft.size());
                 check(57, defaults.overflow);
                 check(166, defaults.pinLock);
+                select(211, int(defaults.folderClick));
+                select(213, int(defaults.folderAction));
+                select(215, int(defaults.folderSort));
+                select(217, 1);
+                syncFolder();
                 check(18, defaults.compactMenu);
                 check(58, defaults.trashHint);
                 check(36, false);
@@ -444,21 +453,11 @@ struct Dialog {
                 select(205, int(defaults.singleWindowClick));
                 select(161, int(std::find(std::begin(previews), std::end(previews), defaults.previewDelay) -
                                 std::begin(previews)));
-                check(11, defaults.edge);
-                select(163, 0);
-                send(17, TBM_SETPOS, TRUE, defaults.edgeWidth);
                 check(164, defaults.wheel);
                 check(165, defaults.dragSwitch);
-                select(211, int(defaults.folderClick));
-                select(213, int(defaults.folderAction));
-                select(215, int(defaults.folderSort));
-                select(217, 1);
-                syncHover();
-                syncFolder();
-                break;
-            case Panel::Keys:
                 panel.setShortcut(defaults.shortcut);
                 check(155, defaults.digits);
+                syncHover();
                 break;
             case Panel::Lab:
                 check(59, defaults.genie);

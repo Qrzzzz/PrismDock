@@ -10,7 +10,7 @@ using surface::Paint;
 using surface::Palette;
 class Panel {
   public:
-    enum Page { General, Layout, Appearance, Apps, About, Lab, Interaction, Keys, Backup, All };
+    enum Page { General, Layout, Appearance, Apps, About, Lab, Interaction, Backup, All };
 
   private:
     enum Kind { Nav, Action, Toggle, Selector, Slider, Label, Number, Field, List };
