@@ -64,6 +64,7 @@ struct Sprite {
         }
     }
 };
+void applySolidSquareSquircle(BYTE* buf, UINT w, UINT h);
 class Glass {
     friend struct OpticalTest;
     HWND window{};

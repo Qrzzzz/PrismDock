@@ -17,6 +17,10 @@ target_link_libraries(CompileGlass PRIVATE d3dcompiler)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/glass_bytecode.h"
  COMMAND CompileGlass "${CMAKE_CURRENT_SOURCE_DIR}/shaders/glass.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/glass_bytecode.h"
  DEPENDS CompileGlass shaders/glass.hlsl VERBATIM)
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/library_bytecode.h"
+ COMMAND CompileGlass "${CMAKE_CURRENT_SOURCE_DIR}/shaders/library.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/library_bytecode.h"
+  libFullVS libQuadVS libKawaseDownPS libKawaseUpPS libBackdropPS libCompositePS libCardPS libTexPS
+ DEPENDS CompileGlass shaders/library.hlsl VERBATIM)
 add_library(GlassEngine STATIC renderer/glass.cpp "${CMAKE_CURRENT_BINARY_DIR}/glass_bytecode.h")
 target_link_libraries(GlassEngine PUBLIC d3d11 dxgi dcomp dwmapi user32 gdi32 ole32 uuid windowscodecs)
 configure_file(app/version.rc.in version.rc @ONLY)
@@ -28,8 +32,8 @@ add_library(I18n STATIC core/i18n.cpp)
 add_library(Preferences STATIC windowing/surface.cpp settings/panel.cpp settings/paint.cpp settings/update.cpp)
 target_link_libraries(Preferences PUBLIC I18n comctl32 uxtheme dwmapi winhttp crypt32)
 set_source_files_properties(settings/dialogs.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/settings/lucide.ttf")
-add_executable(PrismDock WIN32 app/main.cpp "${CMAKE_CURRENT_BINARY_DIR}/version.rc" dock/dock.cpp windowing/folder_stack.cpp settings/dialogs.rc shell/integration.cpp shell/shortcut.cpp shell/icon_batch.cpp)
-target_link_libraries(PrismDock PRIVATE GlassEngine Preferences uxtheme shcore shell32 ole32 uuid user32 gdi32 comctl32 comdlg32 advapi32 wtsapi32 windowscodecs propsys oleaut32 shlwapi)
+add_executable(PrismDock WIN32 app/main.cpp "${CMAKE_CURRENT_BINARY_DIR}/version.rc" "${CMAKE_CURRENT_BINARY_DIR}/library_bytecode.h" dock/dock.cpp windowing/folder_stack.cpp windowing/app_library.cpp settings/dialogs.rc shell/integration.cpp shell/shortcut.cpp shell/icon_batch.cpp)
+target_link_libraries(PrismDock PRIVATE GlassEngine Preferences uxtheme shcore shell32 ole32 uuid user32 gdi32 comctl32 comdlg32 advapi32 wtsapi32 windowscodecs propsys oleaut32 shlwapi imm32)
 enable_testing()
 add_executable(OpticalTest tests/optical.cpp)
 target_link_libraries(OpticalTest PRIVATE GlassEngine shell32)

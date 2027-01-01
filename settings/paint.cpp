@@ -321,6 +321,7 @@ void Panel::drawPage(Paint& p) {
                c.muted);
         p.text(content(contentLeft, 273, contentWidth, 25), i18n::tr(L"不访问通知中心，不保存窗口标题。"), small, c.muted);
         divider(312);
+        divider(382);
     } else if (page == About) {
         divider(138);
         DrawIconEx(p.dc, px(contentLeft), px(70) + pageOffset(), logo, px(56), px(56), 0, nullptr, DI_NORMAL);
@@ -602,7 +603,7 @@ void Panel::drawItem(Paint& p, Item& it) {
         textArea.right = std::max<LONG>(textArea.left, r.right - px(58));
         if (!sheet && (id == 16 || id == 31 || id == 35 || id == 11 || id == 32 || id == 18 ||
                        id == 57 || id == 36 || id == 155 || (id >= 164 && id <= 166) || id == 168 ||
-                       id == 169 || id == 170 || id == 200 || id == 202 || id == 218)) {
+                       id == 169 || id == 170 || id == 200 || id == 202 || id == 218 || id == 219)) {
             auto line = textArea;
             line.bottom = px(20);
             p.text(line, caption, body, ink);
@@ -620,6 +621,7 @@ void Panel::drawItem(Paint& p, Item& it) {
                             : id == 200 ? L"点击多窗口应用时可手动打开缩略图"
                             : id == 202 ? L"直接启动应用，能否新开窗口取决于应用本身"
                             : id == 218 ? L"以多列弧形网格展开固定文件夹，保留圆弧曲率与渐进倾角"
+                            : id == 219 ? L"在程序坞末尾显示入口图标，点击打开全屏分类应用库"
                             : id == 57  ? L"优先减少最近项，仍放不下时在末尾显示更多菜单"
                             : id == 36  ? L"隐藏后会自动固定到程序坞，恢复桌面图标后可取消固定"
                             : id == 18  ? L"直接显示跳转列表，折叠程序坞选项"
