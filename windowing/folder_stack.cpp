@@ -1020,21 +1020,22 @@ bool FolderStack::arrange() {
         } else {
             // Vertical dock (left/right): multi-lane curved fan grid fanning horizontally outward.
             int laneStride = px(106);
-            int maxLanes = std::clamp((height - 2 * margin - px(36)) / laneStride, 1, 3);
+            int actionReserveY = hasAction ? (actionH + px(14)) : 0;
+            float topReserve = hasAction && !actionBottom ? float(actionReserveY) : 0.f;
+            float bottomReserve = hasAction && actionBottom ? float(actionReserveY) : 0.f;
+            int maxLanes = std::clamp((height - 2 * margin - actionReserveY - px(20)) / laneStride, 1, 3);
             gridRows = std::min(maxLanes, count <= 2 ? count : count <= 4 ? 2 : 3);
             gridCols = (count + gridRows - 1) / gridRows;
 
             float gridSpanH = float((gridRows - 1) * laneStride + thumb + capH + px(14));
             int curveDirection = center * 2 > work.top + work.bottom ? -1 : 1;
-            float baseY = std::clamp(float(center), work.top + margin + gridSpanH * 0.5f,
-                                     std::max(work.top + margin + gridSpanH * 0.5f,
-                                              work.bottom - margin - gridSpanH * 0.5f));
+            float minBaseY = work.top + margin + topReserve + gridSpanH * 0.5f;
+            float maxBaseY = std::max(minBaseY, work.bottom - margin - bottomReserve - gridSpanH * 0.5f);
+            float baseY = std::clamp(float(center), minBaseY, maxBaseY);
             float maxSweep = float(px(28));
-            float avail = curveDirection > 0 ? (work.bottom - margin - gridSpanH * 0.5f - baseY)
-                                             : (baseY - (work.top + margin + gridSpanH * 0.5f));
+            float avail = curveDirection > 0 ? (maxBaseY - baseY) : (baseY - minBaseY);
             maxSweep = std::min(maxSweep, std::max(0.f, avail));
 
-            float actionFootprint = hasAction && actionBottom ? float(actionH + px(18)) : 0.f;
             float firstColDist = float(gap) + maxCapW * 0.5f + px(4);
             float tiltSign = side == 2 ? 1.f : -1.f;
 
@@ -1058,7 +1059,7 @@ bool FolderStack::arrange() {
 
                 float along = start + inward() * (firstColDist + c * colStride + archDist);
                 cell.picX = along;
-                cell.picY = baseY + sweepY + laneOffset * laneStride - actionFootprint * 0.25f;
+                cell.picY = baseY + sweepY + laneOffset * laneStride;
                 cell.picW = float(thumb);
                 cell.picH = float(thumb);
                 float capOffset = thumb * 0.5f + px(7) + capH * 0.5f;
@@ -1973,7 +1974,7 @@ integration::Icon FolderStack::activeFolderIcon(const integration::Icon& source,
         return source;
 
     constexpr int size = 128;
-    constexpr int inset = 10;
+    constexpr int inset = 7;
     constexpr int drawSize = size - 2 * inset;
     auto scaled = resampleArea(src.data(), int(srcW), int(srcH), int(srcW), drawSize, drawSize);
 

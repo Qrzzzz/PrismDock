@@ -569,7 +569,7 @@ void Dock::tick(double now) {
                   (i + .5f - n * .5f);
         float z = external    ? ((trashHover && over == i) || dragTarget == i ? .32f : 0.f)
                   : held == i ? .48f
-                  : stackOpen ? (expanded ? .26f : 0.f)
+                  : stackOpen ? (expanded ? .34f : 0.f)
                               : (inside && !drag ? .48f * expf(-.65f * d * d) : 0);
         moving |= t.zoom.step(z, dt, anim, inside ? 48.f : 26.f);
         moving |= t.lift.step(i == lifted ? 1.f : 0.f, dt, anim, 24, 19);
