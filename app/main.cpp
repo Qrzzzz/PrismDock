@@ -34,7 +34,8 @@ enum Command {
     ExcludeRecent,
     Snapshot,
     RunAsAdministrator,
-    OpenFileLocation
+    OpenFileLocation,
+    Restart
 };
 class App {
     static constexpr UINT EDGE_MOVE = WM_APP + 9;
@@ -286,7 +287,7 @@ class App {
     UINT restart = RegisterWindowMessageW(L"TaskbarCreated");
     ULONG binWatch = 0;
     int removing = -1, recentLimit{};
-    bool locked = false, pendingReset = false, queued = false, waitingIcons = false;
+    bool locked = false, pendingReset = false, queued = false, waitingIcons = false, relaunch = false;
     bool active() const {
         return std::any_of(docks.begin(), docks.end(), [](auto& d) { return d->displayed(); });
     }
@@ -603,6 +604,10 @@ class App {
             for (auto& d : docks)
                 d->sharingChanged();
         }
+        if (id == Restart) {
+            relaunch = true;
+            PostMessageW(h, WM_CLOSE, 0, 0);
+        }
         if (id == Quit)
             PostMessageW(h, WM_CLOSE, 0, 0);
         if (id >= Desktop && id <= Always) {
@@ -779,6 +784,7 @@ class App {
         sep();
         row(Snapshot, model.shareView ? L"结束截图模式" : L"截图模式（30 秒）");
         row(Settings, L"设置…");
+        row(Restart, L"重启");
         row(Quit, L"退出");
         SetForegroundWindow(h);
         logEvent(L"menu open");
@@ -1078,6 +1084,7 @@ class App {
     }
 
   public:
+    bool relaunchRequested() const { return relaunch; }
     int run(HINSTANCE instance, bool settings) {
         bool firstRun = GetFileAttributesW(c.file.c_str()) == INVALID_FILE_ATTRIBUTES &&
                         GetLastError() == ERROR_FILE_NOT_FOUND;
@@ -1235,9 +1242,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR args, int) {
     INITCOMMONCONTROLSEX cc{sizeof cc, ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&cc);
     int result = 1;
+    bool relaunch = false;
     try {
         App app;
         result = app.run(inst, wcsstr(args, L"--settings") != nullptr);
+        relaunch = app.relaunchRequested();
     } catch (HRESULT e) {
         logEvent(L"startup error " + std::to_wstring(e));
         MessageBoxW(nullptr, L"无法初始化程序坞窗口。", L"Prism Dock", MB_ICONERROR);
@@ -1245,5 +1254,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR args, int) {
     OleUninitialize();
     ReleaseMutex(guard);
     CloseHandle(guard);
+    if (relaunch) {
+        wchar_t exe[32768]{};
+        DWORD len = GetModuleFileNameW(nullptr, exe, 32768);
+        if (len > 0 && len < 32768) {
+            wstring cmd = L"\"" + wstring(exe, len) + L"\"";
+            STARTUPINFOW si{sizeof si};
+            PROCESS_INFORMATION pi{};
+            if (CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+            }
+        }
+    }
     return result;
 }
