@@ -7,6 +7,7 @@
 #include "windowing/watch.h"
 #include "windowing/preview.h"
 #include "windowing/folder_stack.h"
+#include "windowing/app_library.h"
 #include "shell/integration.h"
 struct Model {
     Config config;
@@ -30,6 +31,7 @@ struct Model {
     vector<integration::Window> lastTasks;
     Preview preview;
     FolderStack folderStack;
+    AppLibrary appLibrary;
     HWND hub{}, lastQQ{}, lastWeixin{}, keyboard{};
     UINT repeatDelay = 0;
     bool modal = false, dark = false, systemMotion = true;
@@ -38,6 +40,7 @@ struct Model {
     std::function<void(int, POINT, bool)> menu;
     std::function<void(int, int)> move;
     std::function<void(vector<wstring>, bool, int)> drop;
+    std::function<void(Pin)> pinApp;
     void launch(HWND owner, Pin pin) {
         if (!integration::launch(owner, pin) || !config.recent || config.excludes(pin.path))
             return;
@@ -123,7 +126,7 @@ class Dock {
     bool wanted = false, desktop = false, inside = false, edge = false, tracking = false, drag = false,
          refresh = false;
     POINT pointer{-1000, -1000}, down{}, keyboardCursor{};
-    int held = -1, middleHeld = -1, over = -1, removing = -1;
+    int held = -1, middleHeld = -1, over = -1, removing = -1, library = -1;
     double previous = 0, next = 0, edgeUntil = 0, edgeStart = 0;
     RECT hit{}, lastRegion{};
     bool external = false, trashHover = false;
@@ -202,6 +205,7 @@ class Dock {
     bool displayed() const { return wanted; }
     bool edgeActive() const { return edge; }
     const Layout& layout() const { return l; }
+    bool hasLibrary() const { return library >= 0; }
     void reorder();
     void unpin(int i);
     HWND handle() const { return h; }

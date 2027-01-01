@@ -27,7 +27,8 @@ struct Layout {
                             : float(c.size);
         // Reserve the same hover and drag expansion as the drawing surface.
         int slots = int(c.pins.size());
-        auto width = [&](int recent) { return (slots + recent + 3) * (logical + c.gap) + 48; };
+        int extra = c.appLibrary ? 1 : 0;
+        auto width = [&](int recent) { return (slots + recent + extra + 3) * (logical + c.gap) + 48; };
         int recent = c.recent;
         while (recent && width(recent) * dpi > along)
             --recent;
@@ -112,7 +113,7 @@ struct Layout {
         float scale = fit.scale, logical = fit.logical;
         more = fit.more;
         recentCapacity = fit.recent;
-        int capacity = more >= 0 ? more + 1 : int(c.pins.size()) + fit.recent;
+        int capacity = (more >= 0 ? more + 1 : int(c.pins.size()) + fit.recent) + (c.appLibrary ? 1 : 0);
         vertical = c.side >= 2;
         inward = c.side == 0 || c.side == 3 ? -1.f : 1.f;
         auto r = mi.rcWork;

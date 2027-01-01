@@ -37,6 +37,7 @@ struct Config : DockVisual {
     FolderSort folderSort = FolderSort::Modified;
     int folderLimit = 7;
     bool folderGrid = false;
+    bool appLibrary = false;
     int shortcut = 0, previewDelay = defaultPreviewDelay, edgeDelay = 0;
     bool wheel = true, dragSwitch = true, pinLock = false, digits = true;
     bool progress = false;
@@ -124,6 +125,7 @@ struct Config : DockVisual {
         folderSort = FolderSort(n(L"folderSort", 0, 0, 2));
         folderLimit = n(L"folderLimit", 7, 5, 12);
         folderGrid = n(L"folderGrid", 0, 0, 1);
+        appLibrary = n(L"appLibrary", 0, 0, 1);
         overflow = n(L"overflow", 0, 0, 1);
         compactMenu = n(L"compactMenu", 1, 0, 1);
         names = n(L"names", 1, 0, 1);
@@ -237,6 +239,7 @@ struct Config : DockVisual {
         num(L"folderSort", int(folderSort));
         num(L"folderLimit", folderLimit);
         num(L"folderGrid", folderGrid);
+        num(L"appLibrary", appLibrary);
         num(L"overflow", overflow);
         num(L"compactMenu", compactMenu);
         num(L"recent", recent);

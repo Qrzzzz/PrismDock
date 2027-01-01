@@ -177,7 +177,7 @@ struct Dialog {
         for (int k : {10, 12, 13, 14, 19, 161, 163, 205, 211, 213, 215, 217})
             values.push_back(int(SendDlgItemMessageW(h, k, CB_GETCURSEL, 0, 0)));
         for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 57, 58, 59, 155, 164, 165, 166, 168, 169, 170,
-                      200, 201, 202, 203, 218})
+                      200, 201, 202, 203, 218, 219})
             values.push_back(IsDlgButtonChecked(h, k));
         for (int k = 20; k <= 27; ++k)
             values.push_back(int(SendDlgItemMessageW(h, k, TBM_GETPOS, 0, 0)));
@@ -512,7 +512,7 @@ struct Dialog {
                 L"设置窗口主题、亚克力背景、程序坞主题、不透明度、折射厚度、磨砂半径、着色强度、图标映色和 1:1 实色图标自动圆角。",
                 L"固定项列表、锁定与溢出、固定文件夹设置、最近使用与文件数量上限、黑名单、右键菜单、回收站提示和桌面图标。",
                 L"",
-                L"窗口收放动画、任务进度和扇形多列网格。",
+                L"窗口收放动画、任务进度、扇形多列网格和 App 资源库。",
                 L"悬停名称、缩略图与延迟、Peek、中键关闭缩略图、单击行为、中键启动、滚轮切换、拖放唤出、全局快捷键和数字键快速启动。",
                 L""};
             static_assert(std::size(scopes) == Panel::All);
@@ -626,6 +626,7 @@ struct Dialog {
                 check(59, defaults.genie);
                 check(168, defaults.progress);
                 check(218, defaults.folderGrid);
+                check(219, defaults.appLibrary);
                 break;
             default:
                 break;
@@ -746,6 +747,7 @@ struct Dialog {
             CheckDlgButton(h, 169, cfg.reflections);
             CheckDlgButton(h, 170, cfg.squircleIcons);
             CheckDlgButton(h, 218, cfg.folderGrid);
+            CheckDlgButton(h, 219, cfg.appLibrary);
             CheckDlgButton(h, 16, (cfg.appearance & 2) != 0);
             draft = cfg.pins;
             excluded = cfg.excluded;
@@ -812,10 +814,12 @@ struct Dialog {
             next.folderSort = FolderSort(selected(215));
             next.folderLimit = folderLimits[std::clamp(selected(217), 0, 3)];
             next.folderGrid = IsDlgButtonChecked(h, 218);
+            next.appLibrary = IsDlgButtonChecked(h, 219);
             next.overflow = IsDlgButtonChecked(h, 57);
             layoutChanged |= next.overflow != cfg.overflow || next.shortcut != cfg.shortcut ||
                              cfg.edgeDelay != next.edgeDelay || cfg.progress != next.progress ||
-                             cfg.reflections != next.reflections || cfg.squircleIcons != next.squircleIcons;
+                             cfg.reflections != next.reflections || cfg.squircleIcons != next.squircleIcons ||
+                             cfg.appLibrary != next.appLibrary;
             next.pins = draft;
             next.excluded = excluded;
             next.mode = Mode(selected(10));
@@ -829,7 +833,8 @@ struct Dialog {
             next.eco = IsDlgButtonChecked(h, 31);
             if ((next.size != cfg.size || next.gap != cfg.gap || next.side != cfg.side ||
                  next.adaptive != cfg.adaptive || next.monitor != cfg.monitor || next.recent != cfg.recent ||
-                 next.overflow != cfg.overflow || next.pins.size() > cfg.pins.size()) &&
+                 next.overflow != cfg.overflow || next.appLibrary != cfg.appLibrary ||
+                 next.pins.size() > cfg.pins.size()) &&
                 !Layout::confirm(h, next))
                 return false;
             if (!next.save()) {

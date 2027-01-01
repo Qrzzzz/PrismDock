@@ -340,7 +340,7 @@ static std::array<IconColor, 4> iconColors(const BYTE* pixels, UINT w, UINT h) {
     }
     return colors;
 }
-static void applySolidSquareSquircle(BYTE* buf, UINT w, UINT h) {
+void applySolidSquareSquircle(BYTE* buf, UINT w, UINT h) {
     if (w < 16 || h < 16)
         return;
     auto alphaAt = [&](int x, int y) -> BYTE { return buf[(size_t(y) * w + x) * 4 + 3]; };

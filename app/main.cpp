@@ -174,7 +174,7 @@ class App {
         auto win = [&] { return pressed(VK_LWIN) || pressed(VK_RWIN); };
         if (key == VK_SNAPSHOT || (key == 'S' && pressed(VK_SHIFT) && win()))
             PostMessageW(h, SNIP, 0, 0);
-        if (!c.shortcut || model.modal || model.snipping || removing >= 0)
+        if (!c.shortcut || model.modal || model.snipping || model.appLibrary.shown() || removing >= 0)
             return false;
         UINT binding = hotkey::chord(c.shortcut), mods = hotkey::modifiers();
         bool summon = key == (binding & 255) && mods == (binding >> 8);
@@ -241,6 +241,7 @@ class App {
             return;
         model.preview.close();
         model.folderStack.close();
+        model.appLibrary.close();
         if (model.keyboard)
             navigate(VK_ESCAPE);
         model.snipping = true;
@@ -348,6 +349,7 @@ class App {
         pendingReset = false;
         model.preview.close();
         model.folderStack.close();
+        model.appLibrary.close();
         // First show starts with icons in place, after the short-lived Shell batch.
         waitingIcons = docks.empty() && !locked;
         if (waitingIcons)
@@ -467,10 +469,11 @@ class App {
         // Keep the current surface for drops that fit its animation margin.
         if (resize && std::any_of(docks.begin(), docks.end(), [&](auto& d) {
                 auto& l = d->layout();
-                float required = (c.pins.size() + recentLimit - 1) * l.step + 2.15f * l.icon + 2 * l.pad +
-                                 (recentLimit ? 18 * l.dpi : 0);
+                float required = (c.pins.size() + recentLimit + (c.appLibrary ? 1 : 0) - 1) * l.step +
+                                 2.15f * l.icon + 2 * l.pad + (recentLimit ? 18 * l.dpi : 0);
                 auto fit = Layout::measure(l.monitor, l.mi.rcWork, c);
-                return fit.more != l.more || fit.scale * fit.logical != l.icon || required > l.span ||
+                return fit.more != l.more || fit.scale * fit.logical != l.icon ||
+                       d->hasLibrary() != c.appLibrary || required > l.span ||
                        l.span - required > 3 * l.step;
             })) {
             model.icons.clear();
@@ -579,6 +582,7 @@ class App {
         if (id == Settings) {
             model.preview.close();
             model.folderStack.close();
+            model.appLibrary.close();
             preferences.reset(new settings::Dialog{c});
             auto& dialog = *preferences;
             for (auto m : monitors) {
@@ -699,6 +703,7 @@ class App {
             return;
         model.modal = true;
         model.folderStack.close();
+        model.appLibrary.dismiss();
         logEvent(L"menu requested");
         auto root = CreatePopupMenu();
         auto m = root;
@@ -1000,7 +1005,7 @@ class App {
             }
             if (w == 8) {
                 evaluate();
-                if (model.snipping)
+                if (model.snipping || model.appLibrary.shown())
                     return 0;
                 for (auto& d : docks)
                     if (d->displayed() && !model.modal && !model.preview.shown() && !d->interacting()) {
@@ -1149,6 +1154,7 @@ class App {
             done();
         };
         model.menu = [this](int i, POINT p, bool more) { menu(i, p, more); };
+        model.pinApp = [this](Pin pin) { add({std::move(pin)}); };
         // A start during an existing lock does not produce a new WTS_SESSION_LOCK event.
         if (WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION)) {
             WTSINFOEXW* session = nullptr;
@@ -1191,7 +1197,7 @@ class App {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            double next = model.preview.advance(seconds());
+            double next = std::min(model.preview.advance(seconds()), model.appLibrary.advance(seconds()));
             for (auto& d : docks) {
                 d->tick(seconds());
                 next = std::min(next, d->deadline());
@@ -1216,6 +1222,7 @@ class App {
         monitorKeyboard(false);
         model.preview.close();
         model.folderStack.close();
+        model.appLibrary.close();
         docks.clear();
         watch::stop();
         if (binWatch)

@@ -118,6 +118,7 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
         if (!choosingDrop)
             model.preview.close();
         model.folderStack.dismiss();
+        model.appLibrary.dismiss();
         ScreenToClient(h, &p);
         if (model.keyboard == h)
             navigate(VK_ESCAPE);
@@ -132,11 +133,12 @@ Dock::Dock(Model& shared, HMONITOR monitor) : model(shared), c(shared.config) {
         int nearest =
             std::clamp(int(floorf((axis - l.span * .5f + l.divider * .5f) / l.step + n * .5f)), 0, n - 1);
         float binPos = l.span * .5f + (nearest + .5f - n * .5f) * l.step - l.divider * .5f;
-        trashHover = !integration::isWeb(dragPath) && nearest != l.more && nearest < int(c.pins.size()) &&
-                     c.pins[nearest].path == bin && fabsf(axis - binPos) < l.icon * .46f;
+        trashHover = !integration::isWeb(dragPath) && nearest != l.more && nearest != library &&
+                     nearest < int(c.pins.size()) && c.pins[nearest].path == bin &&
+                     fabsf(axis - binPos) < l.icon * .46f;
         float centerAxis = binPos + (nearest >= int(c.pins.size()) ? l.divider : 0.f);
         bool running = nearest < int(model.running.size()) && model.running[nearest].count;
-        int target = c.dragSwitch && running && !trashHover && nearest != l.more &&
+        int target = c.dragSwitch && running && !trashHover && nearest != l.more && nearest != library &&
                              fabsf(axis - centerAxis) < l.icon * .34f
                          ? nearest
                          : -1;
@@ -195,35 +197,41 @@ void Dock::unpin(int i) {
 }
 void Dock::reorder() {
     removing = -1;
-    size_t count = model.items.size();
+    size_t itemCount = model.items.size();
     if (l.more >= 0)
-        count = std::min(count, size_t(l.more + 1));
+        itemCount = std::min(itemCount, size_t(l.more + 1));
     else if (model.settingsVisual)
-        count = std::min(count, c.pins.size() + l.recentCapacity);
-    l.resize(int(count), count > c.pins.size());
+        itemCount = std::min(itemCount, c.pins.size() + l.recentCapacity);
+    bool showLibrary = c.appLibrary;
+    library = showLibrary ? int(itemCount) : -1;
+    size_t count = itemCount + (showLibrary ? 1 : 0);
+    bool hasRecent = l.more < 0 && itemCount > c.pins.size();
+    l.resize(int(count), hasRecent);
     if (tiles.empty())
         extent.value = l.length;
     vector<Tile> ordered;
     ordered.reserve(count);
     for (size_t index = 0; index < count; ++index) {
-        const auto& pin = model.items[index];
+        bool isLibrary = int(index) == library;
+        wstring path = isLibrary ? wstring(L"prism:app-library") : model.items[index].path;
+        wstring arguments = isLibrary ? wstring{} : model.items[index].arguments;
         auto it = std::find_if(tiles.begin(), tiles.end(),
-                               [&](auto& t) { return t.path == pin.path && t.arguments == pin.arguments; });
+                               [&](auto& t) { return t.path == path && t.arguments == arguments; });
         if (it != tiles.end())
             ordered.push_back(std::move(*it));
         else {
             Tile t{};
-            t.path = pin.path;
-            t.arguments = pin.arguments;
-            if (tiles.empty() || int(index) == l.more)
+            t.path = std::move(path);
+            t.arguments = std::move(arguments);
+            if (tiles.empty() || int(index) == l.more || isLibrary)
                 t.entry.value = 1.f;
-            if (!external && dragPath == pin.path) {
+            if (!isLibrary && !external && dragPath == t.path) {
                 t.entry.value = dragIcon ? opening.value * .7f : 0.f;
                 extent.value += opening.value * l.step;
                 opening = {};
                 insertion = -1;
             }
-            if (dragIcon && dragIcon->path == pin.path) {
+            if (!isLibrary && dragIcon && dragIcon->path == t.path) {
                 t.icon = std::move(dragIcon);
             }
             t.center.value = l.span / 2 + (ordered.size() + .5f - count * .5f) * l.step +
@@ -326,7 +334,8 @@ void Dock::navigate(UINT key) {
     bool starting = model.keyboard != h;
     if (key >= '1' && key <= '9') {
         int index = int(key - '1');
-        if (index >= int(c.pins.size()) || index >= int(tiles.size()) || index == l.more)
+        if (index >= int(c.pins.size()) || index >= int(tiles.size()) || index == l.more ||
+            index == library)
             return;
         over = index;
         key = VK_RETURN;
@@ -532,12 +541,15 @@ void Dock::tick(double now) {
     bool stackOpen = model.folderStack.sourceIs(h);
     if (stackOpen)
         model.folderStack.setDark(model.dark);
+    if (model.appLibrary.shown())
+        model.appLibrary.setDark(model.dark);
     if (!external && space < .01f && dragIcon) {
         dragIcon.reset();
     }
     for (int i = 0; i < n; i++) {
         auto& t = tiles[i];
-        bool expanded = model.folderStack.openedAt(h, i);
+        bool isLibrary = i == library;
+        bool expanded = !isLibrary && model.folderStack.openedAt(h, i);
         float d = (a - l.span * .5f + (i < int(c.pins.size()) ? .5f : -.5f) * l.divider) / l.step -
                   (i + .5f - n * .5f);
         float z = external    ? ((trashHover && over == i) || dragTarget == i ? .32f : 0.f)
@@ -546,9 +558,9 @@ void Dock::tick(double now) {
                               : (inside && !drag ? .48f * expf(-.65f * d * d) : 0);
         moving |= t.zoom.step(z, dt, anim, inside ? 48.f : 26.f);
         moving |= t.lift.step(i == lifted ? 1.f : 0.f, dt, anim, 24, 19);
-        if (i < int(model.icons.size()) && model.icons[i] && model.icons[i]->path == t.path)
+        if (!isLibrary && i < int(model.icons.size()) && model.icons[i] && model.icons[i]->path == t.path)
             t.icon = model.icons[i];
-        if (t.icon || i == removing)
+        if (t.icon || i == removing || isLibrary)
             moving |= t.entry.step(i == removing ? 0.f : 1.f, dt, anim, 19, 14);
         magnification += l.icon * t.zoom.value * (1 - t.lift.value);
     }
@@ -563,7 +575,7 @@ void Dock::tick(double now) {
     } else if (!numbered)
         numbersSince = -1;
     bool labelVisible = label && IsWindowVisible(label);
-    bool previewing = model.preview.shown() || model.folderStack.shown();
+    bool previewing = model.preview.shown() || model.folderStack.shown() || model.appLibrary.shown();
     float cross = l.cross;
     float ghost = 0;
     dividerPos = 0;
@@ -572,11 +584,12 @@ void Dock::tick(double now) {
     sprites.clear();
     for (int i = 0; i < n; i++) {
         auto& t = tiles[i];
+        bool isLibrary = i == library;
         if (i == insertion) {
             ghost = offset + shift + space * .5f - (l.step - l.icon) * .5f;
             offset += space;
         }
-        if (i == int(c.pins.size())) {
+        if (l.divider > 0 && i == int(c.pins.size())) {
             float goal = offset + (l.divider - (l.step - l.icon)) * .5f + (pinning ? l.step : 0.f);
             moving |= separator.step(goal, dt, anim && separator.value > 0, 21, 15);
             dividerPos = separator.value + shift;
@@ -613,13 +626,14 @@ void Dock::tick(double now) {
         float b = cross + l.inward * ((size - l.icon) * .5f + bounce - (1 - t.entry.value) * l.icon * .18f);
         b += t.dragCross * t.lift.value;
         float factor = std::clamp(t.entry.value, 0.f, 1.f) * shown;
-        auto state = i < int(model.running.size()) ? model.running[i] : Model::Running{};
-        bool expanded = model.folderStack.openedAt(h, i);
-        auto artwork = expanded && t.icon ? FolderStack::activeFolderIcon(t.icon, model.dark) : t.icon;
+        auto state = (!isLibrary && i < int(model.running.size())) ? model.running[i] : Model::Running{};
+        bool expanded = !isLibrary && model.folderStack.openedAt(h, i);
+        auto artwork = isLibrary ? AppLibrary::entryIcon(model.dark)
+                                 : (expanded && t.icon ? FolderStack::activeFolderIcon(t.icon, model.dark) : t.icon);
         sprites.push_back({artwork && i != l.more ? artwork->image : nullptr, l.vertical ? b : pos,
                            l.vertical ? pos : b, size * (.68f + .32f * t.entry.value), state.count, factor,
                            artwork, state.front, i == l.more, state.progress});
-        sprites.back().squircle = look.squircleIcons && i != l.more;
+        sprites.back().squircle = look.squircleIcons && i != l.more && !isLibrary;
         if (look.reflections && (expanded || t.zoom.value > .01f)) {
             float zoom = expanded ? .92f : std::min(t.zoom.value / .48f, 1.f);
             float distance = std::abs(t.dragCross * t.lift.value) / l.icon;
@@ -627,7 +641,7 @@ void Dock::tick(double now) {
         }
     }
     for (int i = 0; i < n; ++i) {
-        if (i == l.more || i == lifted || model.folderStack.openedAt(h, i))
+        if (i == l.more || i == library || i == lifted || model.folderStack.openedAt(h, i))
             continue;
         Sprite tileSprite = sprites[i];
         bool eligible = numbered && i < 9 && i < int(c.pins.size());
@@ -803,7 +817,7 @@ void Dock::hover(POINT p) {
             SetTimer(h, 6, last < 0 && !model.preview.shown() ? delay : std::min(150, delay), nullptr);
         }
     }
-    if (held >= 0 && held != l.more && !model.modal &&
+    if (held >= 0 && held != l.more && held != library && !model.modal &&
         (abs(p.x - down.x) > GetSystemMetrics(SM_CXDRAG) || abs(p.y - down.y) > GetSystemMetrics(SM_CYDRAG)))
         drag = true;
     schedule();
@@ -812,7 +826,7 @@ void Dock::wheel(POINT pt, int delta) {
     if (!c.wheel || model.modal || external || held >= 0 || middleHeld >= 0 || !wanted || model.keyboard)
         return;
     hover(pt);
-    if (over < 0 || over == l.more)
+    if (over < 0 || over == l.more || over == library)
         return;
     vector<HWND> windows;
     model.eachWindow(over, [&](auto& w) { windows.push_back(w.h); });
@@ -883,12 +897,13 @@ void Dock::trackDrop() {
     PostMessageW(model.hub, RECHECK, 0, 0);
 }
 void Dock::showLabel() {
-    if (model.modal || model.snipping || model.folderStack.shown() || over < 0 || over >= int(sprites.size()) ||
-        over >= int(model.items.size()) || held >= 0 || middleHeld >= 0 || external || !inside || !wanted)
+    if (model.modal || model.snipping || model.folderStack.shown() || model.appLibrary.shown() || over < 0 ||
+        over >= int(sprites.size()) || (over != library && over >= int(model.items.size())) || held >= 0 ||
+        middleHeld >= 0 || external || !inside || !wanted)
         return;
     // Hover must not synchronously enumerate Shell windows on the input thread.
     vector<integration::Window> handles;
-    if (c.hoverPreviews && model.keyboard != h && over != l.more)
+    if (c.hoverPreviews && model.keyboard != h && over != l.more && over != library)
         model.eachWindow(over, [&](auto& w) { handles.push_back(w); });
     if (!handles.empty()) {
         previewWindows(over, handles, true);
@@ -897,14 +912,16 @@ void Dock::showLabel() {
     model.preview.fade();
     if (!c.names && model.keyboard != h)
         return;
-    auto text = over == l.more ? i18n::fmt(L"更多固定项（{0}）", {std::to_wstring(c.pins.size() - over)})
-                               : integration::title(model.items[over]);
+    auto text = over == library ? wstring(i18n::tr(L"App 资源库"))
+                : over == l.more
+                    ? i18n::fmt(L"更多固定项（{0}）", {std::to_wstring(c.pins.size() - over)})
+                    : integration::title(model.items[over]);
     if (text.empty())
         return;
     labelText = std::move(text);
     labelAxis = l.vertical ? pointer.y : pointer.x;
     labelDigit = (model.keyboard == h && c.digits && over >= 0 && over < 9 &&
-                  over < int(c.pins.size()) && over != l.more)
+                  over < int(c.pins.size()) && over != l.more && over != library)
                      ? over + 1
                      : 0;
     labelPop = model.animate() ? Motion{0.f, 0.f} : Motion{1.f, 0.f};
@@ -936,8 +953,28 @@ void Dock::previewWindows(int i, const vector<integration::Window>& handles, boo
                        l.hz, {c.peek, c.middleClose});
 }
 void Dock::invoke(int i, Invoke action) {
-    if (i < 0 || i >= int(tiles.size()) || i >= int(model.items.size()))
+    if (i < 0 || i >= int(tiles.size()) || (i != library && i >= int(model.items.size())))
         return;
+    if (i == library) {
+        model.preview.close();
+        model.folderStack.dismiss();
+        AppLibrary::Callbacks cbs;
+        cbs.launch = [shared = &model](const Pin& pin) { shared->launch(shared->hub, pin); };
+        cbs.pinToDock = [shared = &model](const Pin& pin) {
+            if (shared->pinApp)
+                shared->pinApp(pin);
+        };
+        cbs.isPinned = [shared = &model](const Pin& pin) {
+            auto key = integration::pinKey(pin);
+            return std::any_of(shared->config.pins.begin(), shared->config.pins.end(),
+                               [&](const Pin& p) { return integration::pinKey(p) == key; });
+        };
+        cbs.onStateChanged = [hub = model.hub]() { PostMessageW(hub, RECHECK, 0, 0); };
+        model.appLibrary.toggle(l.monitor, h, model.dark, model.animate(), model.visual().squircleIcons,
+                                l.hz, l.dpi, std::move(cbs));
+        schedule();
+        return;
+    }
     if ((action == Invoke::Click || action == Invoke::Keyboard) && model.folderStack.openedAt(h, i)) {
         model.folderStack.dismiss();
         return;
@@ -1053,7 +1090,7 @@ void Dock::input(UINT m, LPARAM lp) {
     }
     hover(p);
     if (m == WM_MBUTTONDOWN) {
-        if (over >= 0 && over != l.more && PtInRect(&hit, p)) {
+        if (over >= 0 && over != l.more && over != library && PtInRect(&hit, p)) {
             middleHeld = over;
             SetCapture(h);
             KillTimer(h, 6);
@@ -1064,8 +1101,8 @@ void Dock::input(UINT m, LPARAM lp) {
     if (m == WM_MBUTTONUP) {
         int from = std::exchange(middleHeld, -1);
         ReleaseCapture();
-        if (from == over && from != l.more && c.middleLaunch && !model.modal && !model.snipping && wanted &&
-            PtInRect(&hit, p)) {
+        if (from == over && from != l.more && from != library && c.middleLaunch && !model.modal &&
+            !model.snipping && wanted && PtInRect(&hit, p)) {
             if (model.keyboard == h)
                 navigate(VK_ESCAPE);
             invoke(from, Invoke::NewWindow);
@@ -1105,7 +1142,7 @@ void Dock::input(UINT m, LPARAM lp) {
     }
     if (m == WM_RBUTTONUP && removing < 0 && middleHeld < 0) {
         ClientToScreen(h, &p);
-        model.menu(over, p, over >= 0 && over == l.more);
+        model.menu(over == library ? -1 : over, p, over >= 0 && over == l.more);
     }
 }
 LRESULT CALLBACK Dock::proc(HWND h, UINT m, WPARAM w, LPARAM lp) {
