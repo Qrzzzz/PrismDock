@@ -971,7 +971,7 @@ void Dock::invoke(int i, Invoke action) {
                                [&](const Pin& p) { return integration::pinKey(p) == key; });
         };
         cbs.onStateChanged = [hub = model.hub]() { PostMessageW(hub, RECHECK, 0, 0); };
-        model.appLibrary.toggle(l.monitor, h, model.dark, model.animate(), model.visual().squircleIcons,
+        model.appLibrary.toggle(l.monitor, h, model.dark, model.animate(), model.visual(),
                                 l.hz, l.dpi, std::move(cbs));
         schedule();
         return;

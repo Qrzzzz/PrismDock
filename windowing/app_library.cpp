@@ -36,8 +36,10 @@ struct alignas(16) LibCB {
     float shape[4]{};
     float clipRect[4]{};
     float extra[4]{};
+    float glassParams[4]{};
+    float pointerParams[4]{};
 };
-static_assert(sizeof(LibCB) == 128);
+static_assert(sizeof(LibCB) == 160);
 
 struct RectF {
     float x{}, y{}, w{}, h{};
@@ -821,6 +823,7 @@ struct AppLibrary::Impl {
     bool dark = true;
     bool animate = true;
     bool squircleIcons = true;
+    DockVisual visual{};
     bool visible = false;
     bool dismissing = false;
     bool contextMenuOpen = false;
@@ -841,10 +844,10 @@ struct AppLibrary::Impl {
     ComPtr<ID3D11RenderTargetView> backRTV;
     ComPtr<ID3D11Texture2D> screenTex;
     ComPtr<ID3D11ShaderResourceView> screenSRV;
-    RT blurHalf, blurQuarter, blurQuarter2;
+    RT blurHalf, blurQuarter, blurEighth;
     RT sceneRT, sceneHalf, sceneQuarter;
     ComPtr<ID3D11VertexShader> fullVS, quadVS;
-    ComPtr<ID3D11PixelShader> kawaseDownPS, kawaseUpPS, backdropPS, compositePS, cardPS, texPS;
+    ComPtr<ID3D11PixelShader> kawaseDownPS, kawaseUpPS, backdropPS, compositePS, cardPS, glassPS, texPS;
     ComPtr<ID3D11Buffer> cb;
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11BlendState> blendPremul;
@@ -948,7 +951,7 @@ struct AppLibrary::Impl {
         sceneQuarter.reset();
         sceneHalf.reset();
         sceneRT.reset();
-        blurQuarter2.reset();
+        blurEighth.reset();
         blurQuarter.reset();
         blurHalf.reset();
         screenSRV.Reset();
@@ -963,6 +966,7 @@ struct AppLibrary::Impl {
         sampler.Reset();
         cb.Reset();
         texPS.Reset();
+        glassPS.Reset();
         cardPS.Reset();
         compositePS.Reset();
         backdropPS.Reset();
@@ -1099,6 +1103,7 @@ struct AppLibrary::Impl {
             FAILED(dev->CreatePixelShader(libCompositePSBytes, sizeof libCompositePSBytes, nullptr,
                                           &compositePS)) ||
             FAILED(dev->CreatePixelShader(libCardPSBytes, sizeof libCardPSBytes, nullptr, &cardPS)) ||
+            FAILED(dev->CreatePixelShader(libGlassPSBytes, sizeof libGlassPSBytes, nullptr, &glassPS)) ||
             FAILED(dev->CreatePixelShader(libTexPSBytes, sizeof libTexPSBytes, nullptr, &texPS))) {
             destroyGpu();
             return false;
@@ -1215,8 +1220,9 @@ struct AppLibrary::Impl {
 
         int hw = std::max(1, w / 2), hh = std::max(1, h / 2);
         int qw = std::max(1, w / 4), qh = std::max(1, h / 4);
+        int ew = std::max(1, w / 8), eh = std::max(1, h / 8);
         if (!createRT(blurHalf, hw, hh) || !createRT(blurQuarter, qw, qh) ||
-            !createRT(blurQuarter2, qw, qh) || !createRT(sceneRT, w, h) || !createRT(sceneHalf, hw, hh) ||
+            !createRT(blurEighth, ew, eh) || !createRT(sceneRT, w, h) || !createRT(sceneHalf, hw, hh) ||
             !createRT(sceneQuarter, qw, qh))
             return false;
 
@@ -1260,15 +1266,15 @@ struct AppLibrary::Impl {
     }
 
     void buildBlurredBackdrop() {
-        if (!screenSRV || !blurHalf.rtv)
+        if (!screenSRV || !blurHalf.rtv || !blurEighth.rtv)
             return;
-        // Two-pass Dual Kawase blur pyramid: 1 -> 1/2 -> 1/4 -> 1/4 -> 1/2
-        runKawasePass(screenSRV.Get(), width, height, blurHalf, kawaseDownPS.Get(), 1.35f);
+        // Three-level Dual Kawase blur pyramid: 1 -> 1/2 -> 1/4 -> 1/8 -> 1/4 -> 1/2
+        runKawasePass(screenSRV.Get(), width, height, blurHalf, kawaseDownPS.Get(), 1.5f);
         runKawasePass(blurHalf.srv.Get(), blurHalf.w, blurHalf.h, blurQuarter, kawaseDownPS.Get(), 2.2f);
-        runKawasePass(blurQuarter.srv.Get(), blurQuarter.w, blurQuarter.h, blurQuarter2, kawaseDownPS.Get(),
-                      2.6f);
-        runKawasePass(blurQuarter2.srv.Get(), blurQuarter2.w, blurQuarter2.h, blurHalf, kawaseUpPS.Get(),
-                      2.0f);
+        runKawasePass(blurQuarter.srv.Get(), blurQuarter.w, blurQuarter.h, blurEighth, kawaseDownPS.Get(),
+                      2.8f);
+        runKawasePass(blurEighth.srv.Get(), blurEighth.w, blurEighth.h, blurQuarter, kawaseUpPS.Get(), 2.4f);
+        runKawasePass(blurQuarter.srv.Get(), blurQuarter.w, blurQuarter.h, blurHalf, kawaseUpPS.Get(), 2.0f);
     }
 
     bool captureDesktop(const RECT& rc) {
@@ -2155,6 +2161,55 @@ struct AppLibrary::Impl {
         ctx->PSSetShaderResources(0, 1, &nullSrv);
     }
 
+    void drawGlass(const RectF& rc, float cornerR, float superN, const float baseCol[4], float opacity,
+                   float shadowA, float shadowPad, float thickness, float frost, float tint,
+                   float rimBoost = 1.f, ID3D11ShaderResourceView* bgSrv = nullptr,
+                   const RectF* clip = nullptr) {
+        if (opacity <= 0.001f || rc.w <= 0.5f || rc.h <= 0.5f || !glassPS)
+            return;
+        LibCB c{};
+        c.rect[0] = rc.x;
+        c.rect[1] = rc.y;
+        c.rect[2] = rc.w;
+        c.rect[3] = rc.h;
+        c.viewport[0] = float(width);
+        c.viewport[1] = float(height);
+        c.viewport[2] = dark ? 1.f : 0.f;
+        c.viewport[3] = opacity;
+        for (int i = 0; i < 4; ++i)
+            c.fillColor[i] = baseCol[i];
+        c.shape[0] = cornerR;
+        c.shape[1] = superN;
+        c.shape[2] = shadowA;
+        c.shape[3] = shadowPad;
+        if (clip) {
+            c.clipRect[0] = clip->x;
+            c.clipRect[1] = clip->y;
+            c.clipRect[2] = clip->right();
+            c.clipRect[3] = clip->bottom();
+        }
+        c.glassParams[0] = thickness;
+        c.glassParams[1] = frost;
+        c.glassParams[2] = tint;
+        c.glassParams[3] = dpi;
+        c.pointerParams[0] = mousePt.x > 0 ? float(mousePt.x) : 0.f;
+        c.pointerParams[1] = mousePt.y > 0 ? float(mousePt.y) : 0.f;
+        c.pointerParams[3] = rimBoost;
+        updateCB(c);
+
+        ctx->VSSetShader(quadVS.Get(), nullptr, 0);
+        ctx->PSSetShader(glassPS.Get(), nullptr, 0);
+        ctx->VSSetConstantBuffers(0, 1, cb.GetAddressOf());
+        ctx->PSSetConstantBuffers(0, 1, cb.GetAddressOf());
+        ctx->PSSetSamplers(0, 1, sampler.GetAddressOf());
+        ID3D11ShaderResourceView* src = bgSrv ? bgSrv : blurHalf.srv.Get();
+        ctx->PSSetShaderResources(0, 1, &src);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        ctx->Draw(4, 0);
+        ID3D11ShaderResourceView* nullSrv = nullptr;
+        ctx->PSSetShaderResources(0, 1, &nullSrv);
+    }
+
     void drawTexture(ID3D11ShaderResourceView* srv, const RectF& rc, const float tint[4], float opacity,
                      const RectF* clip = nullptr) {
         if (!srv || opacity <= 0.001f || rc.w <= 0.5f || rc.h <= 0.5f)
@@ -2257,15 +2312,15 @@ struct AppLibrary::Impl {
         c.viewport[2] = dark ? 1.f : 0.f;
         c.viewport[3] = alpha;
         if (dark) {
-            c.fillColor[0] = 0.055f;
-            c.fillColor[1] = 0.068f;
-            c.fillColor[2] = 0.098f;
-            c.fillColor[3] = 0.48f;
+            c.fillColor[0] = 0.045f;
+            c.fillColor[1] = 0.058f;
+            c.fillColor[2] = 0.088f;
+            c.fillColor[3] = 0.28f;
         } else {
             c.fillColor[0] = 0.935f;
-            c.fillColor[1] = 0.952f;
-            c.fillColor[2] = 0.978f;
-            c.fillColor[3] = 0.52f;
+            c.fillColor[1] = 0.950f;
+            c.fillColor[2] = 0.975f;
+            c.fillColor[3] = 0.22f;
         }
         updateCB(c);
         ctx->VSSetShader(fullVS.Get(), nullptr, 0);
@@ -2285,12 +2340,13 @@ struct AppLibrary::Impl {
         if (alpha <= 0.001f)
             return;
         bool typing = !query.empty() || !imeComp.empty();
-        float fill[4] = {dark ? 0.14f : 1.0f, dark ? 0.16f : 1.0f, dark ? 0.21f : 1.0f,
-                         dark ? (typing ? 0.56f : 0.46f) : (typing ? 0.80f : 0.70f)};
-        float rim[4] = {dark ? 1.f : 0.78f, dark ? 1.f : 0.84f, dark ? 1.f : 0.92f,
-                        dark ? (typing ? 0.34f : 0.22f) : (typing ? 0.86f : 0.65f)};
-        drawCard(m.searchBox, m.searchBox.h * .5f, 2.0f, fill, rim, alpha, dark ? 0.28f : 0.12f, px(14.f),
-                 dark ? 0.06f : 0.08f, 0.14f, 1.15f);
+        float glassAlpha = std::clamp(visual.opacity * 0.01f, 0.72f, 1.0f);
+        float baseCol[4] = {dark ? 0.09f : 0.96f, dark ? 0.10f : 0.97f, dark ? 0.13f : 0.99f, glassAlpha};
+        float bend = std::clamp(float(visual.bend) * 0.85f, 8.f, 26.f);
+        float frost = std::max(float(visual.blur) * 1.15f, 4.5f);
+        float tint = std::clamp(visual.tint * 0.01f + (typing ? 0.14f : 0.04f), 0.12f, 0.72f);
+        drawGlass(m.searchBox, m.searchBox.h * .5f, 2.0f, baseCol, alpha, dark ? 0.24f : 0.13f, px(16.f),
+                  bend, frost, tint, typing ? 1.15f : 1.0f, blurHalf.srv.Get());
 
         // Magnifying glass icon
         float gSize = px(18.f);
@@ -2429,15 +2485,17 @@ struct AppLibrary::Impl {
 
             float miniHover = hoverValue(HoverKind::MainMini, g);
 
-            // Apple continuous squircle (n = 3.25) translucent glass category card
-            float fill[4] = {dark ? (0.16f + 0.04f * miniHover) : 1.0f,
-                             dark ? (0.19f + 0.04f * miniHover) : 1.0f,
-                             dark ? (0.25f + 0.05f * miniHover) : 1.0f,
-                             dark ? (0.42f + 0.08f * miniHover) : (0.58f + 0.12f * miniHover)};
-            float rim[4] = {1.f, 1.f, 1.f,
-                            dark ? (0.20f + 0.12f * miniHover) : (0.72f + 0.18f * miniHover)};
-            drawCard(card, card.w * 0.2237f, 3.25f, fill, rim, cardAlpha, dark ? 0.30f : 0.11f, px(18.f),
-                     dark ? (0.08f + 0.03f * miniHover) : 0.06f, 0.16f, 1.25f, &clip);
+            // Apple continuous squircle (n = 3.25) Liquid Glass category card reusing Dock glass optics
+            float glassAlpha = std::clamp(visual.opacity * 0.01f, 0.72f, 1.0f);
+            float baseCol[4] = {dark ? (0.10f + 0.03f * miniHover) : 0.96f,
+                                dark ? (0.11f + 0.03f * miniHover) : 0.97f,
+                                dark ? (0.15f + 0.04f * miniHover) : 0.99f, glassAlpha};
+            float bend = std::clamp(float(visual.bend) * 1.05f, 10.f, 30.f);
+            float frost = std::max(float(visual.blur) * 1.35f, 5.5f);
+            float tint = std::clamp(visual.tint * 0.01f + (dark ? 0.06f : 0.02f) + 0.06f * miniHover,
+                                    0.12f, 0.68f);
+            drawGlass(card, card.w * 0.2237f, 3.25f, baseCol, cardAlpha, dark ? 0.28f : 0.14f, px(18.f),
+                      bend, frost, tint, 1.0f + 0.22f * miniHover, blurHalf.srv.Get(), &clip);
 
             const auto& grp = groups[g];
             // 3 large icons (top-left, top-right, bottom-left)
@@ -2543,13 +2601,15 @@ struct AppLibrary::Impl {
         RectF panel = lerpRect(expandedOriginRect, m.modalPanel, t);
         float panelAlpha = std::clamp(modalSpring.value * 1.4f, 0.f, 1.f) * openAlpha;
 
-        // Centered rounded Squircle glass panel (with generous continuous corner curvature)
+        // Centered rounded Squircle Liquid Glass panel refracting the blurred main grid behind it
         float cornerR = std::lerp(expandedOriginRect.w * 0.2237f, px(38.f), std::clamp(t, 0.f, 1.f));
-        float fill[4] = {dark ? 0.14f : 0.99f, dark ? 0.17f : 0.995f, dark ? 0.23f : 1.0f,
-                         dark ? 0.62f : 0.78f};
-        float rim[4] = {1.f, 1.f, 1.f, dark ? 0.26f : 0.85f};
-        drawCard(panel, cornerR, 3.25f, fill, rim, panelAlpha, dark ? 0.44f : 0.18f, px(28.f),
-                 dark ? 0.09f : 0.06f, 0.14f, 1.35f);
+        float glassAlpha = std::clamp(visual.opacity * 0.01f, 0.78f, 1.0f);
+        float baseCol[4] = {dark ? 0.09f : 0.97f, dark ? 0.10f : 0.98f, dark ? 0.14f : 0.995f, glassAlpha};
+        float bend = std::clamp(float(visual.bend) * 1.15f, 12.f, 32.f);
+        float frost = std::max(float(visual.blur) * 1.6f, 7.0f);
+        float tint = std::clamp(visual.tint * 0.01f + (dark ? 0.16f : 0.12f), 0.22f, 0.76f);
+        drawGlass(panel, cornerR, 3.25f, baseCol, panelAlpha, dark ? 0.40f : 0.18f, px(28.f),
+                  bend, frost, tint, 1.08f, sceneHalf.srv.Get());
 
         float contentAlpha = std::clamp((modalSpring.value - 0.18f) / 0.65f, 0.f, 1.f) * openAlpha;
         if (contentAlpha <= 0.001f)
@@ -2989,7 +3049,7 @@ struct AppLibrary::Impl {
         return true;
     }
 
-    bool open(HMONITOR mon, HWND dockWnd, bool isDark, bool shouldAnimate, bool squircle, int refreshHz,
+    bool open(HMONITOR mon, HWND dockWnd, bool isDark, bool shouldAnimate, const DockVisual& vis, int refreshHz,
               float scaleDpi, Callbacks cbs) {
         MONITORINFOEXW mi{};
         mi.cbSize = sizeof mi;
@@ -3001,9 +3061,10 @@ struct AppLibrary::Impl {
         monitorRect = mi.rcMonitor;
         dark = isDark;
         animate = shouldAnimate;
-        if (squircleIcons != squircle)
+        visual = vis;
+        if (squircleIcons != vis.squircleIcons)
             iconCache.clear();
-        squircleIcons = squircle;
+        squircleIcons = vis.squircleIcons;
         hz = std::clamp(refreshHz, 30, 240);
         dpi = std::max(1.f, scaleDpi);
         callbacks = std::move(cbs);
@@ -3215,7 +3276,9 @@ struct AppLibrary::Impl {
         case WM_MOUSEMOVE: {
             mousePt = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             auto nextHit = hitTest(mousePt);
-            if (nextHit.kind != hoverHit.kind || nextHit.primary != hoverHit.primary ||
+            bool onGlass = nextHit.onSearchBox || nextHit.onCardBody || nextHit.onModalPanel ||
+                           hoverHit.onSearchBox || hoverHit.onCardBody || hoverHit.onModalPanel;
+            if (onGlass || nextHit.kind != hoverHit.kind || nextHit.primary != hoverHit.primary ||
                 nextHit.secondary != hoverHit.secondary) {
                 hoverHit = nextHit;
                 markDirty();
@@ -3442,13 +3505,13 @@ struct AppLibrary::Impl {
 AppLibrary::AppLibrary() : impl(std::make_unique<Impl>()) {}
 AppLibrary::~AppLibrary() = default;
 
-bool AppLibrary::toggle(HMONITOR monitor, HWND ownerDock, bool dark, bool animate, bool squircleIcons,
+bool AppLibrary::toggle(HMONITOR monitor, HWND ownerDock, bool dark, bool animate, const DockVisual& visual,
                         int hz, float dpi, Callbacks callbacks) {
     if (impl->visible && !impl->dismissing) {
         impl->dismiss();
         return false;
     }
-    return impl->open(monitor, ownerDock, dark, animate, squircleIcons, hz, dpi, std::move(callbacks));
+    return impl->open(monitor, ownerDock, dark, animate, visual, hz, dpi, std::move(callbacks));
 }
 
 void AppLibrary::dismiss() { impl->dismiss(); }
