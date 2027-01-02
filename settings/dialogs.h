@@ -44,7 +44,7 @@ inline vector<library_categories::CatalogItem> collectLibraryCatalog() {
     for (auto& tp : targetPins)
         targetByPath.emplace(std::move(tp.path), std::move(tp.name));
 
-    auto steamPins = integration::steamGames();
+    auto steamPins = integration::steamApps();
     std::unordered_set<wstring> seen;
     vector<library_categories::CatalogItem> items;
 
