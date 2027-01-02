@@ -747,10 +747,10 @@ static bool isFolderOrSpecialDockIcon(const integration::Icon& icon) {
         return true;
     if (p.size() >= 6 && _wcsnicmp(p.c_str(), L"shell:", 6) == 0)
         return false; // UWP apps under shell:AppsFolder\... are real apps
-    if (p.back() == L'\' || p.back() == L'/')
+    if (p.back() == L'\\' || p.back() == L'/')
         return true;
     auto dot = p.find_last_of(L'.');
-    auto slash = p.find_last_of(L"\/");
+    auto slash = p.find_last_of(L"\\/");
     if (dot == wstring::npos || (slash != wstring::npos && dot < slash)) {
         DWORD attr = GetFileAttributesW(p.c_str());
         if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY))
