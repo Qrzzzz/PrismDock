@@ -876,6 +876,8 @@ struct AppLibrary::Impl {
     Motion openSpring{};
     Motion modalSpring{};
     Motion searchSpring{};
+    vector<Motion> cardSprings;
+    double dismissAt = 0.0;
     Motion mainScrollSpring{};
     Motion modalScrollSpring{};
     Motion searchScrollSpring{};
@@ -1627,6 +1629,10 @@ struct AppLibrary::Impl {
             expandedGroup = -1;
             modalSpring = {};
         }
+        bool settled = !animate || (!dismissing && openSpring.value >= 0.99f && seconds() - openedAt > 0.35);
+        Motion initMotion = settled ? Motion{1.f, 0.f} : Motion{0.f, 0.f};
+        if (cardSprings.size() != groups.size())
+            cardSprings.resize(groups.size(), initMotion);
         updateSearch();
         computeMetrics();
         markDirty();
@@ -2362,41 +2368,66 @@ struct AppLibrary::Impl {
         }
     }
 
-    void drawMainCategoryGrid(float gridScale, float alpha) {
+    void drawMainCategoryGrid(float alpha) {
         if (alpha <= 0.001f)
             return;
-        RectF clip{0.f, m.gridTop - px(18.f), float(width), m.gridBottom - m.gridTop + px(36.f)};
-        float cx = float(width) * .5f;
+        bool inFlight = dismissing || openSpring.value < 0.995f;
+        if (!inFlight) {
+            for (const auto& cs : cardSprings) {
+                if (std::fabs(cs.value - 1.f) > 0.002f) {
+                    inFlight = true;
+                    break;
+                }
+            }
+        }
+        RectF clip{0.f, m.gridTop - px(18.f), float(width),
+                   inFlight ? (float(height) - (m.gridTop - px(18.f))) : (m.gridBottom - m.gridTop + px(36.f))};
         float cy = (m.gridTop + m.gridBottom) * .5f;
-
-        auto scaleRect = [&](const RectF& r) -> RectF {
-            if (std::fabs(gridScale - 1.f) <= 0.0005f)
-                return r;
-            return {cx + (r.x - cx) * gridScale, cy + (r.y - cy) * gridScale, r.w * gridScale,
-                    r.h * gridScale};
-        };
 
         if (loading && groups.empty()) {
             float txt[4] = {dark ? 0.88f : 0.22f, dark ? 0.91f : 0.26f, dark ? 0.96f : 0.34f, 0.82f};
             drawLabel(i18n::tr(L"正在加载应用…"), (float(width) - px(280.f)) * .5f, cy - px(14.f), px(280.f),
-                      16.f, FW_MEDIUM, txt, alpha);
+                      16.f, FW_MEDIUM, txt, alpha * std::clamp(openSpring.value * 1.4f, 0.f, 1.f));
             return;
         }
 
+        // Bottom-right launch anchor (aligned with the Dock App Library entry region)
+        float originX = float(width) * 0.88f;
+        float originY = float(height) * 1.06f;
+
         for (int g = 0; g < int(groups.size()); ++g) {
+            float t = (g < int(cardSprings.size())) ? cardSprings[g].value : openSpring.value;
+            float tClamped = std::clamp(t, 0.f, 1.f);
+            float cardFade = std::clamp(tClamped * 2.15f, 0.f, 1.f);
+            cardFade = cardFade * cardFade * (3.f - 2.f * cardFade);
+
             // While this category is expanded into the modal, smoothly hide the source card
-            float cardAlpha = alpha;
+            float cardAlpha = alpha * cardFade;
             if (g == lastExpandedGroup && modalSpring.value > 0.02f)
                 cardAlpha *= std::clamp(1.f - modalSpring.value * 2.2f, 0.f, 1.f);
             if (cardAlpha <= 0.001f)
                 continue;
 
             auto rawCard = mainCardRect(g);
-            if (rawCard.bottom() + m.titleGap + m.titleH < clip.y || rawCard.y > clip.bottom())
+            float cardScale = 1.f;
+            RectF card = rawCard;
+            if (std::fabs(t - 1.f) > 0.0005f) {
+                float inv = 1.f - t;
+                float dx = originX - rawCard.cx();
+                float dy = originY - rawCard.cy();
+                float offX = (0.26f * dx + px(110.f)) * inv;
+                float offY = (0.28f * dy + px(210.f)) * inv - px(22.f) * inv * tClamped;
+                cardScale = std::max(0.15f, 0.56f + 0.44f * t);
+                float ncx = rawCard.cx() + offX;
+                float ncy = rawCard.cy() + offY;
+                float nw = rawCard.w * cardScale;
+                float nh = rawCard.h * cardScale;
+                card = {ncx - nw * 0.5f, ncy - nh * 0.5f, nw, nh};
+            }
+            if (card.bottom() + m.titleGap * cardScale + m.titleH < clip.y || card.y > clip.bottom())
                 continue;
 
             float miniHover = hoverValue(HoverKind::MainMini, g);
-            auto card = scaleRect(rawCard);
 
             // Apple continuous squircle (n = 3.25) translucent glass category card
             float fill[4] = {dark ? (0.16f + 0.04f * miniHover) : 1.0f,
@@ -2444,7 +2475,7 @@ struct AppLibrary::Impl {
 
             // Category label beneath card
             float titleCol[4] = {dark ? 0.96f : 0.11f, dark ? 0.97f : 0.14f, dark ? 1.0f : 0.20f, 0.96f};
-            drawLabel(grp.title, card.x - px(8.f), card.bottom() + m.titleGap * gridScale,
+            drawLabel(grp.title, card.x - px(8.f), card.bottom() + m.titleGap * cardScale,
                       card.w + px(16.f), 14.5f, FW_SEMIBOLD, titleCol, cardAlpha,
                       DT_SINGLELINE | DT_END_ELLIPSIS | DT_CENTER | DT_NOPREFIX, &clip, true);
         }
@@ -2569,9 +2600,8 @@ struct AppLibrary::Impl {
         if (!dev || !ctx || !targetRTV)
             return;
 
-        float rawOpen = std::clamp(openSpring.value * 1.15f, 0.f, 1.f);
+        float rawOpen = std::clamp(openSpring.value * 1.35f, 0.f, 1.f);
         float openAlpha = rawOpen * rawOpen * (3.f - 2.f * rawOpen);
-        float gridScale = 0.94f + 0.06f * openSpring.value;
         float searchT = std::clamp(searchSpring.value, 0.f, 1.f);
         bool useModalBlur = modalSpring.value > 0.005f;
 
@@ -2579,7 +2609,7 @@ struct AppLibrary::Impl {
             // Render backdrop + receding main grid into sceneRT, blur with Dual Kawase, composite behind modal
             drawBackdrop(sceneRT.rtv.Get(), openAlpha);
             drawSearchPill(openAlpha * (1.f - std::clamp(modalSpring.value * 1.5f, 0.f, 1.f)));
-            drawMainCategoryGrid(gridScale, openAlpha * (1.f - searchT));
+            drawMainCategoryGrid(1.f - searchT);
 
             runKawasePass(sceneRT.srv.Get(), width, height, sceneHalf, kawaseDownPS.Get(), 1.3f);
             runKawasePass(sceneHalf.srv.Get(), sceneHalf.w, sceneHalf.h, sceneQuarter, kawaseDownPS.Get(),
@@ -2618,7 +2648,7 @@ struct AppLibrary::Impl {
             drawBackdrop(targetRTV, openAlpha);
             drawSearchPill(openAlpha);
             if (1.f - searchT > 0.005f)
-                drawMainCategoryGrid(gridScale, openAlpha * (1.f - searchT));
+                drawMainCategoryGrid(1.f - searchT);
             if (searchT > 0.005f)
                 drawSearchResultsGrid(openAlpha * searchT);
         }
@@ -3005,12 +3035,14 @@ struct AppLibrary::Impl {
         openSpring = animate ? Motion{0.f, 0.f} : Motion{1.f, 0.f};
         modalSpring = {};
         searchSpring = {};
+        dismissAt = 0.0;
 
         // Hot-reload custom category overrides & refresh pin states immediately
         refreshCustomCategories();
         if (catalogLoaded) {
             rebuildGroups();
         }
+        cardSprings.assign(groups.size(), animate ? Motion{0.f, 0.f} : Motion{1.f, 0.f});
         if (!catalogLoaded || seconds() - catalogTimestamp > kCatalogRefreshSec) {
             startAsyncEnumeration();
         }
@@ -3037,6 +3069,7 @@ struct AppLibrary::Impl {
         if (!visible || dismissing)
             return;
         dismissing = true;
+        dismissAt = seconds();
         imeComp.clear();
         if (!animate) {
             finishHide();
@@ -3053,6 +3086,7 @@ struct AppLibrary::Impl {
         openSpring = {};
         modalSpring = {};
         searchSpring = {};
+        cardSprings.clear();
         nextFrame = 1e30;
         if (hwnd)
             ShowWindow(hwnd, SW_HIDE);
@@ -3087,8 +3121,38 @@ struct AppLibrary::Impl {
         lastTick = now;
 
         bool moving = false;
-        moving |= openSpring.step(dismissing ? 0.f : 1.f, dt, animate, dismissing ? 28.f : 20.f,
-                                  dismissing ? 0.f : 10.f);
+        moving |= openSpring.step(dismissing ? 0.f : 1.f, dt, animate, dismissing ? 22.f : 18.f,
+                                  dismissing ? 0.f : 6.f);
+
+        // Per-card diagonal cascade spring from bottom-right (open) and sweeping back down-right (dismiss)
+        if (cardSprings.size() != groups.size())
+            cardSprings.resize(groups.size(), dismissing ? Motion{0.f, 0.f} : Motion{0.f, 0.f});
+        int cols = std::max(1, m.cols);
+        int visibleRows = std::min(4, (int(groups.size()) + cols - 1) / cols);
+        int maxDiag = std::max(0, (visibleRows - 1) + (cols - 1));
+        double openElapsed = std::max(0.0, now - openedAt);
+        double dismissElapsed = dismissing ? std::max(0.0, now - dismissAt) : 0.0;
+        float maxCardVal = 0.f;
+        for (int g = 0; g < int(cardSprings.size()); ++g) {
+            int row = g / cols;
+            int col = g % cols;
+            if (!dismissing) {
+                double delay = std::min(0.24, row * 0.032 + col * 0.022);
+                if (!animate || openElapsed >= delay)
+                    moving |= cardSprings[g].step(1.f, dt, animate, 15.5f, 8.5f);
+                else
+                    moving = true;
+            } else {
+                int diag = std::min(row + col, maxDiag);
+                double delay = std::min(0.09, double(maxDiag - diag) * 0.014);
+                if (!animate || dismissElapsed >= delay)
+                    moving |= cardSprings[g].step(0.f, dt, animate, 26.f, 0.f);
+                else
+                    moving = true;
+            }
+            maxCardVal = std::max(maxCardVal, cardSprings[g].value);
+        }
+
         moving |= modalSpring.step(expandedGroup >= 0 ? 1.f : 0.f, dt, animate,
                                    expandedGroup >= 0 ? 20.f : 25.f, expandedGroup >= 0 ? 9.5f : 0.f);
         bool searching = !query.empty() || !imeComp.empty();
@@ -3112,7 +3176,7 @@ struct AppLibrary::Impl {
                 ++it;
         }
 
-        if (dismissing && openSpring.value <= 0.004f) {
+        if (dismissing && openSpring.value <= 0.004f && (maxCardVal <= 0.015f || dismissElapsed > 0.34)) {
             finishHide();
             return 1e30;
         }
@@ -3313,6 +3377,7 @@ struct AppLibrary::Impl {
         rebuildGroups();
 
         openSpring = {1.f, 0.f};
+        cardSprings.assign(groups.size(), Motion{1.f, 0.f});
         searchSpring = {query.empty() ? 0.f : 1.f, 0.f};
         if (expandedIdx >= 0 && expandedIdx < int(groups.size())) {
             expandedGroup = expandedIdx;
