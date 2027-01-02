@@ -18,23 +18,38 @@ float4 vs(uint index : SV_VertexID) : SV_POSITION {
     return float4(index == 1 ? 3 : -1, index == 2 ? -3 : 1, 0, 1);
 }
 // G2-continuous Apple-style superellipse (squircle) signed distance.
-static const float SQUIRCLE_N = 4.5;
-float squircleRadius() {
-    return min(radius * 1.52, min(halfSize.x, halfSize.y));
+// Calibrated to Apple CALayerCornerCurveContinuous (p ~= 1.525, n = 3.25) so both the tangent
+// lead-in and 45-degree corner inset match nominal corner radius R without appearing overly square.
+static const float SQUIRCLE_N = 3.25;
+static const float SQUIRCLE_K = 1.524954; // (1 - sqrt(0.5)) / (1 - 2^(-1/3.25))
+void squircleParams(out float reff, out float n) {
+    float h = min(halfSize.x, halfSize.y);
+    float r = min(radius, h);
+    if (r <= 1e-4 || h <= 1e-4) {
+        reff = 0.0;
+        n = 2.0;
+    } else if (r * SQUIRCLE_K <= h) {
+        reff = r * SQUIRCLE_K;
+        n = SQUIRCLE_N;
+    } else {
+        reff = h;
+        n = max(2.0, -1.0 / log2(max(1.0 - 0.29289322 * (r / h), 1e-4)));
+    }
 }
 float dist(float2 p) {
-    float reff = squircleRadius();
+    float reff, sn;
+    squircleParams(reff, sn);
     float2 q = abs(p) - halfSize + reff;
     if (max(q.x, q.y) <= 0.0 || reff <= 1e-4)
         return max(q.x, q.y) - reff;
     float2 c = max(q, 0.0);
     if (min(c.x, c.y) <= 1e-5)
         return max(c.x, c.y) - reff;
-    float2 cn = pow(c, SQUIRCLE_N);
+    float2 cn = pow(c, sn);
     float sum = cn.x + cn.y;
-    float lp = pow(sum, 1.0 / SQUIRCLE_N);
-    float2 g = pow(c, SQUIRCLE_N - 1.0);
-    float gradMag = length(g) / max(pow(sum, (SQUIRCLE_N - 1.0) / SQUIRCLE_N), 1e-6);
+    float lp = pow(sum, 1.0 / sn);
+    float2 g = pow(c, sn - 1.0);
+    float gradMag = length(g) / max(pow(sum, (sn - 1.0) / sn), 1e-6);
     return (lp - reff) / max(gradMag, 0.5);
 }
 float3 sampleScene(float2 uv, float3 c) {
@@ -63,12 +78,13 @@ float4 ps(float4 pos : SV_POSITION) : SV_TARGET {
     if (mask == 0)
         return float4(0, 0, 0, shade * alpha);
     // Smooth analytic outward normal of the squircle, continuous across straight-to-corner transitions.
-    float reff = squircleRadius();
+    float reff, sn;
+    squircleParams(reff, sn);
     float2 q = abs(p) - halfSize + reff;
     float2 corner = max(q, 0.0);
     float2 n;
     if (min(corner.x, corner.y) > 1e-5 && reff > 1e-4) {
-        float2 g = pow(corner, SQUIRCLE_N - 1.0);
+        float2 g = pow(corner, sn - 1.0);
         n = sign(p) * (g * rsqrt(max(dot(g, g), 1e-12)));
     } else {
         n = sign(p) * (q.x > q.y ? float2(1, 0) : float2(0, 1));
