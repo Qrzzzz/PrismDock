@@ -322,6 +322,8 @@ void Panel::drawPage(Paint& p) {
         p.text(content(contentLeft, 273, contentWidth, 25), i18n::tr(L"不访问通知中心，不保存窗口标题。"), small, c.muted);
         divider(312);
         divider(382);
+        p.text(content(contentLeft, 516, contentWidth, 24),
+               i18n::tr(L"粘贴到任意 AI Agent 自动自定义分组；本地 Agent 可直接写入配置文件。"), small, c.muted);
     } else if (page == About) {
         divider(138);
         DrawIconEx(p.dc, px(contentLeft), px(70) + pageOffset(), logo, px(56), px(56), 0, nullptr, DI_NORMAL);

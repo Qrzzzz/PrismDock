@@ -1,6 +1,7 @@
 #pragma once
 #include "catalog.h"
 #include "core/hotkey.h"
+#include "core/library_categories.h"
 #include "dock/layout.h"
 #include "panel.h"
 #include <commdlg.h>
@@ -10,6 +11,74 @@ inline COMDLG_FILTERSPEC iconFilter() {
     return {i18n::tr(L"图标、图片和程序"), L"*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.exe;*.dll"};
 }
 inline COMDLG_FILTERSPEC configFilter() { return {i18n::tr(L"PrismDock 配置文件"), L"*.ini"}; }
+inline vector<library_categories::CatalogItem> collectLibraryCatalog() {
+    std::unordered_map<wstring, wstring> folderByStem;
+    auto scanRoot = [&](REFKNOWNFOLDERID fid) {
+        PWSTR root = nullptr;
+        if (FAILED(SHGetKnownFolderPath(fid, 0, nullptr, &root)) || !root)
+            return;
+        fs::path base(root);
+        CoTaskMemFree(root);
+        std::error_code ec;
+        for (auto it = fs::recursive_directory_iterator(base, fs::directory_options::skip_permission_denied, ec);
+             !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            if (!it->is_regular_file(ec))
+                continue;
+            auto ext = library_categories::toLowerTrim(it->path().extension().wstring());
+            if (ext != L".lnk")
+                continue;
+            auto rel = fs::relative(it->path().parent_path(), base, ec);
+            wstring folderName = (!ec && !rel.empty() && rel != L".") ? rel.begin()->wstring() : L"";
+            if (!folderName.empty())
+                folderByStem.try_emplace(library_categories::toLowerTrim(it->path().stem().wstring()), folderName);
+        }
+    };
+    scanRoot(FOLDERID_CommonPrograms);
+    scanRoot(FOLDERID_Programs);
+
+    integration::IconBatch batch;
+    auto appPins = batch.applications(false);
+    auto targetPins = batch.applications(true);
+    std::unordered_map<wstring, wstring> targetByPath;
+    targetByPath.reserve(targetPins.size());
+    for (auto& tp : targetPins)
+        targetByPath.emplace(std::move(tp.path), std::move(tp.name));
+
+    auto steamPins = integration::steamGames();
+    std::unordered_set<wstring> seen;
+    vector<library_categories::CatalogItem> items;
+
+    auto addItem = [&](const Pin& pin, const wstring& targetPath) {
+        wstring name = library_categories::trimCopy(pin.name);
+        if (name.empty() || library_categories::isNoiseApp(name, pin.path, targetPath))
+            return;
+        wstring key = library_categories::toLowerTrim(name);
+        if (!seen.insert(key).second)
+            return;
+        wstring exe;
+        if (!targetPath.empty())
+            exe = fs::path(targetPath).filename().wstring();
+        else if (library_categories::toLowerTrim(pin.path).starts_with(L"steam://"))
+            exe = L"steam";
+        wstring folderName;
+        if (auto it = folderByStem.find(key); it != folderByStem.end())
+            folderName = it->second;
+        items.push_back({std::move(name), std::move(exe), std::move(folderName)});
+    };
+
+    for (const auto& sp : steamPins)
+        addItem(sp, sp.directory);
+    for (const auto& ap : appPins) {
+        wstring target;
+        if (auto it = targetByPath.find(ap.path); it != targetByPath.end())
+            target = it->second;
+        addItem(ap, target);
+    }
+    std::sort(items.begin(), items.end(), [](const auto& a, const auto& b) {
+        return lstrcmpiW(a.displayName.c_str(), b.displayName.c_str()) < 0;
+    });
+    return items;
+}
 inline wstring fileDialogResult(HWND h, IFileDialog& dialog) {
     ComPtr<IShellItem> item;
     PWSTR path = nullptr;
@@ -767,6 +836,18 @@ struct Dialog {
             if (panel.appearance() != cfg.appearance)
                 panel.applyStyle(cfg.appearance);
             SetDlgItemTextW(h, 196, cfg.file.c_str());
+            library_categories::Overrides libOv;
+            if (library_categories::loadFromFile(libOv)) {
+                wstring status = libOv.hiddenCount() > 0
+                    ? i18n::fmt(L"当前：自定义分类（{0} 个分组，{1} 个应用，隐藏 {2} 项）",
+                                {std::to_wstring(libOv.groupCount()), std::to_wstring(libOv.mappedCount()),
+                                 std::to_wstring(libOv.hiddenCount())})
+                    : i18n::fmt(L"当前：自定义分类（{0} 个分组，{1} 个应用）",
+                                {std::to_wstring(libOv.groupCount()), std::to_wstring(libOv.mappedCount())});
+                SetDlgItemTextW(h, 228, status.c_str());
+            } else {
+                SetDlgItemTextW(h, 228, i18n::tr(L"当前：内置默认分类（8 个分组）"));
+            }
             savedControls = controls(h);
             panel.setDirty(false);
         };
@@ -1036,6 +1117,63 @@ struct Dialog {
                     INT_PTR(ShellExecuteW(h, L"open", cfg.file.parent_path().c_str(), nullptr, nullptr,
                                           SW_SHOWNORMAL)) <= 32)
                     panel.note(i18n::tr(L"无法打开配置目录"));
+            }
+            auto updateLibraryStatus = [&] {
+                library_categories::Overrides libOv;
+                if (library_categories::loadFromFile(libOv)) {
+                    wstring status = libOv.hiddenCount() > 0
+                        ? i18n::fmt(L"当前：自定义分类（{0} 个分组，{1} 个应用，隐藏 {2} 项）",
+                                    {std::to_wstring(libOv.groupCount()), std::to_wstring(libOv.mappedCount()),
+                                     std::to_wstring(libOv.hiddenCount())})
+                        : i18n::fmt(L"当前：自定义分类（{0} 个分组，{1} 个应用）",
+                                    {std::to_wstring(libOv.groupCount()), std::to_wstring(libOv.mappedCount())});
+                    SetDlgItemTextW(h, 228, status.c_str());
+                } else {
+                    SetDlgItemTextW(h, 228, i18n::tr(L"当前：内置默认分类（8 个分组）"));
+                }
+            };
+            if (k == 225) {
+                auto items = collectLibraryCatalog();
+                if (items.empty()) {
+                    panel.note(i18n::tr(L"未扫描到可分类的应用"));
+                } else {
+                    wstring prompt = library_categories::buildAgentPrompt(items);
+                    if (library_categories::copyTextToClipboard(h, prompt))
+                        panel.note(i18n::fmt(L"已复制 AI 分类提示词（含 {0} 个应用）", {std::to_wstring(items.size())}));
+                    else
+                        panel.note(i18n::tr(L"无法写入剪贴板"));
+                }
+            }
+            if (k == 226) {
+                wstring clip;
+                if (!library_categories::readTextFromClipboard(h, clip)) {
+                    panel.note(i18n::tr(L"剪贴板为空或不包含文本"));
+                } else {
+                    auto ov = library_categories::parse(clip);
+                    if (ov.empty()) {
+                        panel.note(i18n::tr(L"剪贴板中未检测到有效的分组配置"));
+                    } else if (library_categories::saveToFile(ov)) {
+                        updateLibraryStatus();
+                        wstring msg = ov.hiddenCount() > 0
+                            ? i18n::fmt(L"已导入 {0} 个分组、{1} 个应用（隐藏 {2} 项）",
+                                        {std::to_wstring(ov.groupCount()), std::to_wstring(ov.mappedCount()),
+                                         std::to_wstring(ov.hiddenCount())})
+                            : i18n::fmt(L"已导入 {0} 个分组、{1} 个应用",
+                                        {std::to_wstring(ov.groupCount()), std::to_wstring(ov.mappedCount())});
+                        panel.note(msg);
+                    } else {
+                        panel.note(i18n::tr(L"无法写入自定义分类文件"));
+                    }
+                }
+            }
+            if (k == 227) {
+                if (library_categories::removeFile()) {
+                    updateLibraryStatus();
+                    panel.note(i18n::tr(L"已恢复内置默认分类"));
+                } else {
+                    updateLibraryStatus();
+                    panel.note(i18n::tr(L"当前已使用内置默认分类"));
+                }
             }
             if (k == 35)
                 readout(0);

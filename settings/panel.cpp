@@ -130,6 +130,10 @@ void Panel::create(HWND h, int choice) {
              {Lab, 168, Toggle, 256, 202, 570, 38, L"任务进度（Beta）"},
              {Lab, 218, Toggle, 256, 328, 570, 38, L"扇形多列网格（Beta）"},
              {Lab, 219, Toggle, 256, 398, 570, 38, L"App 资源库（Beta）"},
+             {Lab, 228, Label, 256, 442, 570, 24, L""},
+             {Lab, 225, Action, 256, 472, 182, 36, L"复制提示词"},
+             {Lab, 226, Action, 450, 472, 182, 36, L"从剪贴板导入"},
+             {Lab, 227, Action, 644, 472, 182, 36, L"恢复默认分类"},
 
              {Backup, 190, Label, 256, 81, 390, 42, L"备份当前配置"},
              {Backup, 191, Action, 658, 82, 168, 38, L"导出配置…"},
@@ -590,9 +594,11 @@ void Panel::switchPage(Page next, int nextSub) {
     for (const auto& item : items)
         if (itemActive(item))
             contentEnd = std::max(contentEnd, item.y + item.h);
-    // Include static bottom text painted by drawPage() (e.g. keyboard quick-reference rows).
+    // Include static bottom text painted by drawPage() (e.g. keyboard quick-reference rows & Lab hints).
     if (page == Interaction && subpage == SubShortcuts)
         contentEnd = std::max(contentEnd, 462);
+    if (page == Lab && subpage == Root)
+        contentEnd = std::max(contentEnd, 544);
     scrollLimit = std::max(0, contentEnd - contentBottom);
     if (scrollLimit)
         scrollLimit += 12;
