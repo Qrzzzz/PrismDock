@@ -48,7 +48,7 @@ class AppLibrary {
     static wstring buildSearchTokens(const wstring& displayName, const wstring& path,
                                      const wstring& targetPath);
     static int fuzzyScore(const wstring& query, const wstring& displayName, const wstring& searchTokens);
-    static integration::Icon entryIcon(bool dark);
+    integration::Icon entryIcon(bool dark, bool squircleIcons, const vector<integration::Icon>& dockIcons);
 
     // Lifecycle & frame pacing
     bool toggle(HMONITOR monitor, HWND ownerDock, bool dark, bool animate, const DockVisual& visual, int hz,
