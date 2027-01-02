@@ -1572,7 +1572,7 @@ struct AppLibrary::Impl {
                     ordered.push_back({title, {}});
             }
 
-            vector<vector<int>> fallbackBuckets(int(Category::Count));
+            vector<vector<int>> fallbackBuckets(static_cast<size_t>(Category::Count));
             for (int i = 0; i < int(apps.size()); ++i) {
                 wstring key = library_categories::toLowerTrim(apps[i].displayName);
                 if (customOverrides.hiddenApps.contains(key)) {
