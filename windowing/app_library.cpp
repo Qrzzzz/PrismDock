@@ -12,6 +12,7 @@
 #include <shobjidl.h>
 #include <propkey.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <deque>
@@ -97,6 +98,51 @@ static float sdSquircleCpu(float px, float py, float halfW, float halfH, float r
         float gy = std::pow(uy * invL, effN - 1.f);
         float gLen = std::max(std::hypot(gx, gy), 0.35f);
         return (L - 1.f) * rr / gLen;
+    }
+    return std::max(qx, qy) - rr;
+}
+
+static float sdSquircleWithNormalCpu(float px, float py, float halfW, float halfH, float r, float n,
+                                     float& outNx, float& outNy) {
+    float h = std::min(halfW, halfH);
+    float rn = std::min(r, h);
+    float rr = rn;
+    float effN = n;
+    if (n > 2.01f && rn > 1e-4f && h > 1e-4f) {
+        float k = 0.29289322f / std::max(1.f - std::exp2(-1.f / n), 1e-5f);
+        if (rn * k <= h) {
+            rr = rn * k;
+        } else {
+            rr = h;
+            effN = std::max(2.f, -1.f / std::log2(std::max(1.f - 0.29289322f * (rn / h), 1e-4f)));
+        }
+    }
+    float sx = px < 0.f ? -1.f : 1.f;
+    float sy = py < 0.f ? -1.f : 1.f;
+    float qx = std::fabs(px) - (halfW - rr);
+    float qy = std::fabs(py) - (halfH - rr);
+    float ox = std::max(qx, 0.f);
+    float oy = std::max(qy, 0.f);
+    if (std::min(ox, oy) > 1e-5f && rr > 1e-4f) {
+        float invR = 1.f / std::max(rr, 1e-4f);
+        float ux = ox * invR;
+        float uy = oy * invR;
+        float L = std::pow(std::pow(ux, effN) + std::pow(uy, effN), 1.f / effN);
+        float invL = 1.f / std::max(L, 1e-5f);
+        float gx = std::pow(ux * invL, effN - 1.f);
+        float gy = std::pow(uy * invL, effN - 1.f);
+        float gLen = std::hypot(gx, gy);
+        float invG = 1.f / std::max(gLen, 1e-6f);
+        outNx = sx * gx * invG;
+        outNy = sy * gy * invG;
+        return (L - 1.f) * rr / std::max(gLen, 0.35f);
+    }
+    if (qx > qy) {
+        outNx = sx;
+        outNy = 0.f;
+    } else {
+        outNx = 0.f;
+        outNy = sy;
     }
     return std::max(qx, qy) - rr;
 }
@@ -561,16 +607,161 @@ int AppLibrary::fuzzyScore(const wstring& query, const wstring& displayName, con
 }
 
 // ============================================================================
-// Custom SDF 2x2 Four-Tile Frosted Entry Icon (Dock slot icon)
+// Liquid Glass App Library Dock Entry Icon (real app icons inside glass capsule)
 // ============================================================================
 
-integration::Icon AppLibrary::entryIcon(bool dark) {
-    static integration::Icon cache[2];
-    int slot = dark ? 1 : 0;
-    if (cache[slot] && cache[slot]->image)
-        return cache[slot];
+namespace {
 
-    constexpr int S = 128;
+struct DecodedMiniIcon {
+    vector<BYTE> bgra; // Premultiplied 32bpp BGRA
+    int w = 0, h = 0;
+};
+
+static bool decodeRealAppIcon(IWICImagingFactory* wic, HICON hicon, bool squircle, DecodedMiniIcon& out) {
+    if (!wic || !hicon)
+        return false;
+    ComPtr<IWICBitmap> bmp;
+    ComPtr<IWICFormatConverter> conv;
+    if (FAILED(wic->CreateBitmapFromHICON(hicon, &bmp)) ||
+        FAILED(wic->CreateFormatConverter(&conv)) ||
+        FAILED(conv->Initialize(bmp.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                WICBitmapPaletteTypeCustom)))
+        return false;
+
+    UINT rawW = 0, rawH = 0;
+    conv->GetSize(&rawW, &rawH);
+    if (rawW == 0 || rawH == 0)
+        return false;
+
+    vector<BYTE> raw(size_t(rawW) * rawH * 4);
+    if (FAILED(conv->CopyPixels(nullptr, rawW * 4, UINT(raw.size()), raw.data())))
+        return false;
+
+    // Tightly crop excessive transparent borders while preserving 1:1 square framing
+    int minX = int(rawW), minY = int(rawH), maxX = -1, maxY = -1;
+    for (UINT y = 0; y < rawH; ++y) {
+        for (UINT x = 0; x < rawW; ++x) {
+            if (raw[(size_t(y) * rawW + x) * 4 + 3] >= 16) {
+                minX = std::min(minX, int(x));
+                maxX = std::max(maxX, int(x));
+                minY = std::min(minY, int(y));
+                maxY = std::max(maxY, int(y));
+            }
+        }
+    }
+    if (maxX < minX || maxY < minY)
+        return false;
+
+    int bw = maxX - minX + 1;
+    int bh = maxY - minY + 1;
+    int side = std::max(bw, bh);
+    int margin = std::max(1, side / 28);
+    int cropSide = std::min(int(std::max(rawW, rawH)), side + margin * 2);
+
+    if (cropSide < int(std::min(rawW, rawH)) * 9 / 10) {
+        int cx = (minX + maxX) / 2;
+        int cy = (minY + maxY) / 2;
+        int sx0 = cx - cropSide / 2;
+        int sy0 = cy - cropSide / 2;
+        vector<BYTE> cropped(size_t(cropSide) * cropSide * 4, 0);
+        for (int y = 0; y < cropSide; ++y) {
+            int sy = sy0 + y;
+            if (sy < 0 || sy >= int(rawH))
+                continue;
+            for (int x = 0; x < cropSide; ++x) {
+                int sx = sx0 + x;
+                if (sx < 0 || sx >= int(rawW))
+                    continue;
+                size_t dst = (size_t(y) * cropSide + x) * 4;
+                size_t src = (size_t(sy) * rawW + sx) * 4;
+                cropped[dst + 0] = raw[src + 0];
+                cropped[dst + 1] = raw[src + 1];
+                cropped[dst + 2] = raw[src + 2];
+                cropped[dst + 3] = raw[src + 3];
+            }
+        }
+        out.bgra = std::move(cropped);
+        out.w = cropSide;
+        out.h = cropSide;
+    } else {
+        out.bgra = std::move(raw);
+        out.w = int(rawW);
+        out.h = int(rawH);
+    }
+
+    if (squircle)
+        applySolidSquareSquircle(out.bgra.data(), UINT(out.w), UINT(out.h));
+    return true;
+}
+
+// Premultiplied area-box filter for crisp downscaling into mini/micro slots without edge fringing.
+static void sampleIconAreaPremul(const DecodedMiniIcon& img, float u0, float v0, float u1, float v1,
+                                 float& outR, float& outG, float& outB, float& outA) {
+    outR = outG = outB = outA = 0.f;
+    if (img.w <= 0 || img.h <= 0 || u1 <= 0.f || v1 <= 0.f || u0 >= float(img.w) || v0 >= float(img.h))
+        return;
+    float x0 = std::clamp(u0, 0.f, float(img.w));
+    float x1 = std::clamp(u1, 0.f, float(img.w));
+    float y0 = std::clamp(v0, 0.f, float(img.h));
+    float y1 = std::clamp(v1, 0.f, float(img.h));
+    if (x1 <= x0 || y1 <= y0)
+        return;
+
+    int ix0 = std::clamp(int(std::floor(x0)), 0, img.w - 1);
+    int ix1 = std::clamp(int(std::ceil(x1)) - 1, ix0, img.w - 1);
+    int iy0 = std::clamp(int(std::floor(y0)), 0, img.h - 1);
+    int iy1 = std::clamp(int(std::ceil(y1)) - 1, iy0, img.h - 1);
+
+    float sumB = 0.f, sumG = 0.f, sumR = 0.f, sumA = 0.f, sumW = 0.f;
+    for (int y = iy0; y <= iy1; ++y) {
+        float wy = std::min(float(y + 1), y1) - std::max(float(y), y0);
+        if (wy <= 0.f)
+            continue;
+        for (int x = ix0; x <= ix1; ++x) {
+            float wx = std::min(float(x + 1), x1) - std::max(float(x), x0);
+            if (wx <= 0.f)
+                continue;
+            float w = wx * wy;
+            size_t idx = (size_t(y) * img.w + x) * 4;
+            sumB += img.bgra[idx + 0] * w;
+            sumG += img.bgra[idx + 1] * w;
+            sumR += img.bgra[idx + 2] * w;
+            sumA += img.bgra[idx + 3] * w;
+            sumW += w;
+        }
+    }
+    if (sumW > 1e-6f) {
+        float inv = 1.f / (sumW * 255.f);
+        outR = sumR * inv;
+        outG = sumG * inv;
+        outB = sumB * inv;
+        outA = sumA * inv;
+    }
+}
+
+static bool isFolderOrSpecialDockIcon(const integration::Icon& icon) {
+    if (!icon || !icon->image)
+        return true;
+    const wstring& p = icon->path;
+    if (p.empty() || _wcsicmp(p.c_str(), bin.c_str()) == 0 || _wcsicmp(p.c_str(), L"prism:app-library") == 0)
+        return true;
+    if (p.size() >= 6 && _wcsnicmp(p.c_str(), L"shell:", 6) == 0)
+        return false; // UWP apps under shell:AppsFolder\... are real apps
+    if (p.back() == L'\\' || p.back() == L'/')
+        return true;
+    auto dot = p.find_last_of(L'.');
+    auto slash = p.find_last_of(L"\\/");
+    if (dot == wstring::npos || (slash != wstring::npos && dot < slash)) {
+        DWORD attr = GetFileAttributesW(p.c_str());
+        if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY))
+            return true;
+    }
+    return false;
+}
+
+static integration::Icon renderGlassEntryIcon(IWICImagingFactory* wic, bool dark, bool squircleIcons,
+                                              const std::array<HICON, 7>& appIcons, int appCount) {
+    constexpr int S = 256;
     BITMAPINFO bi{{sizeof(BITMAPINFOHEADER), S, -S, 1, 32, BI_RGB}};
     RGBQUAD* bits = nullptr;
     HDC dc = CreateCompatibleDC(nullptr);
@@ -580,146 +771,237 @@ integration::Icon AppLibrary::entryIcon(bool dark) {
         return {};
     }
 
-    struct MiniTile {
-        float cx, cy;
-        float r, g, b;
-        bool microGrid;
-    };
-    // Subtle translucent frosted glass accents harmonized with PrismDock
-    const MiniTile tilesDark[4] = {
-        {42.5f, 42.5f, 114.f, 194.f, 255.f, false}, // Soft sky-ice glass
-        {85.5f, 42.5f, 174.f, 148.f, 255.f, false}, // Soft prism violet glass
-        {42.5f, 85.5f, 108.f, 224.f, 194.f, false}, // Soft mint-teal glass
-        {85.5f, 85.5f, 226.f, 234.f, 248.f, true},  // Frosted pearl with 2x2 micro-grid
-    };
-    const MiniTile tilesLight[4] = {
-        {42.5f, 42.5f, 52.f, 142.f, 245.f, false},
-        {85.5f, 42.5f, 126.f, 102.f, 238.f, false},
-        {42.5f, 85.5f, 42.f, 182.f, 152.f, false},
-        {85.5f, 85.5f, 118.f, 134.f, 158.f, true},
-    };
-    const MiniTile* tiles = dark ? tilesDark : tilesLight;
+    // Decode up to 7 real app icons (3 big + 4 mini in bottom-right 2x2)
+    std::array<DecodedMiniIcon, 7> decoded{};
+    std::array<bool, 7> hasDecoded{};
+    for (int i = 0; i < appCount && i < 7; ++i)
+        hasDecoded[i] = decodeRealAppIcon(wic, appIcons[i], squircleIcons, decoded[i]);
 
-    const float cx = S * .5f;
-    const float cy = S * .5f;
-    const float outerHalf = 56.5f;
-    const float tileHalf = 17.5f;
-
-    auto over = [](float& dr, float& dg, float& db, float& da, float sr, float sg, float sb, float sa) {
-        if (sa <= 0.f)
+    // Premultiplied float RGBA canvas
+    vector<float> buf(size_t(S) * S * 4, 0.f);
+    auto overPremul = [&](int x, int y, float sr, float sg, float sb, float sa) {
+        if (sa <= 1e-6f)
             return;
-        float outA = sa + da * (1.f - sa);
-        if (outA <= 1e-5f) {
-            dr = dg = db = da = 0.f;
+        size_t idx = (size_t(y) * S + x) * 4;
+        float inv = 1.f - std::clamp(sa, 0.f, 1.f);
+        buf[idx + 0] = sr + buf[idx + 0] * inv;
+        buf[idx + 1] = sg + buf[idx + 1] * inv;
+        buf[idx + 2] = sb + buf[idx + 2] * inv;
+        buf[idx + 3] = sa + buf[idx + 3] * inv;
+    };
+    auto overStraight = [&](int x, int y, float r, float g, float b, float a) {
+        a = std::clamp(a, 0.f, 1.f);
+        overPremul(x, y, r * a, g * a, b * a, a);
+    };
+
+    const float cx = S * 0.5f;
+    const float cy = S * 0.5f;
+    const float outerHalf = 114.f;
+    const float outerR = outerHalf * 0.4474f; // Apple continuous squircle R = 0.2237 * side
+
+    // Pass 1: Soft outer shadow + translucent Liquid Glass squircle base + inner bevel depth
+    for (int y = 0; y < S; ++y) {
+        float py = y + 0.5f;
+        for (int x = 0; x < S; ++x) {
+            float px = x + 0.5f;
+            float nx = 0.f, ny = 0.f;
+            float dOuter = sdSquircleWithNormalCpu(px - cx, py - cy, outerHalf, outerHalf, outerR, 3.25f, nx, ny);
+            float cov = std::clamp(0.5f - dOuter, 0.f, 1.f);
+
+            // Soft ambient drop shadow outside squircle
+            if (cov < 1.f) {
+                float dSh = sdSquircleCpu(px - cx, py - (cy + 4.8f), outerHalf, outerHalf, outerR, 3.25f);
+                if (dSh > -1.5f) {
+                    float fall = std::max(0.f, dSh) / 6.2f;
+                    float sa = (dark ? 0.34f : 0.17f) * std::exp(-0.5f * fall * fall) * (1.f - cov);
+                    overStraight(x, y, dark ? 0.01f : 0.06f, dark ? 0.02f : 0.10f, dark ? 0.04f : 0.18f, sa);
+                }
+            }
+
+            if (cov <= 0.f)
+                continue;
+
+            float v = std::clamp((py - (cy - outerHalf)) / (2.f * outerHalf), 0.f, 1.f);
+            float z = std::max(0.f, -dOuter);
+            float inner = std::exp2(-z / 7.5f);
+            float key = std::clamp(nx * -0.48f + ny * -0.877f, 0.f, 1.f);
+            float counter = std::clamp(nx * 0.48f + ny * 0.877f, 0.f, 1.f);
+            float upper = std::clamp(-ny, 0.f, 1.f);
+
+            // Translucent glass body so Dock's live Liquid Glass shines through underneath
+            float br = dark ? std::lerp(0.24f, 0.11f, v) : std::lerp(0.99f, 0.87f, v);
+            float bg = dark ? std::lerp(0.27f, 0.13f, v) : std::lerp(0.995f, 0.90f, v);
+            float bb = dark ? std::lerp(0.34f, 0.18f, v) : std::lerp(1.00f, 0.95f, v);
+
+            // Subtle optical bevel shading & top-edge internal light catch
+            float topGlow = (dark ? 0.14f : 0.10f) * std::pow(1.f - v, 2.4f);
+            float bevelLight = inner * (0.14f * key + 0.07f * counter + 0.05f * upper);
+            float bevelShade = inner * (dark ? 0.14f : 0.08f) * (1.f - key * 0.7f - counter * 0.3f);
+            br = std::clamp(br * (1.f - bevelShade) + topGlow + bevelLight * 0.96f, 0.f, 1.f);
+            bg = std::clamp(bg * (1.f - bevelShade) + topGlow + bevelLight * 0.99f, 0.f, 1.f);
+            bb = std::clamp(bb * (1.f - bevelShade) + topGlow + bevelLight * 1.04f, 0.f, 1.f);
+
+            float glassA = (dark ? std::lerp(0.46f, 0.36f, v) : std::lerp(0.58f, 0.44f, v)) * cov;
+            overStraight(x, y, br, bg, bb, glassA);
+        }
+    }
+
+    // Helper to draw a subtle frosted glass placeholder or recessed pocket
+    auto drawFrostedSlot = [&](float scx, float scy, float half, float fillA, float rimA) {
+        float sr = half * 0.4474f;
+        int x0 = std::max(0, int(std::floor(scx - half - 3.f)));
+        int x1 = std::min(S - 1, int(std::ceil(scx + half + 3.f)));
+        int y0 = std::max(0, int(std::floor(scy - half - 3.f)));
+        int y1 = std::min(S - 1, int(std::ceil(scy + half + 3.f)));
+        for (int y = y0; y <= y1; ++y) {
+            float py = y + 0.5f;
+            for (int x = x0; x <= x1; ++x) {
+                float px = x + 0.5f;
+                float dOuter = sdSquircleCpu(px - cx, py - cy, outerHalf, outerHalf, outerR, 3.25f);
+                float oCov = std::clamp(0.5f - dOuter, 0.f, 1.f);
+                if (oCov <= 0.f)
+                    continue;
+                float nx = 0.f, ny = 0.f;
+                float d = sdSquircleWithNormalCpu(px - scx, py - scy, half, half, sr, 3.25f, nx, ny);
+                float cov = std::clamp(0.5f - d, 0.f, 1.f) * oCov;
+                if (cov <= 0.f)
+                    continue;
+                float v = std::clamp((py - (scy - half)) / (2.f * half), 0.f, 1.f);
+                float r = dark ? std::lerp(0.86f, 0.68f, v) : std::lerp(1.0f, 0.88f, v);
+                float g = dark ? std::lerp(0.90f, 0.74f, v) : std::lerp(1.0f, 0.91f, v);
+                float b = dark ? std::lerp(0.98f, 0.84f, v) : std::lerp(1.0f, 0.96f, v);
+                overStraight(x, y, r, g, b, fillA * cov);
+                float z = std::max(0.f, -d);
+                float rim = (1.f - std::clamp(std::fabs(z - 0.85f) / 1.15f, 0.f, 1.f)) * cov;
+                if (rim > 0.f) {
+                    float key = std::clamp(nx * -0.45f + ny * -0.893f, 0.f, 1.f);
+                    overStraight(x, y, 1.f, 1.f, 1.f, rim * rimA * (0.45f + 0.55f * key));
+                }
+            }
+        }
+    };
+
+    // Helper to composite a real app icon with crisp area downsampling + soft contact shadow
+    auto blitRealIcon = [&](int slotIdx, float scx, float scy, float size, bool micro) {
+        float half = size * 0.5f;
+        if (!hasDecoded[slotIdx]) {
+            drawFrostedSlot(scx, scy, half, dark ? 0.22f : 0.34f, dark ? 0.30f : 0.50f);
             return;
         }
-        dr = (sr * sa + dr * da * (1.f - sa)) / outA;
-        dg = (sg * sa + dg * da * (1.f - sa)) / outA;
-        db = (sb * sa + db * da * (1.f - sa)) / outA;
-        da = outA;
+        const auto& img = decoded[slotIdx];
+        float left = scx - half;
+        float top = scy - half;
+        float shOffY = micro ? 1.4f : 2.6f;
+        float shAlpha = micro ? (dark ? 0.20f : 0.12f) : (dark ? 0.28f : 0.16f);
+
+        int x0 = std::max(0, int(std::floor(left - 2.f)));
+        int x1 = std::min(S - 1, int(std::ceil(left + size + 2.f)));
+        int y0 = std::max(0, int(std::floor(top - 1.f)));
+        int y1 = std::min(S - 1, int(std::ceil(top + size + shOffY + 2.f)));
+
+        float scaleX = float(img.w) / size;
+        float scaleY = float(img.h) / size;
+
+        // Pass A: Soft contact shadow directly under the app icon
+        for (int y = y0; y <= y1; ++y) {
+            float py = y + 0.5f;
+            float sy0 = (py - 0.5f - (top + shOffY)) * scaleY;
+            float sy1 = (py + 0.5f - (top + shOffY)) * scaleY;
+            if (sy1 <= 0.f || sy0 >= float(img.h))
+                continue;
+            for (int x = x0; x <= x1; ++x) {
+                float px = x + 0.5f;
+                float sx0 = (px - 0.5f - left) * scaleX;
+                float sx1 = (px + 0.5f - left) * scaleX;
+                if (sx1 <= 0.f || sx0 >= float(img.w))
+                    continue;
+                float dOuter = sdSquircleCpu(px - cx, py - cy, outerHalf, outerHalf, outerR, 3.25f);
+                float oCov = std::clamp(0.5f - dOuter, 0.f, 1.f);
+                if (oCov <= 0.f)
+                    continue;
+                float rr, gg, bb, aa;
+                sampleIconAreaPremul(img, sx0, sy0, sx1, sy1, rr, gg, bb, aa);
+                if (aa > 1e-4f)
+                    overStraight(x, y, 0.02f, 0.04f, 0.08f, aa * shAlpha * oCov);
+            }
+        }
+
+        // Pass B: Crisp area-filtered real app artwork
+        for (int y = y0; y <= y1; ++y) {
+            float py = y + 0.5f;
+            float sy0 = (py - 0.5f - top) * scaleY;
+            float sy1 = (py + 0.5f - top) * scaleY;
+            if (sy1 <= 0.f || sy0 >= float(img.h))
+                continue;
+            for (int x = x0; x <= x1; ++x) {
+                float px = x + 0.5f;
+                float sx0 = (px - 0.5f - left) * scaleX;
+                float sx1 = (px + 0.5f - left) * scaleX;
+                if (sx1 <= 0.f || sx0 >= float(img.w))
+                    continue;
+                float dOuter = sdSquircleCpu(px - cx, py - cy, outerHalf, outerHalf, outerR, 3.25f);
+                float oCov = std::clamp(0.5f - dOuter, 0.f, 1.f);
+                if (oCov <= 0.f)
+                    continue;
+                float rr, gg, bb, aa;
+                sampleIconAreaPremul(img, sx0, sy0, sx1, sy1, rr, gg, bb, aa);
+                if (aa > 1e-4f)
+                    overPremul(x, y, rr * oCov, gg * oCov, bb * oCov, aa * oCov);
+            }
+        }
     };
 
+    // Pass 2: 3 large real app icons (top-left, top-right, bottom-left)
+    constexpr float bigCenters[3][2] = {{78.f, 78.f}, {178.f, 78.f}, {78.f, 178.f}};
+    constexpr float bigSize = 84.f;
+    for (int i = 0; i < 3; ++i)
+        blitRealIcon(i, bigCenters[i][0], bigCenters[i][1], bigSize, false);
+
+    // Pass 3: Bottom-right recessed glass pocket + 2x2 real micro app icons (apps 3..6)
+    drawFrostedSlot(178.f, 178.f, 42.f, dark ? 0.14f : 0.24f, dark ? 0.24f : 0.42f);
+    constexpr float miniCenters[4][2] = {{158.f, 158.f}, {198.f, 158.f}, {158.f, 198.f}, {198.f, 198.f}};
+    constexpr float miniSize = 35.f;
+    for (int i = 0; i < 4; ++i)
+        blitRealIcon(3 + i, miniCenters[i][0], miniCenters[i][1], miniSize, true);
+
+    // Pass 4: Crisp Liquid Glass outer Fresnel rim & subtle top-left optical sheen over the capsule edge
+    for (int y = 0; y < S; ++y) {
+        float py = y + 0.5f;
+        for (int x = 0; x < S; ++x) {
+            float px = x + 0.5f;
+            float nx = 0.f, ny = 0.f;
+            float dOuter = sdSquircleWithNormalCpu(px - cx, py - cy, outerHalf, outerHalf, outerR, 3.25f, nx, ny);
+            float cov = std::clamp(0.5f - dOuter, 0.f, 1.f);
+            if (cov <= 0.f)
+                continue;
+            float z = std::max(0.f, -dOuter);
+            float rim = (1.f - std::clamp(std::fabs(z - 1.35f) / 1.75f, 0.f, 1.f)) * cov;
+            if (rim > 0.f) {
+                float key = std::clamp(nx * -0.48f + ny * -0.877f, 0.f, 1.f);
+                float counter = std::clamp(nx * 0.48f + ny * 0.877f, 0.f, 1.f);
+                float glint = rim * ((dark ? 0.22f : 0.36f) + (dark ? 0.62f : 0.64f) * key * key +
+                                     (dark ? 0.34f : 0.38f) * counter * counter);
+                float rr = std::clamp(1.00f - 0.05f * key, 0.f, 1.f);
+                float gg = 0.995f;
+                float bb = std::clamp(0.98f + 0.04f * key, 0.f, 1.f);
+                overStraight(x, y, rr, gg, bb, std::clamp(glint, 0.f, 0.95f));
+            }
+        }
+    }
+
+    // Write straight BGRA (WIC CreateBitmapFromHICON converts straight BGRA -> 32bppPBGRA)
     for (int y = 0; y < S; ++y) {
         for (int x = 0; x < S; ++x) {
-            float px = x + .5f;
-            float py = y + .5f;
-            float dOuter = sdSquircleCpu(px - cx, py - cy, outerHalf, outerHalf, outerHalf * 0.4474f, 3.25f);
-            float outerCov = std::clamp(.5f - dOuter, 0.f, 1.f);
-
-            float pr = 0.f, pg = 0.f, pb = 0.f, pa = 0.f;
-
-            // Subtle soft bottom shadow outside the squircle
-            float dShadow = sdSquircleCpu(px - cx, py - (cy + 2.6f), outerHalf, outerHalf, outerHalf * 0.4474f, 3.25f);
-            if (dShadow > -1.f && outerCov < 1.f) {
-                float fall = std::max(0.f, dShadow) / 3.8f;
-                float sa = (dark ? .34f : .18f) * std::exp(-.5f * fall * fall) * (1.f - outerCov);
-                over(pr, pg, pb, pa, dark ? 4.f : 22.f, dark ? 6.f : 32.f, dark ? 12.f : 48.f, sa);
-            }
-
-            if (outerCov > 0.f) {
-                float v = std::clamp((py - (cy - outerHalf)) / (2.f * outerHalf), 0.f, 1.f);
-                // Frosted glass base gradient
-                float baseR = dark ? std::lerp(66.f, 30.f, v) : std::lerp(250.f, 218.f, v);
-                float baseG = dark ? std::lerp(78.f, 38.f, v) : std::lerp(252.f, 228.f, v);
-                float baseB = dark ? std::lerp(98.f, 52.f, v) : std::lerp(255.f, 242.f, v);
-                float sheen = (dark ? 28.f : 14.f) * std::pow(1.f - v, 2.2f);
-                float baseA = (dark ? .86f : .91f) * outerCov;
-                over(pr, pg, pb, pa, std::min(255.f, baseR + sheen), std::min(255.f, baseG + sheen),
-                     std::min(255.f, baseB + sheen), baseA);
-
-                // Inner specular rim
-                float rim = std::clamp(dOuter + 2.1f, 0.f, 1.f) * outerCov;
-                if (rim > 0.f) {
-                    float rimTop = std::lerp(1.25f, .55f, v);
-                    float rimA = rim * (dark ? .30f : .68f) * rimTop;
-                    float rimR = dark ? 245.f : std::lerp(255.f, 148.f, v);
-                    float rimG = dark ? 250.f : std::lerp(255.f, 164.f, v);
-                    float rimB = dark ? 255.f : std::lerp(255.f, 188.f, v);
-                    over(pr, pg, pb, pa, rimR, rimG, rimB, std::clamp(rimA, 0.f, 1.f));
-                }
-
-                // 2x2 Frosted mini-tiles inside
-                for (int i = 0; i < 4; ++i) {
-                    const auto& t = tiles[i];
-                    float dx = px - t.cx;
-                    float dy = py - t.cy;
-                    float dt = sdSquircleCpu(dx, dy, tileHalf, tileHalf, tileHalf * 0.4474f, 3.25f);
-                    float tCov = std::clamp(.5f - dt, 0.f, 1.f) * outerCov;
-
-                    // Soft tile drop shadow
-                    float dtSh = sdSquircleCpu(dx, dy - 1.4f, tileHalf, tileHalf, tileHalf * 0.4474f, 3.25f);
-                    if (dtSh > -0.5f && tCov < outerCov) {
-                        float f = std::max(0.f, dtSh) / 2.2f;
-                        float sa = (dark ? .26f : .14f) * std::exp(-.5f * f * f) * (outerCov - tCov);
-                        over(pr, pg, pb, pa, 10.f, 16.f, 28.f, sa);
-                    }
-
-                    if (tCov > 0.f) {
-                        float tv = std::clamp((dy + tileHalf) / (2.f * tileHalf), 0.f, 1.f);
-                        float lift = std::lerp(1.16f, .86f, tv);
-                        float tr = std::clamp(t.r * lift, 0.f, 255.f);
-                        float tg = std::clamp(t.g * lift, 0.f, 255.f);
-                        float tb = std::clamp(t.b * lift, 0.f, 255.f);
-                        float ta = (t.microGrid ? (dark ? .34f : .26f) : (dark ? .72f : .80f)) * tCov;
-                        over(pr, pg, pb, pa, tr, tg, tb, ta);
-
-                        // Subtle glass rim on each mini-tile
-                        float tRim = std::clamp(dt + 1.4f, 0.f, 1.f) * tCov;
-                        if (tRim > 0.f) {
-                            over(pr, pg, pb, pa, 255.f, 255.f, 255.f,
-                                 tRim * (dark ? .36f : .58f) * std::lerp(1.2f, .5f, tv));
-                        }
-
-                        // Bottom-right tile: 2x2 micro-squares (iOS App Library motif)
-                        if (t.microGrid) {
-                            constexpr float mOff = 6.2f;
-                            constexpr float mHalf = 4.6f;
-                            for (int my = -1; my <= 1; my += 2) {
-                                for (int mx = -1; mx <= 1; mx += 2) {
-                                    float dm = sdSquircleCpu(dx - mx * mOff, dy - my * mOff, mHalf, mHalf,
-                                                             mHalf * 0.4474f, 3.25f);
-                                    float mc = std::clamp(.5f - dm, 0.f, 1.f) * tCov;
-                                    if (mc > 0.f) {
-                                        float mr = dark ? 242.f : 62.f;
-                                        float mg = dark ? 247.f : 78.f;
-                                        float mb = dark ? 255.f : 104.f;
-                                        over(pr, pg, pb, pa, mr, mg, mb, mc * (dark ? .86f : .78f));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Write straight BGRA (WIC CreateBitmapFromHICON converts straight BGRA -> 32bppPBGRA).
-            BYTE a = BYTE(std::clamp(std::round(pa * 255.f), 0.f, 255.f));
-            if (a == 0) {
+            size_t idx = (size_t(y) * S + x) * 4;
+            float a = std::clamp(buf[idx + 3], 0.f, 1.f);
+            BYTE ab = BYTE(std::clamp(std::round(a * 255.f), 0.f, 255.f));
+            if (ab == 0) {
                 bits[y * S + x] = {0, 0, 0, 0};
             } else {
-                bits[y * S + x] = {BYTE(std::clamp(std::round(pb), 0.f, 255.f)),
-                                   BYTE(std::clamp(std::round(pg), 0.f, 255.f)),
-                                   BYTE(std::clamp(std::round(pr), 0.f, 255.f)), a};
+                float invA = 255.f / std::max(a, 1e-5f);
+                bits[y * S + x] = {BYTE(std::clamp(std::round(buf[idx + 2] * invA), 0.f, 255.f)),
+                                   BYTE(std::clamp(std::round(buf[idx + 1] * invA), 0.f, 255.f)),
+                                   BYTE(std::clamp(std::round(buf[idx + 0] * invA), 0.f, 255.f)), ab};
             }
         }
     }
@@ -733,9 +1015,10 @@ integration::Icon AppLibrary::entryIcon(bool dark) {
     asset->image = CreateIconIndirect(&ii);
     DeleteObject(mask);
     DeleteObject(bmp);
-    cache[slot] = asset;
     return asset;
 }
+
+} // namespace
 
 // ============================================================================
 // AppLibrary::Impl — D3D11 + DirectComposition Full-Screen Renderer & UI
@@ -854,6 +1137,15 @@ struct AppLibrary::Impl {
     ComPtr<ID3D11BlendState> blendReplace;
     ComPtr<IWICImagingFactory> wic;
     ComPtr<ID3D11ShaderResourceView> searchGlyphSRV;
+    struct EntryIconKey {
+        bool dark = false;
+        bool squircle = true;
+        std::array<HICON, 7> icons{};
+        int count = 0;
+        bool operator==(const EntryIconKey&) const = default;
+    };
+    EntryIconKey entryIconKey{};
+    integration::Icon entryIconCache;
     ComPtr<ID3D11ShaderResourceView> clearGlyphSRV;
 
     // Cached GPU icons & text
@@ -3386,6 +3678,65 @@ struct AppLibrary::Impl {
     }
 
     // ========================================================================
+    integration::Icon entryIcon(bool isDark, bool squircle, const vector<integration::Icon>& dockIcons) {
+        if (!wic)
+            CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic));
+
+        EntryIconKey key{};
+        key.dark = isDark;
+        key.squircle = squircle;
+        std::set<wstring> seenPaths;
+
+        auto tryAdd = [&](HICON hicon, const wstring& path) {
+            if (!hicon || key.count >= 7)
+                return;
+            for (int i = 0; i < key.count; ++i)
+                if (key.icons[i] == hicon)
+                    return;
+            wstring lp = toLowerCopy(path);
+            if (!lp.empty() && !seenPaths.insert(lp).second)
+                return;
+            key.icons[key.count++] = hicon;
+        };
+
+        // Priority 1: Diverse real apps round-robin across App Library categories (when catalog is loaded)
+        if (!groups.empty()) {
+            size_t maxLen = 0;
+            for (const auto& g : groups)
+                maxLen = std::max(maxLen, g.appIndices.size());
+            for (size_t rank = 0; rank < maxLen && key.count < 7; ++rank) {
+                for (const auto& g : groups) {
+                    if (rank < g.appIndices.size()) {
+                        int idx = g.appIndices[rank];
+                        if (idx >= 0 && idx < int(apps.size()) && apps[idx].icon && apps[idx].icon->image)
+                            tryAdd(apps[idx].icon->image, apps[idx].pin.path);
+                    }
+                    if (key.count >= 7)
+                        break;
+                }
+            }
+        }
+
+        // Priority 2: Real pinned/running app icons from the Dock (available immediately on startup)
+        for (const auto& icon : dockIcons) {
+            if (key.count >= 7)
+                break;
+            if (isFolderOrSpecialDockIcon(icon))
+                continue;
+            tryAdd(icon->image, icon->path);
+        }
+
+        if (entryIconCache && entryIconCache->image && key == entryIconKey)
+            return entryIconCache;
+
+        auto rendered = renderGlassEntryIcon(wic.Get(), isDark, squircle, key.icons, key.count);
+        if (rendered && rendered->image) {
+            entryIconKey = key;
+            entryIconCache = rendered;
+        }
+        return entryIconCache;
+    }
+
     // Offscreen Snapshot Render Helper (for visual verification)
     // ========================================================================
 
@@ -3504,6 +3855,11 @@ struct AppLibrary::Impl {
 
 AppLibrary::AppLibrary() : impl(std::make_unique<Impl>()) {}
 AppLibrary::~AppLibrary() = default;
+
+integration::Icon AppLibrary::entryIcon(bool dark, bool squircleIcons,
+                                        const vector<integration::Icon>& dockIcons) {
+    return impl->entryIcon(dark, squircleIcons, dockIcons);
+}
 
 bool AppLibrary::toggle(HMONITOR monitor, HWND ownerDock, bool dark, bool animate, const DockVisual& visual,
                         int hz, float dpi, Callbacks callbacks) {

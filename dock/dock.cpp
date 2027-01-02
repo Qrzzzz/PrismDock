@@ -628,7 +628,7 @@ void Dock::tick(double now) {
         float factor = std::clamp(t.entry.value, 0.f, 1.f) * shown;
         auto state = (!isLibrary && i < int(model.running.size())) ? model.running[i] : Model::Running{};
         bool expanded = !isLibrary && model.folderStack.openedAt(h, i);
-        auto artwork = isLibrary ? AppLibrary::entryIcon(model.dark)
+        auto artwork = isLibrary ? model.appLibrary.entryIcon(model.dark, look.squircleIcons, model.icons)
                                  : (expanded && t.icon ? FolderStack::activeFolderIcon(t.icon, model.dark) : t.icon);
         sprites.push_back({artwork && i != l.more ? artwork->image : nullptr, l.vertical ? b : pos,
                            l.vertical ? pos : b, size * (.68f + .32f * t.entry.value), state.count, factor,
