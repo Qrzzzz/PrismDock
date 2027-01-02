@@ -19,7 +19,7 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/glass_bytecode.h"
  DEPENDS CompileGlass shaders/glass.hlsl VERBATIM)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/library_bytecode.h"
  COMMAND CompileGlass "${CMAKE_CURRENT_SOURCE_DIR}/shaders/library.hlsl" "${CMAKE_CURRENT_BINARY_DIR}/library_bytecode.h"
-  libFullVS libQuadVS libKawaseDownPS libKawaseUpPS libBackdropPS libCompositePS libCardPS libTexPS
+  libFullVS libQuadVS libKawaseDownPS libKawaseUpPS libBackdropPS libCompositePS libCardPS libGlassPS libTexPS
  DEPENDS CompileGlass shaders/library.hlsl VERBATIM)
 add_library(GlassEngine STATIC renderer/glass.cpp "${CMAKE_CURRENT_BINARY_DIR}/glass_bytecode.h")
 target_link_libraries(GlassEngine PUBLIC d3d11 dxgi dcomp dwmapi user32 gdi32 ole32 uuid windowscodecs)

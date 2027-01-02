@@ -36,8 +36,10 @@ struct alignas(16) LibCB {
     float shape[4]{};
     float clipRect[4]{};
     float extra[4]{};
+    float glassParams[4]{};
+    float pointerParams[4]{};
 };
-static_assert(sizeof(LibCB) == 128);
+static_assert(sizeof(LibCB) == 160);
 
 struct RectF {
     float x{}, y{}, w{}, h{};
@@ -821,6 +823,7 @@ struct AppLibrary::Impl {
     bool dark = true;
     bool animate = true;
     bool squircleIcons = true;
+    DockVisual visual{};
     bool visible = false;
     bool dismissing = false;
     bool contextMenuOpen = false;
@@ -841,10 +844,10 @@ struct AppLibrary::Impl {
     ComPtr<ID3D11RenderTargetView> backRTV;
     ComPtr<ID3D11Texture2D> screenTex;
     ComPtr<ID3D11ShaderResourceView> screenSRV;
-    RT blurHalf, blurQuarter, blurQuarter2;
+    RT blurHalf, blurQuarter, blurEighth;
     RT sceneRT, sceneHalf, sceneQuarter;
     ComPtr<ID3D11VertexShader> fullVS, quadVS;
-    ComPtr<ID3D11PixelShader> kawaseDownPS, kawaseUpPS, backdropPS, compositePS, cardPS, texPS;
+    ComPtr<ID3D11PixelShader> kawaseDownPS, kawaseUpPS, backdropPS, compositePS, cardPS, glassPS, texPS;
     ComPtr<ID3D11Buffer> cb;
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11BlendState> blendPremul;
@@ -876,6 +879,8 @@ struct AppLibrary::Impl {
     Motion openSpring{};
     Motion modalSpring{};
     Motion searchSpring{};
+    vector<Motion> cardSprings;
+    double dismissAt = 0.0;
     Motion mainScrollSpring{};
     Motion modalScrollSpring{};
     Motion searchScrollSpring{};
@@ -946,7 +951,7 @@ struct AppLibrary::Impl {
         sceneQuarter.reset();
         sceneHalf.reset();
         sceneRT.reset();
-        blurQuarter2.reset();
+        blurEighth.reset();
         blurQuarter.reset();
         blurHalf.reset();
         screenSRV.Reset();
@@ -961,6 +966,7 @@ struct AppLibrary::Impl {
         sampler.Reset();
         cb.Reset();
         texPS.Reset();
+        glassPS.Reset();
         cardPS.Reset();
         compositePS.Reset();
         backdropPS.Reset();
@@ -1097,6 +1103,7 @@ struct AppLibrary::Impl {
             FAILED(dev->CreatePixelShader(libCompositePSBytes, sizeof libCompositePSBytes, nullptr,
                                           &compositePS)) ||
             FAILED(dev->CreatePixelShader(libCardPSBytes, sizeof libCardPSBytes, nullptr, &cardPS)) ||
+            FAILED(dev->CreatePixelShader(libGlassPSBytes, sizeof libGlassPSBytes, nullptr, &glassPS)) ||
             FAILED(dev->CreatePixelShader(libTexPSBytes, sizeof libTexPSBytes, nullptr, &texPS))) {
             destroyGpu();
             return false;
@@ -1213,8 +1220,9 @@ struct AppLibrary::Impl {
 
         int hw = std::max(1, w / 2), hh = std::max(1, h / 2);
         int qw = std::max(1, w / 4), qh = std::max(1, h / 4);
+        int ew = std::max(1, w / 8), eh = std::max(1, h / 8);
         if (!createRT(blurHalf, hw, hh) || !createRT(blurQuarter, qw, qh) ||
-            !createRT(blurQuarter2, qw, qh) || !createRT(sceneRT, w, h) || !createRT(sceneHalf, hw, hh) ||
+            !createRT(blurEighth, ew, eh) || !createRT(sceneRT, w, h) || !createRT(sceneHalf, hw, hh) ||
             !createRT(sceneQuarter, qw, qh))
             return false;
 
@@ -1258,15 +1266,15 @@ struct AppLibrary::Impl {
     }
 
     void buildBlurredBackdrop() {
-        if (!screenSRV || !blurHalf.rtv)
+        if (!screenSRV || !blurHalf.rtv || !blurEighth.rtv)
             return;
-        // Two-pass Dual Kawase blur pyramid: 1 -> 1/2 -> 1/4 -> 1/4 -> 1/2
-        runKawasePass(screenSRV.Get(), width, height, blurHalf, kawaseDownPS.Get(), 1.35f);
+        // Three-level Dual Kawase blur pyramid: 1 -> 1/2 -> 1/4 -> 1/8 -> 1/4 -> 1/2
+        runKawasePass(screenSRV.Get(), width, height, blurHalf, kawaseDownPS.Get(), 1.5f);
         runKawasePass(blurHalf.srv.Get(), blurHalf.w, blurHalf.h, blurQuarter, kawaseDownPS.Get(), 2.2f);
-        runKawasePass(blurQuarter.srv.Get(), blurQuarter.w, blurQuarter.h, blurQuarter2, kawaseDownPS.Get(),
-                      2.6f);
-        runKawasePass(blurQuarter2.srv.Get(), blurQuarter2.w, blurQuarter2.h, blurHalf, kawaseUpPS.Get(),
-                      2.0f);
+        runKawasePass(blurQuarter.srv.Get(), blurQuarter.w, blurQuarter.h, blurEighth, kawaseDownPS.Get(),
+                      2.8f);
+        runKawasePass(blurEighth.srv.Get(), blurEighth.w, blurEighth.h, blurQuarter, kawaseUpPS.Get(), 2.4f);
+        runKawasePass(blurQuarter.srv.Get(), blurQuarter.w, blurQuarter.h, blurHalf, kawaseUpPS.Get(), 2.0f);
     }
 
     bool captureDesktop(const RECT& rc) {
@@ -1627,6 +1635,10 @@ struct AppLibrary::Impl {
             expandedGroup = -1;
             modalSpring = {};
         }
+        bool settled = !animate || (!dismissing && openSpring.value >= 0.99f && seconds() - openedAt > 0.35);
+        Motion initMotion = settled ? Motion{1.f, 0.f} : Motion{0.f, 0.f};
+        if (cardSprings.size() != groups.size())
+            cardSprings.resize(groups.size(), initMotion);
         updateSearch();
         computeMetrics();
         markDirty();
@@ -2149,6 +2161,55 @@ struct AppLibrary::Impl {
         ctx->PSSetShaderResources(0, 1, &nullSrv);
     }
 
+    void drawGlass(const RectF& rc, float cornerR, float superN, const float baseCol[4], float opacity,
+                   float shadowA, float shadowPad, float thickness, float frost, float tint,
+                   float rimBoost = 1.f, ID3D11ShaderResourceView* bgSrv = nullptr,
+                   const RectF* clip = nullptr) {
+        if (opacity <= 0.001f || rc.w <= 0.5f || rc.h <= 0.5f || !glassPS)
+            return;
+        LibCB c{};
+        c.rect[0] = rc.x;
+        c.rect[1] = rc.y;
+        c.rect[2] = rc.w;
+        c.rect[3] = rc.h;
+        c.viewport[0] = float(width);
+        c.viewport[1] = float(height);
+        c.viewport[2] = dark ? 1.f : 0.f;
+        c.viewport[3] = opacity;
+        for (int i = 0; i < 4; ++i)
+            c.fillColor[i] = baseCol[i];
+        c.shape[0] = cornerR;
+        c.shape[1] = superN;
+        c.shape[2] = shadowA;
+        c.shape[3] = shadowPad;
+        if (clip) {
+            c.clipRect[0] = clip->x;
+            c.clipRect[1] = clip->y;
+            c.clipRect[2] = clip->right();
+            c.clipRect[3] = clip->bottom();
+        }
+        c.glassParams[0] = thickness;
+        c.glassParams[1] = frost;
+        c.glassParams[2] = tint;
+        c.glassParams[3] = dpi;
+        c.pointerParams[0] = mousePt.x > 0 ? float(mousePt.x) : 0.f;
+        c.pointerParams[1] = mousePt.y > 0 ? float(mousePt.y) : 0.f;
+        c.pointerParams[3] = rimBoost;
+        updateCB(c);
+
+        ctx->VSSetShader(quadVS.Get(), nullptr, 0);
+        ctx->PSSetShader(glassPS.Get(), nullptr, 0);
+        ctx->VSSetConstantBuffers(0, 1, cb.GetAddressOf());
+        ctx->PSSetConstantBuffers(0, 1, cb.GetAddressOf());
+        ctx->PSSetSamplers(0, 1, sampler.GetAddressOf());
+        ID3D11ShaderResourceView* src = bgSrv ? bgSrv : blurHalf.srv.Get();
+        ctx->PSSetShaderResources(0, 1, &src);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        ctx->Draw(4, 0);
+        ID3D11ShaderResourceView* nullSrv = nullptr;
+        ctx->PSSetShaderResources(0, 1, &nullSrv);
+    }
+
     void drawTexture(ID3D11ShaderResourceView* srv, const RectF& rc, const float tint[4], float opacity,
                      const RectF* clip = nullptr) {
         if (!srv || opacity <= 0.001f || rc.w <= 0.5f || rc.h <= 0.5f)
@@ -2251,15 +2312,15 @@ struct AppLibrary::Impl {
         c.viewport[2] = dark ? 1.f : 0.f;
         c.viewport[3] = alpha;
         if (dark) {
-            c.fillColor[0] = 0.055f;
-            c.fillColor[1] = 0.068f;
-            c.fillColor[2] = 0.098f;
-            c.fillColor[3] = 0.48f;
+            c.fillColor[0] = 0.045f;
+            c.fillColor[1] = 0.058f;
+            c.fillColor[2] = 0.088f;
+            c.fillColor[3] = 0.28f;
         } else {
             c.fillColor[0] = 0.935f;
-            c.fillColor[1] = 0.952f;
-            c.fillColor[2] = 0.978f;
-            c.fillColor[3] = 0.52f;
+            c.fillColor[1] = 0.950f;
+            c.fillColor[2] = 0.975f;
+            c.fillColor[3] = 0.22f;
         }
         updateCB(c);
         ctx->VSSetShader(fullVS.Get(), nullptr, 0);
@@ -2279,12 +2340,13 @@ struct AppLibrary::Impl {
         if (alpha <= 0.001f)
             return;
         bool typing = !query.empty() || !imeComp.empty();
-        float fill[4] = {dark ? 0.14f : 1.0f, dark ? 0.16f : 1.0f, dark ? 0.21f : 1.0f,
-                         dark ? (typing ? 0.56f : 0.46f) : (typing ? 0.80f : 0.70f)};
-        float rim[4] = {dark ? 1.f : 0.78f, dark ? 1.f : 0.84f, dark ? 1.f : 0.92f,
-                        dark ? (typing ? 0.34f : 0.22f) : (typing ? 0.86f : 0.65f)};
-        drawCard(m.searchBox, m.searchBox.h * .5f, 2.0f, fill, rim, alpha, dark ? 0.28f : 0.12f, px(14.f),
-                 dark ? 0.06f : 0.08f, 0.14f, 1.15f);
+        float glassAlpha = std::clamp(visual.opacity * 0.01f, 0.72f, 1.0f);
+        float baseCol[4] = {dark ? 0.09f : 0.96f, dark ? 0.10f : 0.97f, dark ? 0.13f : 0.99f, glassAlpha};
+        float bend = std::clamp(float(visual.bend) * 0.85f, 8.f, 26.f);
+        float frost = std::max(float(visual.blur) * 1.15f, 4.5f);
+        float tint = std::clamp(visual.tint * 0.01f + (typing ? 0.14f : 0.04f), 0.12f, 0.72f);
+        drawGlass(m.searchBox, m.searchBox.h * .5f, 2.0f, baseCol, alpha, dark ? 0.24f : 0.13f, px(16.f),
+                  bend, frost, tint, typing ? 1.15f : 1.0f, blurHalf.srv.Get());
 
         // Magnifying glass icon
         float gSize = px(18.f);
@@ -2362,51 +2424,78 @@ struct AppLibrary::Impl {
         }
     }
 
-    void drawMainCategoryGrid(float gridScale, float alpha) {
+    void drawMainCategoryGrid(float alpha) {
         if (alpha <= 0.001f)
             return;
-        RectF clip{0.f, m.gridTop - px(18.f), float(width), m.gridBottom - m.gridTop + px(36.f)};
-        float cx = float(width) * .5f;
+        bool inFlight = dismissing || openSpring.value < 0.995f;
+        if (!inFlight) {
+            for (const auto& cs : cardSprings) {
+                if (std::fabs(cs.value - 1.f) > 0.002f) {
+                    inFlight = true;
+                    break;
+                }
+            }
+        }
+        RectF clip{0.f, m.gridTop - px(18.f), float(width),
+                   inFlight ? (float(height) - (m.gridTop - px(18.f))) : (m.gridBottom - m.gridTop + px(36.f))};
         float cy = (m.gridTop + m.gridBottom) * .5f;
-
-        auto scaleRect = [&](const RectF& r) -> RectF {
-            if (std::fabs(gridScale - 1.f) <= 0.0005f)
-                return r;
-            return {cx + (r.x - cx) * gridScale, cy + (r.y - cy) * gridScale, r.w * gridScale,
-                    r.h * gridScale};
-        };
 
         if (loading && groups.empty()) {
             float txt[4] = {dark ? 0.88f : 0.22f, dark ? 0.91f : 0.26f, dark ? 0.96f : 0.34f, 0.82f};
             drawLabel(i18n::tr(L"正在加载应用…"), (float(width) - px(280.f)) * .5f, cy - px(14.f), px(280.f),
-                      16.f, FW_MEDIUM, txt, alpha);
+                      16.f, FW_MEDIUM, txt, alpha * std::clamp(openSpring.value * 1.4f, 0.f, 1.f));
             return;
         }
 
+        // Bottom-right launch anchor (aligned with the Dock App Library entry region)
+        float originX = float(width) * 0.88f;
+        float originY = float(height) * 1.06f;
+
         for (int g = 0; g < int(groups.size()); ++g) {
+            float t = (g < int(cardSprings.size())) ? cardSprings[g].value : openSpring.value;
+            float tClamped = std::clamp(t, 0.f, 1.f);
+            float cardFade = std::clamp(tClamped * 2.15f, 0.f, 1.f);
+            cardFade = cardFade * cardFade * (3.f - 2.f * cardFade);
+
             // While this category is expanded into the modal, smoothly hide the source card
-            float cardAlpha = alpha;
+            float cardAlpha = alpha * cardFade;
             if (g == lastExpandedGroup && modalSpring.value > 0.02f)
                 cardAlpha *= std::clamp(1.f - modalSpring.value * 2.2f, 0.f, 1.f);
             if (cardAlpha <= 0.001f)
                 continue;
 
             auto rawCard = mainCardRect(g);
-            if (rawCard.bottom() + m.titleGap + m.titleH < clip.y || rawCard.y > clip.bottom())
+            float cardScale = 1.f;
+            RectF card = rawCard;
+            if (std::fabs(t - 1.f) > 0.0005f) {
+                float inv = 1.f - t;
+                float dx = originX - rawCard.cx();
+                float dy = originY - rawCard.cy();
+                float offX = (0.26f * dx + px(110.f)) * inv;
+                float offY = (0.28f * dy + px(210.f)) * inv - px(22.f) * inv * tClamped;
+                cardScale = std::max(0.15f, 0.56f + 0.44f * t);
+                float ncx = rawCard.cx() + offX;
+                float ncy = rawCard.cy() + offY;
+                float nw = rawCard.w * cardScale;
+                float nh = rawCard.h * cardScale;
+                card = {ncx - nw * 0.5f, ncy - nh * 0.5f, nw, nh};
+            }
+            if (card.bottom() + m.titleGap * cardScale + m.titleH < clip.y || card.y > clip.bottom())
                 continue;
 
             float miniHover = hoverValue(HoverKind::MainMini, g);
-            auto card = scaleRect(rawCard);
 
-            // Apple continuous squircle (n = 3.25) translucent glass category card
-            float fill[4] = {dark ? (0.16f + 0.04f * miniHover) : 1.0f,
-                             dark ? (0.19f + 0.04f * miniHover) : 1.0f,
-                             dark ? (0.25f + 0.05f * miniHover) : 1.0f,
-                             dark ? (0.42f + 0.08f * miniHover) : (0.58f + 0.12f * miniHover)};
-            float rim[4] = {1.f, 1.f, 1.f,
-                            dark ? (0.20f + 0.12f * miniHover) : (0.72f + 0.18f * miniHover)};
-            drawCard(card, card.w * 0.2237f, 3.25f, fill, rim, cardAlpha, dark ? 0.30f : 0.11f, px(18.f),
-                     dark ? (0.08f + 0.03f * miniHover) : 0.06f, 0.16f, 1.25f, &clip);
+            // Apple continuous squircle (n = 3.25) Liquid Glass category card reusing Dock glass optics
+            float glassAlpha = std::clamp(visual.opacity * 0.01f, 0.72f, 1.0f);
+            float baseCol[4] = {dark ? (0.10f + 0.03f * miniHover) : 0.96f,
+                                dark ? (0.11f + 0.03f * miniHover) : 0.97f,
+                                dark ? (0.15f + 0.04f * miniHover) : 0.99f, glassAlpha};
+            float bend = std::clamp(float(visual.bend) * 1.05f, 10.f, 30.f);
+            float frost = std::max(float(visual.blur) * 1.35f, 5.5f);
+            float tint = std::clamp(visual.tint * 0.01f + (dark ? 0.06f : 0.02f) + 0.06f * miniHover,
+                                    0.12f, 0.68f);
+            drawGlass(card, card.w * 0.2237f, 3.25f, baseCol, cardAlpha, dark ? 0.28f : 0.14f, px(18.f),
+                      bend, frost, tint, 1.0f + 0.22f * miniHover, blurHalf.srv.Get(), &clip);
 
             const auto& grp = groups[g];
             // 3 large icons (top-left, top-right, bottom-left)
@@ -2444,7 +2533,7 @@ struct AppLibrary::Impl {
 
             // Category label beneath card
             float titleCol[4] = {dark ? 0.96f : 0.11f, dark ? 0.97f : 0.14f, dark ? 1.0f : 0.20f, 0.96f};
-            drawLabel(grp.title, card.x - px(8.f), card.bottom() + m.titleGap * gridScale,
+            drawLabel(grp.title, card.x - px(8.f), card.bottom() + m.titleGap * cardScale,
                       card.w + px(16.f), 14.5f, FW_SEMIBOLD, titleCol, cardAlpha,
                       DT_SINGLELINE | DT_END_ELLIPSIS | DT_CENTER | DT_NOPREFIX, &clip, true);
         }
@@ -2512,13 +2601,15 @@ struct AppLibrary::Impl {
         RectF panel = lerpRect(expandedOriginRect, m.modalPanel, t);
         float panelAlpha = std::clamp(modalSpring.value * 1.4f, 0.f, 1.f) * openAlpha;
 
-        // Centered rounded Squircle glass panel (with generous continuous corner curvature)
+        // Centered rounded Squircle Liquid Glass panel refracting the blurred main grid behind it
         float cornerR = std::lerp(expandedOriginRect.w * 0.2237f, px(38.f), std::clamp(t, 0.f, 1.f));
-        float fill[4] = {dark ? 0.14f : 0.99f, dark ? 0.17f : 0.995f, dark ? 0.23f : 1.0f,
-                         dark ? 0.62f : 0.78f};
-        float rim[4] = {1.f, 1.f, 1.f, dark ? 0.26f : 0.85f};
-        drawCard(panel, cornerR, 3.25f, fill, rim, panelAlpha, dark ? 0.44f : 0.18f, px(28.f),
-                 dark ? 0.09f : 0.06f, 0.14f, 1.35f);
+        float glassAlpha = std::clamp(visual.opacity * 0.01f, 0.78f, 1.0f);
+        float baseCol[4] = {dark ? 0.09f : 0.97f, dark ? 0.10f : 0.98f, dark ? 0.14f : 0.995f, glassAlpha};
+        float bend = std::clamp(float(visual.bend) * 1.15f, 12.f, 32.f);
+        float frost = std::max(float(visual.blur) * 1.6f, 7.0f);
+        float tint = std::clamp(visual.tint * 0.01f + (dark ? 0.16f : 0.12f), 0.22f, 0.76f);
+        drawGlass(panel, cornerR, 3.25f, baseCol, panelAlpha, dark ? 0.40f : 0.18f, px(28.f),
+                  bend, frost, tint, 1.08f, sceneHalf.srv.Get());
 
         float contentAlpha = std::clamp((modalSpring.value - 0.18f) / 0.65f, 0.f, 1.f) * openAlpha;
         if (contentAlpha <= 0.001f)
@@ -2569,9 +2660,8 @@ struct AppLibrary::Impl {
         if (!dev || !ctx || !targetRTV)
             return;
 
-        float rawOpen = std::clamp(openSpring.value * 1.15f, 0.f, 1.f);
+        float rawOpen = std::clamp(openSpring.value * 1.35f, 0.f, 1.f);
         float openAlpha = rawOpen * rawOpen * (3.f - 2.f * rawOpen);
-        float gridScale = 0.94f + 0.06f * openSpring.value;
         float searchT = std::clamp(searchSpring.value, 0.f, 1.f);
         bool useModalBlur = modalSpring.value > 0.005f;
 
@@ -2579,7 +2669,7 @@ struct AppLibrary::Impl {
             // Render backdrop + receding main grid into sceneRT, blur with Dual Kawase, composite behind modal
             drawBackdrop(sceneRT.rtv.Get(), openAlpha);
             drawSearchPill(openAlpha * (1.f - std::clamp(modalSpring.value * 1.5f, 0.f, 1.f)));
-            drawMainCategoryGrid(gridScale, openAlpha * (1.f - searchT));
+            drawMainCategoryGrid(1.f - searchT);
 
             runKawasePass(sceneRT.srv.Get(), width, height, sceneHalf, kawaseDownPS.Get(), 1.3f);
             runKawasePass(sceneHalf.srv.Get(), sceneHalf.w, sceneHalf.h, sceneQuarter, kawaseDownPS.Get(),
@@ -2618,7 +2708,7 @@ struct AppLibrary::Impl {
             drawBackdrop(targetRTV, openAlpha);
             drawSearchPill(openAlpha);
             if (1.f - searchT > 0.005f)
-                drawMainCategoryGrid(gridScale, openAlpha * (1.f - searchT));
+                drawMainCategoryGrid(1.f - searchT);
             if (searchT > 0.005f)
                 drawSearchResultsGrid(openAlpha * searchT);
         }
@@ -2959,7 +3049,7 @@ struct AppLibrary::Impl {
         return true;
     }
 
-    bool open(HMONITOR mon, HWND dockWnd, bool isDark, bool shouldAnimate, bool squircle, int refreshHz,
+    bool open(HMONITOR mon, HWND dockWnd, bool isDark, bool shouldAnimate, const DockVisual& vis, int refreshHz,
               float scaleDpi, Callbacks cbs) {
         MONITORINFOEXW mi{};
         mi.cbSize = sizeof mi;
@@ -2971,9 +3061,10 @@ struct AppLibrary::Impl {
         monitorRect = mi.rcMonitor;
         dark = isDark;
         animate = shouldAnimate;
-        if (squircleIcons != squircle)
+        visual = vis;
+        if (squircleIcons != vis.squircleIcons)
             iconCache.clear();
-        squircleIcons = squircle;
+        squircleIcons = vis.squircleIcons;
         hz = std::clamp(refreshHz, 30, 240);
         dpi = std::max(1.f, scaleDpi);
         callbacks = std::move(cbs);
@@ -3005,12 +3096,14 @@ struct AppLibrary::Impl {
         openSpring = animate ? Motion{0.f, 0.f} : Motion{1.f, 0.f};
         modalSpring = {};
         searchSpring = {};
+        dismissAt = 0.0;
 
         // Hot-reload custom category overrides & refresh pin states immediately
         refreshCustomCategories();
         if (catalogLoaded) {
             rebuildGroups();
         }
+        cardSprings.assign(groups.size(), animate ? Motion{0.f, 0.f} : Motion{1.f, 0.f});
         if (!catalogLoaded || seconds() - catalogTimestamp > kCatalogRefreshSec) {
             startAsyncEnumeration();
         }
@@ -3037,6 +3130,7 @@ struct AppLibrary::Impl {
         if (!visible || dismissing)
             return;
         dismissing = true;
+        dismissAt = seconds();
         imeComp.clear();
         if (!animate) {
             finishHide();
@@ -3053,6 +3147,7 @@ struct AppLibrary::Impl {
         openSpring = {};
         modalSpring = {};
         searchSpring = {};
+        cardSprings.clear();
         nextFrame = 1e30;
         if (hwnd)
             ShowWindow(hwnd, SW_HIDE);
@@ -3087,8 +3182,38 @@ struct AppLibrary::Impl {
         lastTick = now;
 
         bool moving = false;
-        moving |= openSpring.step(dismissing ? 0.f : 1.f, dt, animate, dismissing ? 28.f : 20.f,
-                                  dismissing ? 0.f : 10.f);
+        moving |= openSpring.step(dismissing ? 0.f : 1.f, dt, animate, dismissing ? 22.f : 18.f,
+                                  dismissing ? 0.f : 6.f);
+
+        // Per-card diagonal cascade spring from bottom-right (open) and sweeping back down-right (dismiss)
+        if (cardSprings.size() != groups.size())
+            cardSprings.resize(groups.size(), dismissing ? Motion{0.f, 0.f} : Motion{0.f, 0.f});
+        int cols = std::max(1, m.cols);
+        int visibleRows = std::min(4, (int(groups.size()) + cols - 1) / cols);
+        int maxDiag = std::max(0, (visibleRows - 1) + (cols - 1));
+        double openElapsed = std::max(0.0, now - openedAt);
+        double dismissElapsed = dismissing ? std::max(0.0, now - dismissAt) : 0.0;
+        float maxCardVal = 0.f;
+        for (int g = 0; g < int(cardSprings.size()); ++g) {
+            int row = g / cols;
+            int col = g % cols;
+            if (!dismissing) {
+                double delay = std::min(0.24, row * 0.032 + col * 0.022);
+                if (!animate || openElapsed >= delay)
+                    moving |= cardSprings[g].step(1.f, dt, animate, 15.5f, 8.5f);
+                else
+                    moving = true;
+            } else {
+                int diag = std::min(row + col, maxDiag);
+                double delay = std::min(0.09, double(maxDiag - diag) * 0.014);
+                if (!animate || dismissElapsed >= delay)
+                    moving |= cardSprings[g].step(0.f, dt, animate, 26.f, 0.f);
+                else
+                    moving = true;
+            }
+            maxCardVal = std::max(maxCardVal, cardSprings[g].value);
+        }
+
         moving |= modalSpring.step(expandedGroup >= 0 ? 1.f : 0.f, dt, animate,
                                    expandedGroup >= 0 ? 20.f : 25.f, expandedGroup >= 0 ? 9.5f : 0.f);
         bool searching = !query.empty() || !imeComp.empty();
@@ -3112,7 +3237,7 @@ struct AppLibrary::Impl {
                 ++it;
         }
 
-        if (dismissing && openSpring.value <= 0.004f) {
+        if (dismissing && openSpring.value <= 0.004f && (maxCardVal <= 0.015f || dismissElapsed > 0.34)) {
             finishHide();
             return 1e30;
         }
@@ -3151,7 +3276,9 @@ struct AppLibrary::Impl {
         case WM_MOUSEMOVE: {
             mousePt = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             auto nextHit = hitTest(mousePt);
-            if (nextHit.kind != hoverHit.kind || nextHit.primary != hoverHit.primary ||
+            bool onGlass = nextHit.onSearchBox || nextHit.onCardBody || nextHit.onModalPanel ||
+                           hoverHit.onSearchBox || hoverHit.onCardBody || hoverHit.onModalPanel;
+            if (onGlass || nextHit.kind != hoverHit.kind || nextHit.primary != hoverHit.primary ||
                 nextHit.secondary != hoverHit.secondary) {
                 hoverHit = nextHit;
                 markDirty();
@@ -3313,6 +3440,7 @@ struct AppLibrary::Impl {
         rebuildGroups();
 
         openSpring = {1.f, 0.f};
+        cardSprings.assign(groups.size(), Motion{1.f, 0.f});
         searchSpring = {query.empty() ? 0.f : 1.f, 0.f};
         if (expandedIdx >= 0 && expandedIdx < int(groups.size())) {
             expandedGroup = expandedIdx;
@@ -3377,13 +3505,13 @@ struct AppLibrary::Impl {
 AppLibrary::AppLibrary() : impl(std::make_unique<Impl>()) {}
 AppLibrary::~AppLibrary() = default;
 
-bool AppLibrary::toggle(HMONITOR monitor, HWND ownerDock, bool dark, bool animate, bool squircleIcons,
+bool AppLibrary::toggle(HMONITOR monitor, HWND ownerDock, bool dark, bool animate, const DockVisual& visual,
                         int hz, float dpi, Callbacks callbacks) {
     if (impl->visible && !impl->dismissing) {
         impl->dismiss();
         return false;
     }
-    return impl->open(monitor, ownerDock, dark, animate, squircleIcons, hz, dpi, std::move(callbacks));
+    return impl->open(monitor, ownerDock, dark, animate, visual, hz, dpi, std::move(callbacks));
 }
 
 void AppLibrary::dismiss() { impl->dismiss(); }

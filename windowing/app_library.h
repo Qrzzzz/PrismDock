@@ -51,7 +51,7 @@ class AppLibrary {
     static integration::Icon entryIcon(bool dark);
 
     // Lifecycle & frame pacing
-    bool toggle(HMONITOR monitor, HWND ownerDock, bool dark, bool animate, bool squircleIcons, int hz,
+    bool toggle(HMONITOR monitor, HWND ownerDock, bool dark, bool animate, const DockVisual& visual, int hz,
                 float dpi, Callbacks callbacks);
     void dismiss();
     void close();
