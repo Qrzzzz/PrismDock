@@ -1,7 +1,7 @@
 #include "core/library_categories.h"
 #include <cassert>
 
-int main() {
+int wmain() {
     using namespace library_categories;
 
     // 1. Parse fenced Markdown block with bullets, numbering, pipes, duplicates, and [Hidden]
