@@ -321,8 +321,10 @@ void Panel::drawPage(Paint& p) {
                c.muted);
         p.text(content(contentLeft, 273, contentWidth, 25), i18n::tr(L"不访问通知中心，不保存窗口标题。"), small, c.muted);
         divider(312);
-        divider(382);
-        p.text(content(contentLeft, 516, contentWidth, 24),
+        p.text(content(contentLeft, 460, contentWidth, 24),
+               i18n::tr(L"每列按「固定文件夹」上限展开，并按图标位置自动向左右延伸。"), small, c.muted);
+        divider(492);
+        p.text(content(contentLeft, 626, contentWidth, 24),
                i18n::tr(L"粘贴到任意 AI Agent 自动自定义分组；本地 Agent 可直接写入配置文件。"), small, c.muted);
     } else if (page == About) {
         divider(138);
@@ -622,7 +624,7 @@ void Panel::drawItem(Paint& p, Item& it) {
                             : id == 168 ? L"识别下载、复制等任务标题中的百分比，在图标下沿显示进度"
                             : id == 200 ? L"点击多窗口应用时可手动打开缩略图"
                             : id == 202 ? L"直接启动应用，能否新开窗口取决于应用本身"
-                            : id == 218 ? L"以多列弧形网格展开固定文件夹，保留圆弧曲率与渐进倾角"
+                            : id == 218 ? L"多列展开固定文件夹，直接浏览并打开更多文件"
                             : id == 219 ? L"在程序坞末尾显示入口图标，点击打开全屏分类应用库"
                             : id == 57  ? L"优先减少最近项，仍放不下时在末尾显示更多菜单"
                             : id == 36  ? L"隐藏后会自动固定到程序坞，恢复桌面图标后可取消固定"

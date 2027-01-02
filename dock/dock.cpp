@@ -1005,7 +1005,8 @@ void Dock::invoke(int i, Invoke action) {
                 auto launch = [shared = &model](const fs::path& path) {
                     shared->launch(shared->hub, Pin{path.wstring()});
                 };
-                FolderStack::Options options{c.folderAction, c.folderSort, c.folderLimit, c.folderGrid};
+                FolderStack::Options options{c.folderAction, c.folderSort, c.folderLimit, c.folderGrid,
+                                             c.folderGridCols, c.folderGridOrder == 0};
                 if (model.folderStack.open(h, model.hub, i, folder, l.mi.rcWork, itemAnchor(i), c.side,
                                            l.dpi, model.dark, model.animate(), options, std::move(launch))) {
                     schedule();

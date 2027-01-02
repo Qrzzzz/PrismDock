@@ -129,11 +129,15 @@ void Panel::create(HWND h, int choice) {
              {Lab, 59, Toggle, 256, 78, 570, 36, L"窗口收放动画（Genie Beta）"},
              {Lab, 168, Toggle, 256, 202, 570, 38, L"任务进度（Beta）"},
              {Lab, 218, Toggle, 256, 328, 570, 38, L"扇形多列网格（Beta）"},
-             {Lab, 219, Toggle, 256, 398, 570, 38, L"App 资源库（Beta）"},
-             {Lab, 228, Label, 256, 442, 570, 24, L""},
-             {Lab, 225, Action, 256, 472, 182, 36, L"复制提示词"},
-             {Lab, 226, Action, 450, 472, 182, 36, L"从剪贴板导入"},
-             {Lab, 227, Action, 644, 472, 182, 36, L"恢复默认分类"},
+             {Lab, 229, Label, 256, 374, 318, 36, L"多列展开列数"},
+             {Lab, 230, Selector, 586, 375, 240, 34, L"多列展开列数"},
+             {Lab, 231, Label, 256, 418, 318, 36, L"多列排列顺序"},
+             {Lab, 232, Selector, 586, 419, 240, 34, L"多列排列顺序"},
+             {Lab, 219, Toggle, 256, 508, 570, 38, L"App 资源库（Beta）"},
+             {Lab, 228, Label, 256, 552, 570, 24, L""},
+             {Lab, 225, Action, 256, 582, 182, 36, L"复制提示词"},
+             {Lab, 226, Action, 450, 582, 182, 36, L"从剪贴板导入"},
+             {Lab, 227, Action, 644, 582, 182, 36, L"恢复默认分类"},
 
              {Backup, 190, Label, 256, 81, 390, 42, L"备份当前配置"},
              {Backup, 191, Action, 658, 82, 168, 38, L"导出配置…"},
@@ -598,7 +602,7 @@ void Panel::switchPage(Page next, int nextSub) {
     if (page == Interaction && subpage == SubShortcuts)
         contentEnd = std::max(contentEnd, 462);
     if (page == Lab && subpage == Root)
-        contentEnd = std::max(contentEnd, 544);
+        contentEnd = std::max(contentEnd, 654);
     scrollLimit = std::max(0, contentEnd - contentBottom);
     if (scrollLimit)
         scrollLimit += 12;
