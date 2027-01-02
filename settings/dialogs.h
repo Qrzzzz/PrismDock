@@ -243,7 +243,7 @@ struct Dialog {
     vector<int> controls(HWND h) const {
         vector<int> values{panel.appearance(), fileLimit, int(SendDlgItemMessageW(h, 17, TBM_GETPOS, 0, 0))};
         values.push_back(panel.shortcut());
-        for (int k : {10, 12, 13, 14, 19, 161, 163, 205, 211, 213, 215, 217})
+        for (int k : {10, 12, 13, 14, 19, 161, 163, 205, 211, 213, 215, 217, 230, 232})
             values.push_back(int(SendDlgItemMessageW(h, k, CB_GETCURSEL, 0, 0)));
         for (int k : {11, 18, 30, 31, 32, 34, 35, 36, 57, 58, 59, 155, 164, 165, 166, 168, 169, 170,
                       200, 201, 202, 203, 218, 219})
@@ -336,9 +336,13 @@ struct Dialog {
         }
         // 221: Pinned folders
         {
+            static constexpr int folderLimits[] = {5, 7, 10, 12};
             wstring clickText = comboText(211);
-            if (IsDlgButtonChecked(h, 218) && int(SendDlgItemMessageW(h, 211, CB_GETCURSEL, 0, 0)) == 0)
-                clickText = i18n::tr(L"扇形多列网格（Beta）");
+            if (IsDlgButtonChecked(h, 218) && int(SendDlgItemMessageW(h, 211, CB_GETCURSEL, 0, 0)) == 0) {
+                int cols = std::clamp(int(SendDlgItemMessageW(h, 230, CB_GETCURSEL, 0, 0)) + 2, 2, 5);
+                int perCol = folderLimits[std::clamp(int(SendDlgItemMessageW(h, 217, CB_GETCURSEL, 0, 0)), 0, 3)];
+                clickText = i18n::fmt(L"扇形多列（{0}×{1}）", {std::to_wstring(cols), std::to_wstring(perCol)});
+            }
             panel.setEntrySummary(
                 221, i18n::fmt(L"{0} · {1} · {2}", {clickText, comboText(213), comboText(217)}));
         }
@@ -498,6 +502,11 @@ struct Dialog {
             for (int k : {212, 213, 214, 215, 216, 217})
                 EnableWindow(GetDlgItem(h, k), expand);
         };
+        auto syncFolderGrid = [&] {
+            bool enabled = IsDlgButtonChecked(h, 218) != 0;
+            for (int k : {229, 230, 231, 232})
+                EnableWindow(GetDlgItem(h, k), enabled);
+        };
         auto setSlider = [&](int i, int value) {
             send(20 + i, TBM_SETPOS, TRUE, value);
             readout(i);
@@ -555,6 +564,11 @@ struct Dialog {
             combo(217, limitIdx,
                   {i18n::fmt(L"{0} 项", {L"5"}), i18n::fmt(L"{0} 项", {L"7"}),
                    i18n::fmt(L"{0} 项", {L"10"}), i18n::fmt(L"{0} 项", {L"12"})});
+            combo(230, std::clamp(cfg.folderGridCols, 2, 5) - 2,
+                  {i18n::fmt(L"{0} 列", {L"2"}), i18n::fmt(L"{0} 列", {L"3"}),
+                   i18n::fmt(L"{0} 列", {L"4"}), i18n::fmt(L"{0} 列", {L"5"})});
+            combo(232, std::clamp(cfg.folderGridOrder, 0, 1),
+                  {i18n::tr(L"从上到下（同资源管理器）"), i18n::tr(L"由近到远（扇形展开）")});
             combo(13, cfg.side, {i18n::tr(L"底部"), i18n::tr(L"顶部"), i18n::tr(L"左侧"), i18n::tr(L"右侧")});
             combo(14, cfg.theme, {i18n::tr(L"跟随系统"), i18n::tr(L"浅色"), i18n::tr(L"深色")});
             combo(15, cfg.appearance >= 4 ? 0 : 1 + (cfg.appearance & 1),
@@ -695,6 +709,9 @@ struct Dialog {
                 check(59, defaults.genie);
                 check(168, defaults.progress);
                 check(218, defaults.folderGrid);
+                select(230, std::clamp(defaults.folderGridCols, 2, 5) - 2);
+                select(232, std::clamp(defaults.folderGridOrder, 0, 1));
+                syncFolderGrid();
                 check(219, defaults.appLibrary);
                 break;
             default:
@@ -816,6 +833,7 @@ struct Dialog {
             CheckDlgButton(h, 169, cfg.reflections);
             CheckDlgButton(h, 170, cfg.squircleIcons);
             CheckDlgButton(h, 218, cfg.folderGrid);
+            syncFolderGrid();
             CheckDlgButton(h, 219, cfg.appLibrary);
             CheckDlgButton(h, 16, (cfg.appearance & 2) != 0);
             draft = cfg.pins;
@@ -895,6 +913,8 @@ struct Dialog {
             next.folderSort = FolderSort(selected(215));
             next.folderLimit = folderLimits[std::clamp(selected(217), 0, 3)];
             next.folderGrid = IsDlgButtonChecked(h, 218);
+            next.folderGridCols = std::clamp(selected(230) + 2, 2, 5);
+            next.folderGridOrder = std::clamp(selected(232), 0, 1);
             next.appLibrary = IsDlgButtonChecked(h, 219);
             next.overflow = IsDlgButtonChecked(h, 57);
             layoutChanged |= next.overflow != cfg.overflow || next.shortcut != cfg.shortcut ||
@@ -1232,6 +1252,8 @@ struct Dialog {
                 syncHover();
             if (k == 211 && HIWORD(w) == CBN_SELCHANGE)
                 syncFolder();
+            if (k == 218)
+                syncFolderGrid();
             if (k == 19 && HIWORD(w) == CBN_SELCHANGE) {
                 i18n::set(selected(19));
                 populateCombos(false);

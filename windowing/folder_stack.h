@@ -9,6 +9,8 @@ class FolderStack {
         FolderSort sort = FolderSort::Modified;
         int limit = 7;
         bool grid = false;
+        int gridCols = 3;
+        bool gridTopDown = true;
     };
 
   private:
@@ -52,8 +54,10 @@ class FolderStack {
         const integration::Asset* decodedIcon{};
         bool decodedThumbnail{};
         bool decodedDirectory{};
+        int gridC{}, gridR{}, drawLayer{};
     };
     static constexpr int maxEntries = 12;
+    static constexpr int maxGridEntries = 60;
     static constexpr UINT_PTR frameTimer = 1;
     static constexpr UINT_PTR revealTimer = 2;
     static constexpr UINT ready = WM_APP + 1;
