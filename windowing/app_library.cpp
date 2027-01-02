@@ -67,7 +67,19 @@ static bool containsAny(const wstring& text, std::initializer_list<const wchar_t
 }
 
 static float sdSquircleCpu(float px, float py, float halfW, float halfH, float r, float n) {
-    float rr = std::min({r, halfW, halfH});
+    float h = std::min(halfW, halfH);
+    float rn = std::min(r, h);
+    float rr = rn;
+    float effN = n;
+    if (n > 2.01f && rn > 1e-4f && h > 1e-4f) {
+        float k = 0.29289322f / std::max(1.f - std::exp2(-1.f / n), 1e-5f);
+        if (rn * k <= h) {
+            rr = rn * k;
+        } else {
+            rr = h;
+            effN = std::max(2.f, -1.f / std::log2(std::max(1.f - 0.29289322f * (rn / h), 1e-4f)));
+        }
+    }
     float qx = std::fabs(px) - (halfW - rr);
     float qy = std::fabs(py) - (halfH - rr);
     float ox = std::max(qx, 0.f);
@@ -76,10 +88,10 @@ static float sdSquircleCpu(float px, float py, float halfW, float halfH, float r
         float invR = 1.f / std::max(rr, 1e-4f);
         float ux = ox * invR;
         float uy = oy * invR;
-        float L = std::pow(std::pow(ux, n) + std::pow(uy, n), 1.f / n);
+        float L = std::pow(std::pow(ux, effN) + std::pow(uy, effN), 1.f / effN);
         float invL = 1.f / std::max(L, 1e-5f);
-        float gx = std::pow(ux * invL, n - 1.f);
-        float gy = std::pow(uy * invL, n - 1.f);
+        float gx = std::pow(ux * invL, effN - 1.f);
+        float gy = std::pow(uy * invL, effN - 1.f);
         float gLen = std::max(std::hypot(gx, gy), 0.35f);
         return (L - 1.f) * rr / gLen;
     }
@@ -654,13 +666,13 @@ integration::Icon AppLibrary::entryIcon(bool dark) {
         for (int x = 0; x < S; ++x) {
             float px = x + .5f;
             float py = y + .5f;
-            float dOuter = sdSquircleCpu(px - cx, py - cy, outerHalf, outerHalf, outerHalf, 4.5f);
+            float dOuter = sdSquircleCpu(px - cx, py - cy, outerHalf, outerHalf, outerHalf * 0.4474f, 3.25f);
             float outerCov = std::clamp(.5f - dOuter, 0.f, 1.f);
 
             float pr = 0.f, pg = 0.f, pb = 0.f, pa = 0.f;
 
             // Subtle soft bottom shadow outside the squircle
-            float dShadow = sdSquircleCpu(px - cx, py - (cy + 2.6f), outerHalf, outerHalf, outerHalf, 4.5f);
+            float dShadow = sdSquircleCpu(px - cx, py - (cy + 2.6f), outerHalf, outerHalf, outerHalf * 0.4474f, 3.25f);
             if (dShadow > -1.f && outerCov < 1.f) {
                 float fall = std::max(0.f, dShadow) / 3.8f;
                 float sa = (dark ? .34f : .18f) * std::exp(-.5f * fall * fall) * (1.f - outerCov);
@@ -694,11 +706,11 @@ integration::Icon AppLibrary::entryIcon(bool dark) {
                     const auto& t = tiles[i];
                     float dx = px - t.cx;
                     float dy = py - t.cy;
-                    float dt = sdSquircleCpu(dx, dy, tileHalf, tileHalf, tileHalf, 4.5f);
+                    float dt = sdSquircleCpu(dx, dy, tileHalf, tileHalf, tileHalf * 0.4474f, 3.25f);
                     float tCov = std::clamp(.5f - dt, 0.f, 1.f) * outerCov;
 
                     // Soft tile drop shadow
-                    float dtSh = sdSquircleCpu(dx, dy - 1.4f, tileHalf, tileHalf, tileHalf, 4.5f);
+                    float dtSh = sdSquircleCpu(dx, dy - 1.4f, tileHalf, tileHalf, tileHalf * 0.4474f, 3.25f);
                     if (dtSh > -0.5f && tCov < outerCov) {
                         float f = std::max(0.f, dtSh) / 2.2f;
                         float sa = (dark ? .26f : .14f) * std::exp(-.5f * f * f) * (outerCov - tCov);
@@ -728,7 +740,7 @@ integration::Icon AppLibrary::entryIcon(bool dark) {
                             for (int my = -1; my <= 1; my += 2) {
                                 for (int mx = -1; mx <= 1; mx += 2) {
                                     float dm = sdSquircleCpu(dx - mx * mOff, dy - my * mOff, mHalf, mHalf,
-                                                             mHalf, 4.5f);
+                                                             mHalf * 0.4474f, 3.25f);
                                     float mc = std::clamp(.5f - dm, 0.f, 1.f) * tCov;
                                     if (mc > 0.f) {
                                         float mr = dark ? 242.f : 62.f;
@@ -2180,7 +2192,7 @@ struct AppLibrary::Impl {
             float fill[4] = {dark ? 0.30f : 0.78f, dark ? 0.34f : 0.82f, dark ? 0.42f : 0.88f,
                              dark ? 0.32f : 0.48f};
             float rim[4] = {1.f, 1.f, 1.f, dark ? 0.14f : 0.42f};
-            drawCard(rc, rc.w * .5f, 4.5f, fill, rim, opacity, 0.f, 0.f, 0.04f, 0.f, 1.f, clip);
+            drawCard(rc, rc.w * 0.2237f, 3.25f, fill, rim, opacity, 0.f, 0.f, 0.04f, 0.f, 1.f, clip);
             return;
         }
         static constexpr float kWhite[4]{1.f, 1.f, 1.f, 1.f};
@@ -2189,7 +2201,7 @@ struct AppLibrary::Impl {
             float trayFill[4] = {dark ? 0.94f : 1.0f, dark ? 0.96f : 1.0f, dark ? 1.0f : 1.0f,
                                  dark ? 0.16f : 0.78f};
             float trayRim[4] = {1.f, 1.f, 1.f, dark ? 0.22f : 0.72f};
-            drawCard(rc, rc.w * .5f, 4.5f, trayFill, trayRim, opacity, dark ? 0.16f : 0.08f, px(5.f),
+            drawCard(rc, rc.w * 0.2237f, 3.25f, trayFill, trayRim, opacity, dark ? 0.16f : 0.08f, px(5.f),
                      dark ? 0.08f : 0.04f, 0.f, 1.f, clip);
             float inner = std::min(rc.w * 0.56f, std::max(float(tex->w) * dpi, rc.w * 0.44f));
             RectF iconRc{std::round(rc.cx() - inner * .5f), std::round(rc.cy() - inner * .5f),
@@ -2360,14 +2372,14 @@ struct AppLibrary::Impl {
             float miniHover = hoverValue(HoverKind::MainMini, g);
             auto card = scaleRect(rawCard);
 
-            // Squircle (n = 4.5) translucent glass category card
+            // Apple continuous squircle (n = 3.25) translucent glass category card
             float fill[4] = {dark ? (0.16f + 0.04f * miniHover) : 1.0f,
                              dark ? (0.19f + 0.04f * miniHover) : 1.0f,
                              dark ? (0.25f + 0.05f * miniHover) : 1.0f,
                              dark ? (0.42f + 0.08f * miniHover) : (0.58f + 0.12f * miniHover)};
             float rim[4] = {1.f, 1.f, 1.f,
                             dark ? (0.20f + 0.12f * miniHover) : (0.72f + 0.18f * miniHover)};
-            drawCard(card, card.w * .5f, 4.5f, fill, rim, cardAlpha, dark ? 0.30f : 0.11f, px(18.f),
+            drawCard(card, card.w * 0.2237f, 3.25f, fill, rim, cardAlpha, dark ? 0.30f : 0.11f, px(18.f),
                      dark ? (0.08f + 0.03f * miniHover) : 0.06f, 0.16f, 1.25f, &clip);
 
             const auto& grp = groups[g];
@@ -2394,7 +2406,7 @@ struct AppLibrary::Impl {
                     float mFill[4]{dark ? 1.f : 0.14f, dark ? 1.f : 0.18f, dark ? 1.f : 0.28f,
                                    (dark ? 0.11f : 0.07f) * miniHover};
                     float mRim[4]{1.f, 1.f, 1.f, (dark ? 0.18f : 0.36f) * miniHover};
-                    drawCard(miniBg, miniBg.w * .5f, 4.5f, mFill, mRim, cardAlpha, 0.f, 0.f, 0.03f, 0.f,
+                    drawCard(miniBg, miniBg.w * 0.2237f, 3.25f, mFill, mRim, cardAlpha, 0.f, 0.f, 0.03f, 0.f,
                              1.f, &clip);
                 }
                 int miniCount = std::min(4, int(grp.appIndices.size()) - 3);
@@ -2455,7 +2467,7 @@ struct AppLibrary::Impl {
                               (dark ? 0.14f : 0.12f) * hi};
                 float rim[4]{dark ? 1.f : 0.22f, dark ? 1.f : 0.48f, dark ? 1.f : 0.95f,
                              (dark ? 0.24f : 0.26f) * hi};
-                drawCard(cell, px(30.f), 4.5f, fill, rim, alpha, 0.f, 0.f, 0.03f, 0.f, 1.f, &clip);
+                drawCard(cell, px(16.f), 3.25f, fill, rim, alpha, 0.f, 0.f, 0.03f, 0.f, 1.f, &clip);
             }
             int appIdx = searchHits[i].appIndex;
             drawAppIcon(appIdx, iconRc, alpha, 1.f + 0.075f * h, &clip);
@@ -2475,11 +2487,11 @@ struct AppLibrary::Impl {
         float panelAlpha = std::clamp(modalSpring.value * 1.4f, 0.f, 1.f) * openAlpha;
 
         // Centered rounded Squircle glass panel (with generous continuous corner curvature)
-        float cornerR = std::lerp(expandedOriginRect.w * .5f, px(76.f), std::clamp(t, 0.f, 1.f));
+        float cornerR = std::lerp(expandedOriginRect.w * 0.2237f, px(38.f), std::clamp(t, 0.f, 1.f));
         float fill[4] = {dark ? 0.14f : 0.99f, dark ? 0.17f : 0.995f, dark ? 0.23f : 1.0f,
                          dark ? 0.62f : 0.78f};
         float rim[4] = {1.f, 1.f, 1.f, dark ? 0.26f : 0.85f};
-        drawCard(panel, cornerR, 4.5f, fill, rim, panelAlpha, dark ? 0.44f : 0.18f, px(28.f),
+        drawCard(panel, cornerR, 3.25f, fill, rim, panelAlpha, dark ? 0.44f : 0.18f, px(28.f),
                  dark ? 0.09f : 0.06f, 0.14f, 1.35f);
 
         float contentAlpha = std::clamp((modalSpring.value - 0.18f) / 0.65f, 0.f, 1.f) * openAlpha;
@@ -2504,7 +2516,7 @@ struct AppLibrary::Impl {
                                (dark ? 0.13f : 0.10f) * h};
                 float hRim[4]{dark ? 1.f : 0.25f, dark ? 1.f : 0.48f, dark ? 1.f : 0.88f,
                               (dark ? 0.22f : 0.22f) * h};
-                drawCard(cell, px(30.f), 4.5f, hFill, hRim, contentAlpha, 0.f, 0.f, 0.03f, 0.f, 1.f, &clip);
+                drawCard(cell, px(16.f), 3.25f, hFill, hRim, contentAlpha, 0.f, 0.f, 0.03f, 0.f, 1.f, &clip);
             }
             int appIdx = grp.appIndices[i];
             drawAppIcon(appIdx, iconRc, contentAlpha, 1.f + 0.08f * h, &clip);

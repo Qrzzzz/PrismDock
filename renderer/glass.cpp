@@ -400,12 +400,13 @@ void applySolidSquareSquircle(BYTE* buf, UINT w, UINT h) {
     }
     if (outside * 200 > total)
         return;
-    // Apply G2-continuous Apple Squircle mask (n = 4.5, R = 0.2237 * side) with 1px AA and subtle inner rim.
-    constexpr float kN = 4.5f;
+    // Apply G2-continuous Apple Squircle mask (n = 3.25, k = 1.524954, R = 0.2237 * side) with 1px AA and subtle inner rim.
+    constexpr float kN = 3.25f;
+    constexpr float kScale = 1.524954f; // (1 - sqrt(0.5)) / (1 - 2^(-1/3.25))
     float cx = (minX + maxX + 1) * 0.5f, cy = (minY + maxY + 1) * 0.5f;
     float hx = bw * 0.5f, hy = bh * 0.5f;
     float r = 0.2237f * float(std::min(bw, bh));
-    float reff = std::min(r * 1.52f, std::min(hx, hy));
+    float reff = std::min(r * kScale, std::min(hx, hy));
     for (int y = minY; y <= maxY; ++y) {
         float py = (y + 0.5f) - cy;
         float qy = std::fabs(py) - hy + reff;

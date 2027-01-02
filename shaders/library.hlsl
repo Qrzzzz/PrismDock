@@ -4,7 +4,7 @@ cbuffer LibCB : register(b0) {
     float4 viewport;    // vw, vh, dark (0/1), opacity
     float4 fillColor;   // rgba (straight RGB + alpha for cardPS/backdropPS; tint RGB + alpha for texPS)
     float4 borderColor; // rgba (straight RGB + alpha for card inner rim)
-    float4 shape;       // cornerRadius, superN (4.5 squircle / 2.0 round), shadowAlpha, shadowPad
+    float4 shape;       // cornerRadius, superN (3.25 Apple squircle / 2.0 round), shadowAlpha, shadowPad
     float4 clipRect;    // left, top, right, bottom (px); disabled if right <= left
     float4 extra;       // sheenStrength, blurMix, dimAmount, borderWidth
 };
@@ -105,15 +105,28 @@ float4 libCompositePS(FullOut i) : SV_Target {
 }
 
 float sdSquircle(float2 p, float2 halfExt, float r, float n) {
-    float2 q = abs(p) - (halfExt - r);
+    float h = min(halfExt.x, halfExt.y);
+    float rn = min(r, h);
+    float reff = rn;
+    float effN = n;
+    if (n > 2.01 && rn > 1e-4 && h > 1e-4) {
+        float k = 0.29289322 / max(1.0 - exp2(-1.0 / n), 1e-5);
+        if (rn * k <= h) {
+            reff = rn * k;
+        } else {
+            reff = h;
+            effN = max(2.0, -1.0 / log2(max(1.0 - 0.29289322 * (rn / h), 1e-4)));
+        }
+    }
+    float2 q = abs(p) - (halfExt - reff);
     float2 outside = max(q, 0.0);
-    float res = max(q.x, q.y) - r;
+    float res = max(q.x, q.y) - reff;
     if (min(outside.x, outside.y) > 1e-5) {
-        float rr = max(r, 1e-4);
+        float rr = max(reff, 1e-4);
         float2 u = outside / rr;
-        float L = pow(pow(u.x, n) + pow(u.y, n), 1.0 / n);
+        float L = pow(pow(u.x, effN) + pow(u.y, effN), 1.0 / effN);
         float invL = 1.0 / max(L, 1e-5);
-        float2 grad = float2(pow(u.x * invL, n - 1.0), pow(u.y * invL, n - 1.0));
+        float2 grad = float2(pow(u.x * invL, effN - 1.0), pow(u.y * invL, effN - 1.0));
         res = (L - 1.0) * rr / max(length(grad), 0.35);
     }
     return res;

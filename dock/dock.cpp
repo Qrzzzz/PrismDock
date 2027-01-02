@@ -705,8 +705,9 @@ void Dock::tick(double now) {
         InflateRect(&hit, margin, margin);
 
     if (!EqualRect(&lastRegion, &hit) || regionRadius != int(radius)) {
+        int diameter = int(std::round(radius * 2.f));
         auto region =
-            CreateRoundRectRgn(hit.left, hit.top, hit.right + 1, hit.bottom + 1, int(radius), int(radius));
+            CreateRoundRectRgn(hit.left, hit.top, hit.right + 1, hit.bottom + 1, diameter, diameter);
         if (!SetWindowRgn(h, region, !glass))
             DeleteObject(region);
         lastRegion = hit;
