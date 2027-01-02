@@ -1,5 +1,6 @@
 #include "app_library.h"
 #include "core/i18n.h"
+#include "core/library_categories.h"
 #include "library_bytecode.h"
 #include "shell/icon_batch.h"
 #include <d3d11.h>
@@ -400,53 +401,7 @@ const wchar_t* AppLibrary::categoryKey(Category category) {
 }
 
 bool AppLibrary::isNoiseApp(const wstring& name, const wstring& path, const wstring& targetPath) {
-    auto n = toLowerCopy(name);
-    auto p = toLowerCopy(path);
-    auto t = toLowerCopy(targetPath);
-    if (n.empty() || n.starts_with(L"ms-resource:") || p.find(L"ms-resource:") != wstring::npos)
-        return true;
-
-    // Explicit allowlist for everyday inbox apps users expect in App Library
-    if (containsAny(n, {L"windows terminal", L"终端", L"计算器", L"calculator", L"记事本", L"notepad",
-                        L"画图", L"paint", L"照片", L"photos", L"截图", L"snipping", L"设置",
-                        L"settings", L"时钟", L"clock", L"日历", L"calendar", L"相机", L"camera",
-                        L"录音", L"recorder", L"商店", L"store", L"天气", L"weather", L"资源管理器",
-                        L"explorer", L"任务管理器", L"task manager", L"控制面板", L"control panel",
-                        L"powershell", L"命令提示符", L"command prompt"})) {
-        // Still block uninstallers / help docs that happen to mention one of those words
-        if (containsAny(n, {L"uninstall", L"卸载", L"解除安装", L"readme", L"帮助文档", L"manual"}))
-            return true;
-        return false;
-    }
-
-    // Filter uninstallers, help docs, readmes, release notes, and noisy admin/MMC utilities
-    if (containsAny(n, {L"uninstall",        L"卸载",            L"解除安装",        L"unins0",
-                        L"readme",           L"read me",         L"帮助文档",        L"说明文档",
-                        L"用户手册",         L"使用说明",        L"release notes",   L"更新日志",
-                        L"documentation",    L"manual",          L"manuals",         L"module docs",
-                        L"license",          L"许可证",          L"官方网站",        L"homepage",
-                        L"visit ",           L"website",         L"bug report",      L"修复工具",
-                        L"character map",    L"字符映射表",      L"steps recorder",  L"步骤记录器",
-                        L"quick assist",     L"快速助手",        L"live captions",   L"实时字幕",
-                        L"narrator",         L"讲述人",          L"magnifier",       L"放大镜",
-                        L"on-screen keyboard", L"屏幕键盘",      L"voice access",    L"语音访问",
-                        L"speech recognition", L"get started",   L"入门",            L"get help",
-                        L"获取帮助",         L"feedback hub",    L"反馈中心",        L"cortana",
-                        L"mixed reality",    L"odbc data",       L"iscsi",           L"component services",
-                        L"computer management", L"event viewer", L"local security policy",
-                        L"performance monitor", L"print management", L"recovery drive",
-                        L"system configuration", L"system information", L"task scheduler",
-                        L"memory diagnostic", L"add to archive", L"windows 备份",    L"windows backup",
-                        L"tips",             L"提示"}))
-        return true;
-
-    if (containsAny(p, {L"windowsadministrativetools", L"microsoft.gethelp_", L"microsoft.getstarted_",
-                        L"microsoft.windowsfeedbackhub_", L"microsoft.549981c3f5f10_",
-                        L"microsoft.windowsbackup", L"unins0", L"uninstall"}) ||
-        containsAny(t, {L"unins0", L"uninstall", L".chm", L".hlp", L".txt", L".html", L".htm", L".pdf"}))
-        return true;
-
-    return false;
+    return library_categories::isNoiseApp(name, path, targetPath);
 }
 
 AppLibrary::Category AppLibrary::classifyApp(const wstring& name, const wstring& path,
@@ -827,7 +782,7 @@ struct AppLibrary::Impl {
     };
 
     struct CategoryGroup {
-        Category category = Category::Other;
+        wstring title;
         vector<int> appIndices;
     };
 
@@ -906,8 +861,12 @@ struct AppLibrary::Impl {
     // App catalog & worker state
     std::shared_ptr<WorkerShared> worker;
     vector<AppEntry> apps;
+    vector<bool> appHidden;
     std::unordered_map<wstring, int> appByPath;
     vector<CategoryGroup> groups;
+    library_categories::Overrides customOverrides;
+    bool hasCustomFile = false;
+    fs::file_time_type customFileMtime{};
     vector<SearchHit> searchHits;
     bool catalogLoaded = false;
     bool loading = false;
@@ -1577,30 +1536,93 @@ struct AppLibrary::Impl {
     // Catalog Grouping & Async Enumeration
     // ========================================================================
 
+    void refreshCustomCategories() {
+        if (!library_categories::fileChanged(customFileMtime, hasCustomFile))
+            return;
+        fs::file_time_type mtime{};
+        hasCustomFile = library_categories::loadFromFile(customOverrides, &mtime);
+        customFileMtime = hasCustomFile ? mtime : fs::file_time_type{};
+    }
+
     void rebuildGroups() {
         groups.clear();
         appByPath.clear();
+        appHidden.assign(apps.size(), false);
         for (int i = 0; i < int(apps.size()); ++i) {
             appByPath[apps[i].pin.path] = i;
             if (callbacks.isPinned)
                 apps[i].pinned = callbacks.isPinned(apps[i].pin);
         }
-        for (int c = 0; c < int(Category::Count); ++c) {
-            CategoryGroup grp;
-            grp.category = Category(c);
-            for (int i = 0; i < int(apps.size()); ++i) {
-                if (int(apps[i].category) == c)
-                    grp.appIndices.push_back(i);
+
+        auto sortGroup = [&](vector<int>& indices) {
+            std::stable_sort(indices.begin(), indices.end(), [&](int a, int b) {
+                if (apps[a].pinned != apps[b].pinned)
+                    return apps[a].pinned > apps[b].pinned;
+                return lstrcmpiW(apps[a].displayName.c_str(), apps[b].displayName.c_str()) < 0;
+            });
+        };
+
+        if (!customOverrides.empty()) {
+            std::unordered_map<wstring, size_t> groupIdxByLower;
+            vector<CategoryGroup> ordered;
+            ordered.reserve(customOverrides.groups.size() + int(Category::Count));
+            for (const auto& [title, _] : customOverrides.groups) {
+                wstring lowerTitle = library_categories::toLowerTrim(title);
+                if (groupIdxByLower.emplace(lowerTitle, ordered.size()).second)
+                    ordered.push_back({title, {}});
             }
-            if (!grp.appIndices.empty()) {
-                std::stable_sort(grp.appIndices.begin(), grp.appIndices.end(), [&](int a, int b) {
-                    if (apps[a].pinned != apps[b].pinned)
-                        return apps[a].pinned > apps[b].pinned;
-                    return lstrcmpiW(apps[a].displayName.c_str(), apps[b].displayName.c_str()) < 0;
-                });
-                groups.push_back(std::move(grp));
+
+            vector<vector<int>> fallbackBuckets(static_cast<size_t>(Category::Count));
+            for (int i = 0; i < int(apps.size()); ++i) {
+                wstring key = library_categories::toLowerTrim(apps[i].displayName);
+                if (customOverrides.hiddenApps.contains(key)) {
+                    appHidden[i] = true;
+                    continue;
+                }
+                if (auto it = customOverrides.appToGroup.find(key); it != customOverrides.appToGroup.end()) {
+                    wstring lowerGroup = library_categories::toLowerTrim(it->second);
+                    if (auto git = groupIdxByLower.find(lowerGroup); git != groupIdxByLower.end()) {
+                        ordered[git->second].appIndices.push_back(i);
+                        continue;
+                    }
+                }
+                wstring fbTitle(i18n::tr(categoryKey(apps[i].category)));
+                wstring fbLower = library_categories::toLowerTrim(fbTitle);
+                if (auto git = groupIdxByLower.find(fbLower); git != groupIdxByLower.end()) {
+                    ordered[git->second].appIndices.push_back(i);
+                } else {
+                    int c = std::clamp(int(apps[i].category), 0, int(Category::Count) - 1);
+                    fallbackBuckets[c].push_back(i);
+                }
+            }
+
+            for (auto& grp : ordered) {
+                if (!grp.appIndices.empty()) {
+                    sortGroup(grp.appIndices);
+                    groups.push_back(std::move(grp));
+                }
+            }
+            for (int c = 0; c < int(Category::Count); ++c) {
+                if (!fallbackBuckets[c].empty()) {
+                    sortGroup(fallbackBuckets[c]);
+                    groups.push_back({wstring(i18n::tr(categoryKey(Category(c)))), std::move(fallbackBuckets[c])});
+                }
+            }
+        } else {
+            for (int c = 0; c < int(Category::Count); ++c) {
+                CategoryGroup grp;
+                grp.title = i18n::tr(categoryKey(Category(c)));
+                for (int i = 0; i < int(apps.size()); ++i) {
+                    if (int(apps[i].category) == c)
+                        grp.appIndices.push_back(i);
+                }
+                if (!grp.appIndices.empty()) {
+                    sortGroup(grp.appIndices);
+                    groups.push_back(std::move(grp));
+                }
             }
         }
+
         if (expandedGroup >= int(groups.size())) {
             expandedGroup = -1;
             modalSpring = {};
@@ -1619,6 +1641,8 @@ struct AppLibrary::Impl {
             return;
         }
         for (int i = 0; i < int(apps.size()); ++i) {
+            if (i < int(appHidden.size()) && appHidden[i])
+                continue;
             int sc = fuzzyScore(fullQuery, apps[i].displayName, apps[i].searchTokens);
             if (sc > 0)
                 searchHits.push_back({i, sc + (apps[i].pinned ? 20 : 0)});
@@ -1816,8 +1840,10 @@ struct AppLibrary::Impl {
             if (!worker->iconQueue.empty())
                 readyIcons.swap(worker->iconQueue);
         }
-        if (needRebuild)
+        if (needRebuild) {
+            refreshCustomCategories();
             rebuildGroups();
+        }
         if (!readyIcons.empty()) {
             for (auto& [path, icon] : readyIcons) {
                 if (auto it = appByPath.find(path); it != appByPath.end())
@@ -2418,7 +2444,7 @@ struct AppLibrary::Impl {
 
             // Category label beneath card
             float titleCol[4] = {dark ? 0.96f : 0.11f, dark ? 0.97f : 0.14f, dark ? 1.0f : 0.20f, 0.96f};
-            drawLabel(i18n::tr(categoryKey(grp.category)), card.x - px(8.f), card.bottom() + m.titleGap * gridScale,
+            drawLabel(grp.title, card.x - px(8.f), card.bottom() + m.titleGap * gridScale,
                       card.w + px(16.f), 14.5f, FW_SEMIBOLD, titleCol, cardAlpha,
                       DT_SINGLELINE | DT_END_ELLIPSIS | DT_CENTER | DT_NOPREFIX, &clip, true);
         }
@@ -2500,7 +2526,7 @@ struct AppLibrary::Impl {
 
         // Category title floating above the centered glass panel
         float titleCol[4] = {dark ? 0.98f : 0.08f, dark ? 0.99f : 0.11f, dark ? 1.0f : 0.16f, 0.98f};
-        drawLabel(i18n::tr(categoryKey(groups[g].category)), panel.x, panel.y - px(52.f), panel.w, 26.f,
+        drawLabel(groups[g].title, panel.x, panel.y - px(52.f), panel.w, 26.f,
                   FW_BOLD, titleCol, contentAlpha);
 
         RectF clip{panel.x + px(8.f), panel.y + px(12.f), panel.w - px(16.f), panel.h - px(24.f)};
@@ -2980,7 +3006,8 @@ struct AppLibrary::Impl {
         modalSpring = {};
         searchSpring = {};
 
-        // Refresh pin states immediately & kick off async AppsFolder scan if empty or stale
+        // Hot-reload custom category overrides & refresh pin states immediately
+        refreshCustomCategories();
         if (catalogLoaded) {
             rebuildGroups();
         }
